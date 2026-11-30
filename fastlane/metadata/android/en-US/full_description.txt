@@ -26,7 +26,7 @@ The rest of Amble:
 • Reminders come only when you ask for one. They show at their time even with Amble closed and have Done and Snooze on them.
 • Hand a task to someone in the household with a note, or leave it open to anyone.
 • Today's tasks can go on your home screen with the widget.
-• Pick any color or your wallpaper's own colors, in light or dark.
+• Pick one of nine calm palettes or your wallpaper's own colors, in light or dark.
 • Foldables and small tablets get a navigation rail, and on wider screens a task opens beside its list.
 
 Amble is made in the open. Ideas, bug reports and new list templates are all welcome at github.com/jonmartin-dev/amble

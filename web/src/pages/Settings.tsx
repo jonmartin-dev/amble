@@ -71,7 +71,7 @@ export function Settings() {
       <SectionTitle>You</SectionTitle>
       <ListGroup
         rows={[
-          { icon: <Palette className="size-6" />, title: 'Appearance', subtitle: 'Color, style, light and dark', to: '/appearance' },
+          { icon: <Palette className="size-6" />, title: 'Appearance', subtitle: 'Palette, contrast, light and dark', to: '/appearance' },
           { icon: <AnimationIcon className="size-6" />, title: 'Motion', subtitle: 'How pages and rows move', to: '/settings/motion' },
           { icon: <TouchIcon className="size-6" />, title: 'Touch', subtitle: 'Haptics, ripples and gestures', to: '/settings/touch' },
           { icon: <Timer className="size-6" />, title: 'Daily capacity', subtitle: capacitySummary(me), to: '/settings/capacity' },
