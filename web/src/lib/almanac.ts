@@ -34,10 +34,41 @@ function season(turn: number): Season {
   return turn < 0.692 ? 'autumn' : 'winter';
 }
 
-/** One of some lines for a day, going through all of them before any comes round again. */
-function turnOf(lines: string[], day: number) {
+/**
+ * One of some lines for a turn. Turns counted up one at a time go through every line before any
+ * comes round again. Given the day's number on only some days, as a visitor's lines are, a line
+ * still can't come up again within as many days as there are lines.
+ */
+function turnOf(lines: string[], turn: number) {
   const step = [37, 41, 43, 47].find((prime) => lines.length % prime !== 0)!;
-  return lines[(day * step) % lines.length]!;
+  return lines[(turn * step) % lines.length]!;
+}
+
+// How many of a season's days go to its lines: about one in ten, so the fifteen or more lines a
+// season has last it longer than a year.
+const TURNS = 9;
+
+/**
+ * The season's line for a day, on the days that get one. A season is cut into nine parts and one
+ * day in each, settled by the part, goes to the season. Each takes the next turn through the
+ * season's lines, and a year picks up where the one before left off. So no line is said twice in
+ * a season, and none comes round again until the rest have had their turn.
+ */
+function seasonLine(facts: Facts, number: number, south: boolean) {
+  const at = (day: number) => season(yearTurn(new Date((day + 0.5) * 86_400_000), south));
+  const name = at(number);
+  let first = number;
+  while (at(first - 1) === name) first--;
+  let last = number;
+  while (at(last + 1) === name) last++;
+  const days = last - first + 1;
+  const part = Math.floor(((number - first) * TURNS) / days);
+  const from = Math.ceil((part * days) / TURNS);
+  const to = Math.ceil(((part + 1) * days) / TURNS);
+  // The year the season began in, which is the same all the way through one that runs past December.
+  const year = new Date(first * 86_400_000).getUTCFullYear();
+  if (number - first !== from + Math.floor(rng(`${name} ${year} ${part}`)() * (to - from))) return null;
+  return turnOf(facts.seasons[name], year * TURNS + part);
 }
 
 export interface LineOptions {
@@ -60,10 +91,9 @@ export function dayLine(now: Date, facts: Facts, { south = southern(), seen = []
   const about = facts.about.find(([name, lines]) => seen.includes(name) && rng(`${day} about ${name}`)() < Math.min(LINGER.has(name) ? 0.3 : 0.6, lines.length / 15));
   if (about) return turnOf(about[1], number);
 
-  const kind = rng(`${day} line`)();
-  if (kind < 0.08) return turnOf(skyTrend(now, south), number);
-  // About one day in ten, so the fifteen or more lines a season has last it longer than a year.
-  if (kind < 0.18) return turnOf(facts.seasons[season(yearTurn(now, south))], number);
+  const ofSeason = seasonLine(facts, number, south);
+  if (ofSeason) return ofSeason;
+  if (rng(`${day} line`)() < 0.08) return turnOf(skyTrend(now, south), number);
   // One step along the walk for every day since it began, whatever the days between were given.
   const walk = facts.walk;
   return walk[(((number - START) % walk.length) + walk.length) % walk.length]!;

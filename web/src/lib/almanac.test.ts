@@ -60,6 +60,25 @@ describe('the line under the view', () => {
     expect([...lines(1, true)].some((l) => summer.has(l))).toBe(true);
     expect([...lines(1, true)].some((l) => winter.has(l))).toBe(false);
   });
+
+  it('never says a line of the season twice in it, or again within the year', () => {
+    const seasonal = new Set(Object.values(FACTS.seasons).flat());
+    for (const south of [false, true]) {
+      const last = new Map<string, number>();
+      let said = 0;
+      for (let i = 0; i < 365 * 12; i++) {
+        const l = line(new Date(2026, 10, 30 + i, 20), { south, seen: [] });
+        if (!seasonal.has(l)) continue;
+        said++;
+        if (last.has(l)) expect(i - last.get(l)!, l).toBeGreaterThan(365);
+        last.set(l, i);
+      }
+      // Nine days of each season, less the ones the sky takes, and in time every line gets said.
+      expect(said).toBeGreaterThan(12 * 4 * 6);
+      expect(said).toBeLessThanOrEqual(12 * 4 * 9 + 9);
+      expect(last.size).toBe(seasonal.size);
+    }
+  });
 });
 
 describe('the lines themselves', () => {
