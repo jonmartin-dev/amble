@@ -11,7 +11,7 @@ import { PlanWeekSheet } from '../components/PlanWeekSheet.tsx';
 import { MoveSheet } from '../components/MoveSheet.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
-import { ButtonGroup, Chip, loadRatio, loadWord, minutesLabel, ScrollRow, titleAction } from '../components/ui.tsx';
+import { ButtonGroup, Chip, CLOSED_FILL, closedDay, loadRatio, loadWord, minutesLabel, ScrollRow, titleAction } from '../components/ui.tsx';
 import type { CalendarEvent, DayLoad, DayPick, Task } from '../lib/api.ts';
 import {
   addDays,
@@ -55,13 +55,14 @@ const slide: Variants = {
 
 const heavy = (load?: DayLoad) => load?.level === 'full' || load?.level === 'over';
 
-/** Seven bars, one per day, as tall as the day is full. */
+/** Seven bars, one per day, as tall as the day is full. A day with no room stands full in grey. */
 function WeekBars({ dates, loads, today, onPick }: { dates: string[]; loads: Map<string, DayLoad>; today: string; onPick: (d: string) => void }) {
   return (
     <div className="flex gap-1.5 rounded-[2rem] bg-surface-low p-4">
       {dates.map((date, i) => {
         const load = loads.get(date);
-        const ratio = load ? loadRatio(load) : 0;
+        const closed = !!load && closedDay(load);
+        const ratio = closed ? 1 : load ? loadRatio(load) : 0;
         const isToday = date === today;
         return (
           <button
@@ -74,7 +75,7 @@ function WeekBars({ dates, loads, today, onPick }: { dates: string[]; loads: Map
             <span className="relative flex h-28 w-full max-w-9 items-end overflow-hidden rounded-xl bg-surface-highest">
               {/* Full height, slid down so only its share shows: rises in, then glides as the day fills. */}
               <span
-                className={`enter-up fill-glide absolute inset-0 rounded-xl ${heavy(load) ? 'bg-warm' : isToday ? 'bg-primary' : 'bg-primary/60'}`}
+                className={`enter-up fill-glide absolute inset-0 rounded-xl ${closed ? CLOSED_FILL : heavy(load) ? 'bg-warm' : isToday ? 'bg-primary' : 'bg-primary/60'}`}
                 style={{ transform: `translateY(${100 - Math.max(ratio * 100, load?.tasks ? 8 : 0)}%)`, animationDelay: `${i * 30}ms` }}
               />
             </span>
@@ -285,10 +286,10 @@ function MonthGrid({
                 <span className="mt-auto text-[0.6875rem] leading-none text-on-surface-variant">{open || ''}</span>
               )}
               <span className={`mt-1 h-1.5 w-[70%] overflow-hidden rounded-full ${past ? '' : 'bg-surface-highest'}`}>
-                {!past && load && load.tasks > 0 && (
+                {!past && load && (load.tasks > 0 || closedDay(load)) && (
                   <span
-                    className={`block h-full rounded-full ${heavy(load) ? 'bg-warm' : 'bg-primary'}`}
-                    style={{ width: `${Math.max(loadRatio(load) * 100, 12)}%` }}
+                    className={`block h-full rounded-full ${closedDay(load) ? CLOSED_FILL : heavy(load) ? 'bg-warm' : 'bg-primary'}`}
+                    style={{ width: `${closedDay(load) ? 100 : Math.max(loadRatio(load) * 100, 12)}%` }}
                   />
                 )}
               </span>
@@ -448,7 +449,7 @@ export function Calendar() {
               <>
                 <MonthGrid anchor={anchor} dates={dates} loads={loads} byDay={byDay} today={today} onOpen={setOpenDay} />
                 <p className="mt-2 px-1 text-sm text-on-surface-variant">
-                  Bars show how full each day is, and amber means heavy. Numbers are open tasks, and ticks count what got done. Tap a day to see or change its plan.
+                  Bars show how full each day is: amber means heavy, and grey means no room. Numbers are open tasks, and ticks count what got done. Tap a day to see or change its plan.
                 </p>
               </>
             )}

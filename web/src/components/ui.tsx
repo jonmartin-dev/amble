@@ -704,9 +704,13 @@ export const titleAction = 'tap -my-2.5 h-10 rounded-full px-3 text-sm font-medi
 
 const loadWords: Record<DayLoad['level'], string> = { light: 'Light', moderate: 'Steady', full: 'Full', over: 'Too much' };
 
+/** A day with no room for tasks and none on it: a day off, or one its calendar fills. Its bar is full in a quiet grey, so it doesn't pass for a free day. */
+export const closedDay = (load: DayLoad) => load.capacityMinutes === 0 && !load.tasks;
+export const CLOSED_FILL = 'bg-outline-variant';
+
 /** A day's load in a word. A day with no room for tasks is a day off when it was set to none, and has no room when its calendar fills it. */
 export function loadWord(load: DayLoad) {
-  if (load.capacityMinutes === 0 && !load.tasks) return load.baseCapacityMinutes === 0 ? 'Day off' : 'No room';
+  if (closedDay(load)) return load.baseCapacityMinutes === 0 ? 'Day off' : 'No room';
   return load.tasks === 0 ? 'Wide open' : loadWords[load.level];
 }
 
@@ -728,12 +732,13 @@ export function LoadBar({
   track?: string;
   fill?: string;
 }) {
-  const pct = Math.max(loadRatio(load) * 100, load.tasks ? 4 : 2);
+  const closed = closedDay(load);
+  const pct = closed ? 100 : Math.max(loadRatio(load) * 100, load.tasks ? 4 : 2);
   const heavy = load.level === 'full' || load.level === 'over';
   return (
     <div className={`h-3 overflow-hidden rounded-full ${track} ${className}`}>
       {/* Full width, slid left so only `pct` of it shows: the round end stays round. */}
-      <div className={`fill-glide h-full rounded-full ${heavy ? 'bg-warm' : fill}`} style={{ transform: `translateX(${pct - 100}%)` }} />
+      <div className={`fill-glide h-full rounded-full ${closed ? CLOSED_FILL : heavy ? 'bg-warm' : fill}`} style={{ transform: `translateX(${pct - 100}%)` }} />
     </div>
   );
 }
@@ -743,7 +748,8 @@ export function LoadBar({
  * from the top, and an empty day is an empty ring, since a sliver of one reads as a dot.
  */
 export function LoadRing({ load, className = 'size-10' }: { load: DayLoad; className?: string }) {
-  const pct = load.tasks ? Math.max(loadRatio(load) * 100, 4) : 0;
+  const closed = closedDay(load);
+  const pct = closed ? 100 : load.tasks ? Math.max(loadRatio(load) * 100, 4) : 0;
   const heavy = load.level === 'full' || load.level === 'over';
   return (
     <svg viewBox="0 0 40 40" className={`shrink-0 -rotate-90 ${className}`} aria-hidden>
@@ -758,7 +764,7 @@ export function LoadRing({ load, className = 'size-10' }: { load: DayLoad; class
         pathLength={100}
         strokeDasharray="100 100"
         strokeDashoffset={100 - pct}
-        className={`fill-glide ${heavy ? 'stroke-warm' : 'stroke-primary'} ${pct ? '' : 'opacity-0'}`}
+        className={`fill-glide ${closed ? 'stroke-outline-variant' : heavy ? 'stroke-warm' : 'stroke-primary'} ${pct ? '' : 'opacity-0'}`}
       />
     </svg>
   );
