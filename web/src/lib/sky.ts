@@ -188,11 +188,39 @@ export function skyEvent(date: Date, south = southern()) {
 
   const phase = moonPhase(date);
   const NEAR = 0.017; // Half a day either side.
-  if (Math.abs(phase - 0.5) < NEAR) return south ? 'There’s a full moon tonight.' : `Tonight’s full moon is the ${moonName(date)} Moon.`;
-  if (phase < NEAR || phase > 1 - NEAR) return 'A new moon tonight, so the stars have the sky to themselves.';
-  if (Math.abs(phase - 0.25) < NEAR || Math.abs(phase - 0.75) < NEAR) return 'The moon is exactly half lit tonight.';
+  // Which month of the moon this is, so each of its turns is put a different way from the last.
+  const month = Math.floor(date.getTime() / 86_400_000 / SYNODIC);
+  const say = (lines: string[]) => lines[month % lines.length]!;
+  if (Math.abs(phase - 0.5) < NEAR) return south ? say(FULL) : `Tonight’s full moon is the ${moonName(date)} Moon.`;
+  if (phase < NEAR || phase > 1 - NEAR) return say(NEW);
+  // A half moon comes round twice a month, so it only gets the line every other time.
+  if (month % 2 === 0 && Math.abs(phase - 0.25) < NEAR) return say(GROWING);
+  if (month % 2 === 1 && Math.abs(phase - 0.75) < NEAR) return say(SHRINKING);
   return null;
 }
+
+// The moon's four turns, each said a few ways. All of it holds north and south of the equator.
+const FULL = ['There’s a full moon tonight.', 'The moon is full tonight, and up from sunset to sunrise.', 'A full moon tonight. It rose as the sun went down.'];
+const NEW = [
+  'A new moon tonight, so the stars have the sky to themselves.',
+  'The moon is new tonight. It was up all day beside the sun, out of sight.',
+  'No moon tonight, which makes it a good night for stars.',
+];
+const GROWING = [
+  'The moon is exactly half lit tonight.',
+  'Half a moon tonight, and growing.',
+  'Tonight’s half moon was at its highest around sunset.',
+  'A week ago the moon was new. A week from now it will be full.',
+];
+const SHRINKING = [
+  'Half a moon tonight, and shrinking.',
+  'Tonight’s half moon doesn’t rise until about midnight.',
+  'The moon is half lit tonight, on its way to new.',
+  'A week ago the moon was full. In another week it will be new.',
+];
+// The moon on an ordinary night, growing or shrinking, said a few ways.
+const WAXING = ['The moon is waxing tonight.', 'The moon is growing, night by night.', 'There’s a little more moon tonight than there was last night.'];
+const WANING = ['The moon is waning tonight.', 'The moon is shrinking, night by night.', 'There’s a little less moon tonight than there was last night.'];
 
 /** What the moon and the length of the days are doing on an ordinary day: a few lines to choose from. */
 export function skyTrend(date: Date, south = southern()) {
@@ -200,7 +228,8 @@ export function skyTrend(date: Date, south = southern()) {
   const waxing = phase < 0.5;
   const toNext = Math.max(1, Math.round((waxing ? 0.5 - phase : 1 - phase) * SYNODIC));
   const next = waxing ? 'Full moon' : 'New moon';
-  const lines = [`The moon is ${waxing ? 'waxing' : 'waning'} tonight.`, toNext === 1 ? `${next} tomorrow.` : `${next} in ${toNext} days.`];
+  const moon = (waxing ? WAXING : WANING)[Math.floor(date.getTime() / 86_400_000 / SYNODIC) % WAXING.length]!;
+  const lines = [moon, toNext === 1 ? `${next} tomorrow.` : `${next} in ${toNext} days.`];
 
   // The days lengthen from midwinter to midsummer. On the way down, only the last month before
   // the shortest day is worth a line.

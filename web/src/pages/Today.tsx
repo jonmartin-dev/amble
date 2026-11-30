@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import ChevronRight from '~icons/material-symbols/chevron-right-rounded';
 import Sparkle from '~icons/material-symbols/auto-awesome-outline-rounded';
 import Sun from '~icons/material-symbols/wb-sunny-outline-rounded';
-import { DayScene, useDayView } from '../components/DayScene.tsx';
+import { DayScene, useDayView, useFacts } from '../components/DayScene.tsx';
 import { EventList } from '../components/Events.tsx';
 import { MoveSheet } from '../components/MoveSheet.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
@@ -110,7 +110,8 @@ function DayEnd({ finished, arrive, open, onToggle }: { finished: number; arrive
     <>
       <DayScene made={made} arrive={arrive} className="max-w-lg" />
       <p className="display mt-6 text-[1.625rem] leading-tight font-medium">{finished ? 'Done for today' : 'A clear day'}</p>
-      <p className="mt-1.5 max-w-88 text-on-surface-variant">{line}</p>
+      {/* A line's height is kept for it, for the moment before the lines arrive. */}
+      <p className="mt-1.5 min-h-6 max-w-88 text-on-surface-variant">{line}</p>
       {finished > 0 && (
         <SectionToggle open={open} onToggle={onToggle} className="mt-4 mb-4 justify-center">
           {finished} finished
@@ -121,6 +122,9 @@ function DayEnd({ finished, arrive, open, onToggle }: { finished: number; arrive
 }
 
 export function Today() {
+  // The lines a finished day ends on are a file of their own. Asked for as Today opens, they're
+  // here long before the last thing is ticked off.
+  useFacts();
   const me = useMe();
   const { data: household } = useMembers();
   const others = household?.members.filter((m) => m.id !== me?.id) ?? [];

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
-import { dayLine } from '../lib/almanac.ts';
+import { dayLine, factsNow, loadFacts } from '../lib/almanac.ts';
 import { useMotion } from '../lib/motion-settings.ts';
 import { HEIGHT, view, WIDTH, type Bit, type View } from '../lib/scene.ts';
 
@@ -21,15 +21,33 @@ function useNow(every = 5 * 60_000) {
   return now;
 }
 
-/** The view as it is now, and the line that goes under it. Both change as the day goes on. */
+/** The lines the view can end on, once they're here: they're a file of their own (lib/facts). */
+export function useFacts() {
+  const [facts, setFacts] = useState(factsNow);
+  useEffect(() => {
+    if (facts) return;
+    let wanted = true;
+    void loadFacts().then((got) => wanted && setFacts(got));
+    return () => {
+      wanted = false;
+    };
+  }, [facts]);
+  return facts;
+}
+
+/**
+ * The view as it is now, and the line that goes under it. Both change as the day goes on. The line
+ * is empty for the moment it takes the lines to arrive, if they haven't yet.
+ */
 export function useDayView(): { made: View; line: string } {
   const now = useNow();
+  const facts = useFacts();
   // useId's colons would end a url(#...) early.
   const tag = `v${useId().replace(/[^a-z0-9]/gi, '')}`;
   return useMemo(() => {
     const made = view(now, { tag });
-    return { made, line: dayLine(now, { seen: made.seen }) };
-  }, [now, tag]);
+    return { made, line: facts ? dayLine(now, facts, { seen: made.seen }) : '' };
+  }, [now, tag, facts]);
 }
 
 const share = (n: number, of: number) => `${(n / of) * 100}%`;

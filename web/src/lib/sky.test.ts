@@ -98,7 +98,19 @@ describe('what the sky is doing today', () => {
   it('gives a full moon its old name in the north, with the Harvest Moon nearest the equinox', () => {
     expect(skyEvent(utc('2025-09-07T18:09'), false)).toBe('Tonight’s full moon is the Corn Moon.');
     expect(skyEvent(utc('2025-10-07T03:48'), false)).toBe('Tonight’s full moon is the Harvest Moon.');
-    expect(skyEvent(utc('2025-10-07T03:48'), true)).toBe('There’s a full moon tonight.');
+    expect(skyEvent(utc('2025-10-07T03:48'), true)).toMatch(/full moon tonight|moon is full tonight/);
+  });
+
+  it('puts the moon’s turns a different way from one month to the next', () => {
+    const said = new Set<string>();
+    // A year of new moons, a month apart from one in September 2025.
+    for (let i = 0; i < 12; i++) {
+      const at = new Date(utc('2025-09-21T19:54').getTime() + i * 29.530588853 * 86_400_000);
+      const line = skyEvent(at, true);
+      // A night the meteors are at their best goes to them.
+      if (line && /moon/.test(line)) said.add(line);
+    }
+    expect(said.size).toBe(3);
   });
 
   it('says nothing special on an ordinary day', () => {
@@ -107,7 +119,7 @@ describe('what the sky is doing today', () => {
 
   it('has the moon and the length of the days to fall back on', () => {
     const lines = skyTrend(new Date(2026, 10, 29, 20), false);
-    expect(lines[0]).toBe('The moon is waning tonight.');
+    expect(lines[0]).toMatch(/waning tonight|shrinking, night by night|a little less moon/);
     expect(lines[1]).toMatch(/^New moon in \d+ days\.$/);
     expect(lines[2]).toBe('3 weeks to the shortest day.');
     expect(skyTrend(new Date(2026, 10, 29, 20), true)[2]).toBe('3 weeks to the longest day.');
