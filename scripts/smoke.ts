@@ -231,7 +231,8 @@ await check("a meal's ingredients go to Groceries, each in its aisle", async (p)
   const { group } = (await (await local(p).post(`/groups`, { data: { name: `Meals ${run}`, kind: 'list', template: 'meals' } })).json()) as { group: { id: string } };
   await local(p).post(`/lists/${group.id}/items`, { data: { name: 'Tacos', section: 'Friday', parts: ['Tortillas', 'Salsa'] } });
   await p.goto(`${base}/list/${group.id}`);
-  await p.getByRole('button', { name: /^Tacos/ }).click({ button: 'right' });
+  // A long press on a phone; a right click opens the same sheet here.
+  await p.getByText('Tacos', { exact: true }).click({ button: 'right' });
   await p.getByRole('button', { name: 'Add all 2 to Groceries' }).click();
   await until(p, 'Added 2 to Groceries');
   for (let i = 0; i < 20; i++) {

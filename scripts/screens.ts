@@ -19,8 +19,12 @@ const routes = [
   '/settings/groups',
   '/settings/capacity',
   '/settings/calendars',
+  '/settings/motion',
+  '/settings/touch',
   '/settings/notifications',
   '/settings/ai',
+  '/settings/sync',
+  '/settings/server',
   '/appearance',
   '/connections',
   '/household',
@@ -127,6 +131,12 @@ for (const v of variants) {
   if (rich) {
     await page.goto(`${base}/task/${rich.id}`);
     await page.waitForLoadState('networkidle');
+    // A task with no day or repeat set keeps both behind More details.
+    const more = page.getByRole('button', { name: /^More details/ });
+    if (await more.count()) {
+      await more.click();
+      await page.waitForTimeout(600);
+    }
     await page.locator('main').getByText(/Someday|Today|Tomorrow|day$/).locator('visible=true').first().click();
     await page.waitForTimeout(900);
     await shoot('move', false);
@@ -153,7 +163,8 @@ for (const v of variants) {
   await page.getByRole('radio', { name: 'Month' }).click();
   await page.waitForTimeout(700);
   await shoot('calendar-month');
-  await page.getByRole('button', { name: /, (Light|Steady|Full|Too much|Wide open|No room|Day off)/ }).filter({ hasText: /\d/ }).nth(15).click();
+  // Today's: only days still to come say how full they are, and a month's last days leave few of them.
+  await page.getByRole('button', { name: /, (Light|Steady|Full|Too much|Wide open|No room|Day off)/ }).filter({ hasText: /\d/ }).first().click();
   await page.waitForTimeout(900);
   await shoot('day', false);
   await closeSheet();
