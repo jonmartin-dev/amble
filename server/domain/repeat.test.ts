@@ -124,7 +124,8 @@ describe('repeating tasks', () => {
     completeTasks(db, asJon, [filter!.id]);
     const next = listTasks(db, jon, { query: 'Furnace' })[0]!;
     expect(next.dueDate).toBe(Temporal.PlainDate.from(today).add({ months: 3 }).toString());
-    expect(skipTask(db, asJon, next.id).dueDate).toBe(Temporal.PlainDate.from(today).add({ months: 6 }).toString());
+    // Three months on from the new date, not six from today: from November 29 that's February 28, then May 28.
+    expect(skipTask(db, asJon, next.id).dueDate).toBe(Temporal.PlainDate.from(today).add({ months: 3 }).add({ months: 3 }).toString());
 
     const [chore] = createTasks(db, asJon, [{ title: 'Mop', plannedDate: today, repeat: weekly([dow()]) }]);
     expect(skipTask(db, asJon, chore!.id).plannedDate).toBe(addDays(today, 7));
