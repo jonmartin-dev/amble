@@ -147,7 +147,7 @@ function PilingUp({ data }: { data: StatsData }) {
               </span>
               <span className="mt-1 block text-xs text-on-surface-variant">
                 {g.oldestDays > 0 ? `Oldest has waited ${plural(g.oldestDays, 'day')}` : 'All added today'}
-                {net > 0 ? ` · ${net} more than a month ago` : net < 0 ? ` · ${-net} fewer than a month ago` : ''}
+                {net > 0 ? ` · ${net} more open than a month ago` : net < 0 ? ` · ${-net} fewer open than a month ago` : ''}
               </span>
             </span>
           </li>
