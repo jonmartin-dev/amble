@@ -40,7 +40,7 @@ export function Settings() {
   const lists = groups?.filter((g) => g.kind === 'list').length ?? 0;
   const taskGroups = (groups?.length ?? 0) - lists;
 
-  const showStreaks = me?.showStreaks ?? true;
+  const showStreaks = me?.showStreaks ?? false;
   const { data: ai } = useAi();
   const { data: calendars } = useCalendars();
   const push = usePushState();
@@ -80,7 +80,7 @@ export function Settings() {
           {
             icon: <Trophy className="size-6" />,
             title: 'Streaks and records',
-            subtitle: 'Shown on your Stats page',
+            subtitle: 'On your Stats page, when this is on',
             trailing: <Switch checked={showStreaks} onChange={(v) => saveMe({ showStreaks: v }, `${v ? 'Show' : 'Hide'} streaks`)} label="Show streaks and records" />,
           },
         ]}

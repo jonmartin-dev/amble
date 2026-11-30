@@ -8,7 +8,7 @@ import { aiProviderFor, type Ai } from './ai/client.ts';
 import { registerApi } from './api.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db/index.ts';
-import { members, serverSettings, type Member } from './db/schema.ts';
+import { members, NEW_MEMBER, serverSettings, type Member } from './db/schema.ts';
 import { seedStarterGroups } from './db/seed.ts';
 import { CopyError, restoredCopy, savedCopy, type CopyEngine } from './domain/copies.ts';
 import type { FileStore } from './domain/files.ts';
@@ -75,7 +75,7 @@ export function startDevice(db: Db, config: Config, name: string): Member {
     const id = crypto.randomUUID();
     const member = db
       .insert(members)
-      .values({ id, email: `${id}@${DEVICE_EMAIL_DOMAIN}`, name, role: 'admin', timezone: config.timezone })
+      .values({ ...NEW_MEMBER, id, email: `${id}@${DEVICE_EMAIL_DOMAIN}`, name, role: 'admin', timezone: config.timezone })
       .returning()
       .get();
     setDeviceMember(db, member.id);

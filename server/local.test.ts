@@ -65,7 +65,8 @@ describe('Amble on a device', () => {
     expect((await call('GET', '/groups')).status).toBe(401);
     const started = await call('POST', '/device/start', { name: 'Sam' });
     expect(started.status).toBe(201);
-    expect(started.json.member).toMatchObject({ name: 'Sam', role: 'admin', timezone: 'America/Chicago' });
+    // Nobody new gets a streak they didn't ask for.
+    expect(started.json.member).toMatchObject({ name: 'Sam', role: 'admin', timezone: 'America/Chicago', showStreaks: false });
     expect(isDeviceEmail(started.json.member.email)).toBe(true);
     // Starting again keeps the same person.
     expect((await call('POST', '/device/start', { name: 'Someone else' })).json.member.id).toBe(started.json.member.id);

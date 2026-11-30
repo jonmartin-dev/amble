@@ -11,7 +11,7 @@ import { eq } from 'drizzle-orm';
 import type { AiEffort, AiProviderId } from '../../shared/ai.ts';
 import type { RemoteAi } from '../ai/client.ts';
 import type { Db } from '../db/open.ts';
-import { attachments, groups, listItems, members, serverSettings, tasks } from '../db/schema.ts';
+import { attachments, groups, listItems, members, NEW_MEMBER, serverSettings, tasks } from '../db/schema.ts';
 import type { FileStore, StoredFile } from '../domain/files.ts';
 import { latestReading, startCapture, stamp, stopCapture } from './capture.ts';
 import { createDrive, DriveAuthError, DriveError, HOUSEHOLD_MIME, pack, unpack, type Drive, type DriveFile } from './drive.ts';
@@ -665,7 +665,7 @@ export function createSyncService({
       );
       if (!db.select().from(members).where(eq(members.email, address)).get()) {
         const timezone = db.select({ tz: members.timezone }).from(members).get()?.tz ?? 'UTC';
-        db.insert(members).values({ email: address, name: name.trim() || address.split('@')[0]!, timezone }).run();
+        db.insert(members).values({ ...NEW_MEMBER, email: address, name: name.trim() || address.split('@')[0]!, timezone }).run();
       }
       service.stamp();
     },

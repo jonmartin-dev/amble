@@ -29,12 +29,17 @@ export const members = sqliteTable('members', {
   startMinutes: integer('start_minutes'),
   // How full they like their days: where a day reads as Full, and how far "plan my week" fills one.
   dayFill: text('day_fill', { enum: ['roomy', 'balanced', 'packed'] }).notNull().default('balanced'),
+  // Their records on the Stats page, a streak among them. The column's default is from when
+  // records always showed; anyone new starts with them off (NEW_MEMBER).
   showStreaks: integer('show_streaks', { mode: 'boolean' }).notNull().default(true),
   // Quick add sends what's typed to the AI model for review, when one is set up.
   smartAdd: integer('smart_add', { mode: 'boolean' }).notNull().default(true),
   createdAt: createdAt(),
   lastLoginAt: integer('last_login_at', { mode: 'timestamp_ms' }),
 });
+
+/** What anyone new starts with where it differs from a column's own default: no streak they didn't ask for. */
+export const NEW_MEMBER = { showStreaks: false } as const;
 
 export const sessions = sqliteTable(
   'sessions',

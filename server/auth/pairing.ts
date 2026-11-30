@@ -10,7 +10,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { and, count, eq, isNull, lt } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
-import { members, pairCodes, type Member } from '../db/schema.ts';
+import { members, NEW_MEMBER, pairCodes, type Member } from '../db/schema.ts';
 import { isDeviceEmail } from '../local.ts';
 
 /** A code shown on a device lasts this long. */
@@ -131,6 +131,7 @@ function newMember(db: Db, config: Config, who: Newcomer & { name: string }, rol
   return db
     .insert(members)
     .values({
+      ...NEW_MEMBER,
       id,
       email: email && !taken ? email : `${id}@device.invalid`,
       name: who.name.slice(0, 80),

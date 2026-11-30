@@ -1,7 +1,7 @@
 import { count, eq } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
-import { members, type Member } from '../db/schema.ts';
+import { members, NEW_MEMBER, type Member } from '../db/schema.ts';
 
 const memberColors = ['green', 'blue', 'orange', 'violet', 'teal', 'rose'];
 
@@ -54,6 +54,7 @@ export function upsertMember(db: Db, config: Config, identity: Identity, now = D
   return db
     .insert(members)
     .values({
+      ...NEW_MEMBER,
       email,
       name: identity.name?.trim() || email.split('@')[0]!,
       avatarUrl: identity.avatarUrl,
@@ -73,6 +74,7 @@ export function inviteMember(db: Db, config: Config, input: { email: string; nam
   return db
     .insert(members)
     .values({
+      ...NEW_MEMBER,
       email,
       name: input.name.trim(),
       color: memberColors[(row?.n ?? 0) % memberColors.length]!,
