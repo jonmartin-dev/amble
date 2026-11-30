@@ -1,8 +1,12 @@
 # Amble privacy policy
 
-Last updated November 2, 2026
+Last updated November 29, 2026
 
-This covers the Amble app for Android. Amble keeps everything you put in it (tasks, lists, notes, links, photos and files) in its own storage on your phone, and nothing leaves the phone unless you turn on or use one of the things below. There's no account to make, no ads and no analytics. Amble has no servers of its own, and its developer never receives your data.
+This covers the Amble app for Android. Amble keeps everything you put in it (tasks, lists, notes, links, photos and files) in its own storage on your phone, and nothing leaves the phone unless you turn on or use one of the things below, or your phone's own backup is on. There's no account to make, no ads and no analytics. Amble has no servers of its own, and its developer never receives your data.
+
+## Your phone's own backup
+
+If backup is on in your phone's settings, Android includes Amble's data in the backup it keeps in your own Google account, as it does for most apps, and can bring it back when you set up a new phone. That's between your phone and Google, under [Google's privacy policy](https://policies.google.com/privacy). Amble's developer never sees it. Backup is turned on and off in the phone's Settings, under Google.
 
 ## Sync with Google Drive
 
@@ -50,7 +54,7 @@ Amble never sells your data or shares it with anyone besides the services above 
 
 ## Removing your data
 
-Stop syncing in Settings, then uninstall Amble or clear its storage in Android's settings to remove everything from your phone. A household file in Google Drive is removed like any other file there. Amble's hidden copy goes when you disconnect Amble at myaccount.google.com/connections. Whoever runs your household's server can remove your account and its copy there.
+Stop syncing in Settings, then uninstall Amble or clear its storage in Android's settings to remove everything from your phone. A backup your phone made is managed in the phone's Settings, under Google. A household file in Google Drive is removed like any other file there. Amble's hidden copy goes when you disconnect Amble at myaccount.google.com/connections. Whoever runs your household's server can remove your account and its copy there.
 
 ## Changes and questions
 

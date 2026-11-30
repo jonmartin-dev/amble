@@ -26,14 +26,24 @@ export function Privacy() {
         Amble
       </a>
       <h1 className="display mt-4 text-4xl font-medium">Privacy</h1>
-      <p className="mt-2 text-on-surface-variant">Last updated November 1, 2026</p>
+      <p className="mt-2 text-on-surface-variant">Last updated November 29, 2026</p>
 
       <div className="mt-8 flex flex-col gap-5 [&_h2]:display [&_h2]:text-xl [&_h2]:font-medium">
         <p>
           Amble runs on your device. Everything you put in it (tasks, lists, notes, links and files) is kept in its own storage on
-          this device, and nothing goes anywhere unless you set up one of the things below. There's no account to make, no ads and
-          no analytics.
+          this device, and nothing goes anywhere unless you set up one of the things below{native ? ", or your phone's own backup is on" : ''}.
+          There's no account to make, no ads and no analytics.
         </p>
+        {native && (
+          <>
+            <h2>Your phone's own backup</h2>
+            <p>
+              If backup is on in your phone's settings, Android includes Amble's data in the backup it keeps in your own Google
+              account, as it does for most apps, and can bring it back when you set up a new phone. That's between your phone and
+              Google. Backup is turned on and off in the phone's Settings, under Google.
+            </p>
+          </>
+        )}
         <h2>Sync with Google Drive</h2>
         <p>
           If you turn on sync, Amble keeps a copy in your Google Drive and brings your other devices in step with it. Just for you, the
