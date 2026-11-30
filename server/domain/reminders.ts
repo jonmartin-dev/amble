@@ -1,9 +1,9 @@
 // Reminders: one notification about a task, at a time someone chose. They're personal: only the
 // person who set one sees it on the task or gets the notification. Nothing in Amble sets one on
 // its own.
-import { and, asc, eq, inArray, isNull, lte } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, or } from 'drizzle-orm';
 import type { Db } from '../db/index.ts';
-import { members, reminders, tasks, type Member } from '../db/schema.ts';
+import { attachments, groups, listItems, members, reminders, subtasks, taskLinks, tasks, type Member, type Task } from '../db/schema.ts';
 import { DomainError } from './household.ts';
 import { reminderId } from '../lib/ids.ts';
 
@@ -48,30 +48,193 @@ export function setReminder(db: Db, member: Member, taskId: string, at: Date | n
     .run();
 }
 
-/** Puts a reminder off for a while; it goes out again then. Returns its task. */
-export function snoozeReminder(db: Db, member: Member, id: string, minutes: number) {
+/**
+ * Puts a reminder off for a while (by minutes or to a chosen time); it goes out again then.
+ * Returns its task. A snooze applied late from the phone's shade may already be in the past.
+ */
+export function snoozeReminder(db: Db, member: Member, id: string, target: number | Date, late = false) {
   const row = db
     .select()
     .from(reminders)
     .where(and(eq(reminders.id, id), eq(reminders.memberId, member.id)))
     .get();
   if (!row) throw new DomainError('That reminder is gone.');
+  const fireAt = target instanceof Date ? target : new Date(Date.now() + target * 60_000);
+  if (Number.isNaN(fireAt.getTime())) throw new DomainError("That isn't a time.");
+  const now = Date.now();
+  if (!late && fireAt.getTime() < now - GRACE_MS) throw new DomainError('That time has already passed. Pick a later one.');
+  if (fireAt.getTime() > now + MAX_AHEAD_MS) throw new DomainError('A reminder can be at most two years ahead.');
   db.update(reminders)
-    .set({ fireAt: new Date(Date.now() + minutes * 60_000), sentAt: null, outcome: null })
+    .set({ fireAt, sentAt: null, outcome: null })
     .where(eq(reminders.id, id))
     .run();
   return row.taskId;
 }
 
+export interface ReminderTaskContext {
+  groupName: string | null;
+  isPrivate: boolean;
+  listId: string | null;
+  listName: string | null;
+  listItems: string[];
+  listCount: number;
+  steps: string[];
+  stepsTotal: number;
+  stepsDone: number;
+  fromName: string | null;
+  linkUrl: string | null;
+  linkTitle: string | null;
+  photoFileId: string | null;
+  photoHasPreview: boolean;
+}
+
+const PHOTO_MIME = /^image\/(png|jpeg|gif|webp|avif)$/;
+const MAX_PREVIEW_LINES = 6;
+
+function formatListItem(item: { name: string; quantity: string | null }) {
+  return item.quantity ? `${item.name} (${item.quantity})` : item.name;
+}
+
+/**
+ * Loads the extra context notifications show for a batch of tasks (group, steps, linked list
+ * items, who handed it over, first link and first photo), respecting private groups and lists.
+ */
+export function reminderContextFor(db: Db, viewerId: string, rows: Task[]): Map<string, ReminderTaskContext> {
+  const out = new Map<string, ReminderTaskContext>();
+  if (rows.length === 0) return out;
+  const taskIds = rows.map((t) => t.id);
+  const groupIds = [...new Set(rows.flatMap((t) => [t.groupId, t.listId]).filter((x): x is string => x != null))];
+  const creatorIds = [...new Set(rows.map((t) => t.createdById).filter((x): x is string => x != null && x !== viewerId))];
+
+  const groupRows = groupIds.length ? db.select().from(groups).where(inArray(groups.id, groupIds)).all() : [];
+  const groupById = new Map(groupRows.map((g) => [g.id, g]));
+
+  const creatorRows = creatorIds.length ? db.select({ id: members.id, name: members.name }).from(members).where(inArray(members.id, creatorIds)).all() : [];
+  const creatorById = new Map(creatorRows.map((m) => [m.id, m.name]));
+
+  const subRows = db.select().from(subtasks).where(inArray(subtasks.taskId, taskIds)).orderBy(asc(subtasks.sortOrder)).all();
+  const subsByTask = new Map<string, typeof subRows>();
+  for (const s of subRows) subsByTask.set(s.taskId, [...(subsByTask.get(s.taskId) ?? []), s]);
+
+  const visibleListIds = [
+    ...new Set(
+      rows
+        .map((t) => t.listId)
+        .filter((id): id is string => {
+          if (!id) return false;
+          const g = groupById.get(id);
+          return g != null && (!g.privateTo || g.privateTo === viewerId);
+        }),
+    ),
+  ];
+  const itemRows = visibleListIds.length
+    ? db
+        .select({ groupId: listItems.groupId, name: listItems.name, quantity: listItems.quantity })
+        .from(listItems)
+        .where(and(inArray(listItems.groupId, visibleListIds), isNull(listItems.checkedAt)))
+        .orderBy(asc(listItems.sortOrder), asc(listItems.createdAt))
+        .all()
+    : [];
+  const itemsByList = new Map<string, { name: string; quantity: string | null }[]>();
+  for (const item of itemRows) itemsByList.set(item.groupId, [...(itemsByList.get(item.groupId) ?? []), item]);
+
+  const linkRows = db.select().from(taskLinks).where(inArray(taskLinks.taskId, taskIds)).orderBy(asc(taskLinks.createdAt)).all();
+  const firstLinkByTask = new Map<string, (typeof linkRows)[number]>();
+  for (const l of linkRows) if (!firstLinkByTask.has(l.taskId)) firstLinkByTask.set(l.taskId, l);
+
+  const fileRows = db
+    .select()
+    .from(attachments)
+    .where(and(inArray(attachments.taskId, taskIds), isNull(attachments.removedAt)))
+    .orderBy(asc(attachments.createdAt))
+    .all();
+  const firstPhotoByTask = new Map<string, (typeof fileRows)[number]>();
+  for (const f of fileRows) if (!firstPhotoByTask.has(f.taskId) && PHOTO_MIME.test(f.mime)) firstPhotoByTask.set(f.taskId, f);
+
+  for (const task of rows) {
+    const grp = task.groupId ? (groupById.get(task.groupId) ?? null) : null;
+    const rawList = task.listId ? (groupById.get(task.listId) ?? null) : null;
+    const list = rawList && (!rawList.privateTo || rawList.privateTo === viewerId) ? rawList : null;
+    const subs = subsByTask.get(task.id) ?? [];
+    const openSubs = subs.filter((s) => !s.done);
+    const listOpen = list ? (itemsByList.get(list.id) ?? []) : [];
+    const creator = task.createdById && task.createdById !== viewerId ? creatorById.get(task.createdById) : null;
+    const link = firstLinkByTask.get(task.id) ?? null;
+    const photo = firstPhotoByTask.get(task.id) ?? null;
+    out.set(task.id, {
+      groupName: grp?.name ?? null,
+      isPrivate: Boolean(grp?.privateTo || list?.privateTo),
+      listId: list?.id ?? null,
+      listName: list?.name ?? null,
+      listItems: listOpen.slice(0, MAX_PREVIEW_LINES).map(formatListItem),
+      listCount: listOpen.length,
+      steps: openSubs.slice(0, MAX_PREVIEW_LINES).map((s) => s.title),
+      stepsTotal: subs.length,
+      stepsDone: subs.length - openSubs.length,
+      fromName: creator ? (creator.split(/\s+/)[0] ?? creator) : null,
+      linkUrl: link?.url ?? null,
+      linkTitle: link?.title ?? null,
+      photoFileId: photo?.id ?? null,
+      photoHasPreview: photo?.previewSha256 != null,
+    });
+  }
+  return out;
+}
+
 /** A person's reminders still to come, soonest first, on tasks that are still open. */
 export function upcomingReminders(db: Db, member: Member) {
-  return db
-    .select({ id: reminders.id, taskId: tasks.id, title: tasks.title, at: reminders.fireAt, dueDate: tasks.dueDate, notes: tasks.notes })
+  const rows = db
+    .select({ id: reminders.id, at: reminders.fireAt, task: tasks })
     .from(reminders)
     .innerJoin(tasks, eq(reminders.taskId, tasks.id))
-    .where(and(eq(reminders.memberId, member.id), isNull(reminders.sentAt), eq(tasks.status, 'open')))
+    .leftJoin(groups, eq(tasks.groupId, groups.id))
+    .where(
+      and(
+        eq(reminders.memberId, member.id),
+        isNull(reminders.sentAt),
+        eq(tasks.status, 'open'),
+        or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, member.id)),
+      ),
+    )
     .orderBy(asc(reminders.fireAt))
     .all();
+  const ctx = reminderContextFor(
+    db,
+    member.id,
+    rows.map((r) => r.task),
+  );
+  return rows.map(({ id, at, task }) => ({
+    id,
+    taskId: task.id,
+    title: task.title,
+    at,
+    dueDate: task.dueDate,
+    notes: task.notes,
+    task,
+    context: ctx.get(task.id)!,
+  }));
+}
+
+/**
+ * Every reminder for this person whose task is still open (including ones already shown), as
+ * { id: fireAtMs }. Used by the phone to clear delivered notifications once a task is finished or
+ * a reminder is moved elsewhere.
+ */
+export function openReminderTimes(db: Db, member: Member): Record<string, number> {
+  const rows = db
+    .select({ id: reminders.id, at: reminders.fireAt })
+    .from(reminders)
+    .innerJoin(tasks, eq(reminders.taskId, tasks.id))
+    .leftJoin(groups, eq(tasks.groupId, groups.id))
+    .where(
+      and(
+        eq(reminders.memberId, member.id),
+        eq(tasks.status, 'open'),
+        or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, member.id)),
+      ),
+    )
+    .all();
+  return Object.fromEntries(rows.map((r) => [r.id, r.at.getTime()]));
 }
 
 /** Reminders whose time has come and that haven't gone out. */

@@ -1,6 +1,9 @@
 // What reminders are shown through: the app itself, on the device (./local-push.ts). In the Android
 // app the phone shows them at their time even with Amble closed (web/src/lib/native.ts).
+import type { RichReminder } from '../../shared/reminders.ts';
 import type { Member } from '../db/schema.ts';
+
+export type { RichReminder };
 
 export interface PushMessage {
   title: string;
@@ -13,6 +16,8 @@ export interface PushMessage {
   actions?: { action: string; title: string }[];
   /** For the service worker: which reminder, task and person it's about. */
   data?: Record<string, unknown>;
+  /** Full task context for rich notifications on Android and web. */
+  rich?: RichReminder;
 }
 
 export interface PushResult {

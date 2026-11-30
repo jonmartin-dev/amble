@@ -48,7 +48,7 @@ import {
 import { addListItems, checkListItems, getListItems, listHistory, openTrip, resetList, setListSections, updateListItem } from './domain/lists.ts';
 import { defaultCapacity, findGap, getLoad, learnedCapacity, MAX_CAPACITY_MINUTES } from './domain/load.ts';
 import { dismissSuggestion, findGaps, getBriefing, markBriefingSeen, setOutlook } from './domain/planner.ts';
-import { snoozeReminder, upcomingReminders } from './domain/reminders.ts';
+import { openReminderTimes, snoozeReminder, upcomingReminders } from './domain/reminders.ts';
 import { repeatSchema } from './domain/repeat.ts';
 import { getStats } from './domain/stats.ts';
 import {
@@ -65,7 +65,7 @@ import {
 } from './domain/tasks.ts';
 import { addDays, planningDate } from './lib/dates.ts';
 import type { Push } from './notify/devices.ts';
-import { reminderBody } from './notify/reminders.ts';
+import { richReminder } from './notify/reminders.ts';
 import { madeAt } from './requests.ts';
 
 const date = z.iso.date();
@@ -558,25 +558,68 @@ export function registerApi(
   });
 
   app.post('/api/push/test', async (c) => {
+    const now = Date.now();
     const result = await push.sendTo(me(c).id, {
       title: 'Notifications are on',
       body: "This is how Amble's reminders will look.",
       tag: 'amble-test',
       url: `${config.basePath}/settings/notifications`,
+      data: { kind: 'test', reminderId: 'amble-test' },
+      rich: {
+        id: 'amble-test',
+        taskId: 'amble-test',
+        title: 'Notifications are on',
+        at: now,
+        body: 'Open this up to try Done, Snooze and Later',
+        subText: 'Sample reminder · 5 min',
+        notes: "A reminder shows the task's notes, the steps still open or what's left on its list when you open it up. Done and Snooze work without opening Amble.",
+        dueLabel: null,
+        steps: ['Done finishes it from here', 'Snooze 1 hr brings it back in an hour', 'Later picks another time'],
+        stepsTotal: 3,
+        stepsDone: 0,
+        listId: null,
+        listName: null,
+        listItems: [],
+        listCount: 0,
+        groupName: 'Sample reminder',
+        isPrivate: false,
+        estimateMinutes: 5,
+        mustDo: false,
+        fromName: null,
+        handedBackNote: null,
+        linkUrl: null,
+        linkTitle: null,
+        photoFileId: null,
+        photoHasPreview: false,
+        isTest: true,
+      },
     });
     return c.json(result);
   });
 
-  // With the line each notification shows, for the Android app, which schedules them ahead.
+  // Rich upcoming reminders plus every open reminder's time, so the phone schedules ahead and
+  // clears delivered notifications once tasks finish or move elsewhere.
   app.get('/api/reminders', (c) => {
     const member = me(c);
-    const upcoming = upcomingReminders(db, member).map(({ dueDate, notes, ...r }) => ({ ...r, body: reminderBody({ dueDate, notes }, member, r.at) ?? null }));
-    return c.json({ reminders: upcoming });
+    const upcoming = upcomingReminders(db, member).map(({ id, at, task, context }) => ({
+      ...richReminder(id, task, context, member, at),
+      at: at.toISOString(),
+    }));
+    return c.json({ reminders: upcoming, open: openReminderTimes(db, member) });
   });
 
   app.post('/api/reminders/:id/snooze', async (c) => {
-    const { minutes } = await body(c, z.object({ minutes: z.number().int().min(5).max(7 * 24 * 60) }));
-    const taskId = snoozeReminder(db, me(c), c.req.param('id'), minutes);
+    const input = await body(
+      c,
+      z
+        .object({
+          minutes: z.number().int().min(5).max(7 * 24 * 60).optional(),
+          at: instant.optional(),
+        })
+        .refine((v) => v.minutes !== undefined || v.at !== undefined, { message: 'Pick how long to snooze.' }),
+    );
+    const late = madeAt(c.req.header('almanac-age')) != null;
+    const taskId = snoozeReminder(db, me(c), c.req.param('id'), input.at ? new Date(input.at) : input.minutes!, late);
     return c.json({ task: getTask(db, me(c), taskId) });
   });
 

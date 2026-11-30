@@ -5,14 +5,15 @@ import { apiApp } from './test-api.ts';
 import { createSession } from './auth/sessions.ts';
 import { config, type Config } from './config.ts';
 import { openDatabase, type Db } from './db/index.ts';
-import { activity, members, pushSubscriptions, reminders, type Member } from './db/schema.ts';
+import { activity, groups, listItems, members, pushSubscriptions, reminders, type Member } from './db/schema.ts';
 import { seedStarterGroups } from './db/seed.ts';
 import { parseReminderTime } from './domain/reminders.ts';
 import { completeTasks, createTasks, getTask, skipTask } from './domain/tasks.ts';
 import { addDays, planningDate } from './lib/dates.ts';
 import { deviceName, type PushMessage } from './notify/devices.ts';
 import { createLocalPush } from './notify/local-push.ts';
-import { createReminderSender, reminderBody } from './notify/reminders.ts';
+import { webReminderBody } from '../shared/reminders.ts';
+import { createReminderSender, dueLabelFor } from './notify/reminders.ts';
 
 const ORIGIN = 'https://amble.test';
 const testConfig: Config = {
@@ -234,9 +235,18 @@ describe('sending reminders', () => {
   });
 
   it('says when a deadline is close', () => {
-    expect(reminderBody({ dueDate: today, notes: 'x' }, jon)).toBe('Due today');
-    expect(reminderBody({ dueDate: addDays(today, 1), notes: null }, jon)).toBe('Due tomorrow');
-    expect(reminderBody({ dueDate: null, notes: null }, jon)).toBeUndefined();
+    expect(dueLabelFor(today, jon)).toBe('Due today');
+    expect(dueLabelFor(addDays(today, 1), jon)).toBe('Due tomorrow');
+    expect(dueLabelFor(addDays(today, -1), jon)).toBe('Due yesterday');
+    expect(dueLabelFor(null, jon)).toBeNull();
+  });
+
+  it("counts what a browser's notification leaves out from what it shows", () => {
+    const base = { id: 'r', taskId: 't', title: 'Grocery run', at: 0, body: null, subText: null, notes: null, dueLabel: null, stepsTotal: 0, stepsDone: 0, steps: [] as string[] };
+    const rest = { listId: 'l', listName: 'Groceries', groupName: null, isPrivate: false, estimateMinutes: null, mustDo: false, fromName: null, handedBackNote: null, linkUrl: null, linkTitle: null, photoFileId: null, photoHasPreview: false };
+    const six = ['Milk', 'Eggs', 'Bread', 'Rice', 'Tea', 'Salt'];
+    expect(webReminderBody({ ...base, ...rest, listItems: six, listCount: 6 })).toBe('○ Milk\n○ Eggs\n○ Bread\n+ 3 more on Groceries');
+    expect(webReminderBody({ ...base, ...rest, listId: null, listName: null, listItems: [], listCount: 0, steps: six.slice(0, 4), stepsTotal: 5, stepsDone: 1 })).toBe('○ Milk\n○ Eggs\n○ Bread\n+ 1 more');
   });
 
   it('words coming reminders for when they show, for a phone that schedules them ahead', async () => {
@@ -251,6 +261,96 @@ describe('sending reminders', () => {
     const { json } = await as(jon).post('/push/test');
     expect(json).toEqual({ devices: 1, sent: 1, gone: 0, failed: 0 });
     expect(delivered[0]!.payload.title).toBe('Notifications are on');
+    expect(delivered[0]!.payload.rich?.isTest).toBe(true);
+    expect(delivered[0]!.payload.rich?.steps.length).toBeGreaterThan(0);
+  });
+
+  it('snoozes to an exact time and accepts late snoozes from the phone shade', async () => {
+    const task = await soon('Call dentist', 1);
+    await sender().run(inMinutes(2));
+    const id = getTask(db, jon, task.id).reminder!.id;
+    const later = inMinutes(180);
+    const { status, json } = await as(jon).post(`/reminders/${id}/snooze`, { at: later.toISOString() });
+    expect(status).toBe(200);
+    expect(new Date(json.task.reminder.at).getTime()).toBeCloseTo(later.getTime(), -3);
+
+    // Snoozed earlier while the phone was closed, now applied after that moment passed.
+    const earlier = inMinutes(-10);
+    const rejected = await as(jon).post(`/reminders/${id}/snooze`, { at: earlier.toISOString() });
+    expect(rejected.status).toBe(400);
+    const late = await as(jon).post(`/reminders/${id}/snooze`, { at: earlier.toISOString() }, { 'almanac-age': String(30 * 60_000) });
+    expect(late.status).toBe(200);
+  });
+
+  it('carries rich context (group, steps, linked list items, privacy, open map) on upcoming and sent reminders', async () => {
+    const home = db.select().from(groups).where(eq(groups.name, 'Home')).get()!;
+    const groceries = db.select().from(groups).where(eq(groups.name, 'Groceries')).get()!;
+    const secret = db.insert(groups).values({ name: 'Birthday', kind: 'tasks', privateTo: jon.id }).returning().get();
+    db.insert(listItems)
+      .values([
+        { groupId: groceries.id, name: 'Milk', quantity: '2%' },
+        { groupId: groceries.id, name: 'Eggs', quantity: '12' },
+        { groupId: groceries.id, name: 'Already bought', checkedAt: new Date() },
+      ])
+      .run();
+
+    const [stepTask, tripTask, privateTask] = createTasks(db, { member: jon, via: 'app' }, [
+      {
+        title: 'File insurance claim',
+        notes: 'Policy #42\nAttach receipt',
+        groupId: home.id,
+        dueDate: today,
+        estimateMinutes: 30,
+        mustDo: true,
+        subtasks: ['Download form', 'Scan receipt'],
+        links: [{ url: 'https://example.com/claim', title: 'Claim portal' }],
+        remindAt: inMinutes(1),
+      },
+      {
+        title: 'Grocery run',
+        listId: groceries.id,
+        remindAt: inMinutes(1),
+      },
+      {
+        title: 'Pick up ring',
+        groupId: secret.id,
+        remindAt: inMinutes(30),
+      },
+    ]);
+
+    const { json } = await as(jon).get('/reminders');
+    expect(json.open[getTask(db, jon, stepTask!.id).reminder!.id]).toBeTypeOf('number');
+    const stepUp = json.reminders.find((r: { taskId: string }) => r.taskId === stepTask!.id);
+    expect(stepUp).toMatchObject({
+      subText: 'Home · Must do',
+      body: 'Due today · 2 steps left',
+      dueLabel: 'Due today',
+      notes: 'Policy #42\nAttach receipt',
+      steps: ['Download form', 'Scan receipt'],
+      stepsTotal: 2,
+      stepsDone: 0,
+      isPrivate: false,
+      linkTitle: 'Claim portal',
+    });
+
+    const tripUp = json.reminders.find((r: { taskId: string }) => r.taskId === tripTask!.id);
+    expect(tripUp).toMatchObject({
+      listId: groceries.id,
+      listName: 'Groceries',
+      listCount: 2,
+      listItems: ['Milk (2%)', 'Eggs (12)'],
+      body: '2 on Groceries: Milk (2%), Eggs (12)',
+    });
+
+    const privUp = json.reminders.find((r: { taskId: string }) => r.taskId === privateTask!.id);
+    expect(privUp.isPrivate).toBe(true);
+
+    // Sending carries the rich payload and points a trip task straight at its list.
+    expect(await sender().run(inMinutes(2))).toBe(2);
+    const sentTrip = delivered.find((d) => d.payload.data?.taskId === tripTask!.id)!;
+    expect(sentTrip.payload.url).toBe(`/amble/list/${groceries.id}`);
+    expect(webReminderBody(sentTrip.payload.rich!)).toContain('○ Milk (2%)');
+    expect(webReminderBody(delivered.find((d) => d.payload.data?.taskId === stepTask!.id)!.payload.rich!)).toContain('○ Download form');
   });
 });
 
