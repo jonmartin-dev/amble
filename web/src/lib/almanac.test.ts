@@ -16,20 +16,19 @@ describe('the line under the view', () => {
     const fox = new Set(FACTS.about.find(([name]) => name === 'fox')![1]);
     const days = Array.from({ length: 120 }, (_, i) => line(new Date(2026, 5, 1 + i, 20), { ...ordinary, seen: ['owl', 'fox'] }));
     const about = days.filter((l) => fox.has(l));
-    expect(about.length).toBeGreaterThan(40);
-    expect(about.length).toBeLessThan(100);
-    // More than a few of the things there are to say about a fox.
-    expect(new Set(about).size).toBeGreaterThan(6);
+    expect(about.length).toBeGreaterThan(12);
+    expect(about.length).toBeLessThan(70);
+    // All of the few things there are to say about a fox get said.
+    expect(new Set(about).size).toBe(fox.size);
     // Something in the picture that there's nothing to say about gets no line.
     for (let i = 0; i < 60; i++) expect(line(new Date(2026, 5, 1 + i, 20), { ...ordinary, seen: ['laundry'] })).not.toMatch(/laundry/i);
   });
 
-  it('calls the lights by the right name for the place', () => {
-    const lights = (south: boolean) => Array.from({ length: 200 }, (_, i) => line(new Date(2026, 0, 1 + i, 22), { south, seen: ['aurora'] })).join(' ');
-    expect(lights(false)).toMatch(/northern lights/);
-    expect(lights(false)).not.toMatch(/southern lights/);
-    expect(lights(true)).toMatch(/southern lights/);
-    expect(lights(true)).not.toMatch(/northern lights/);
+  it('says nothing about the lights that only holds at one end of the Earth', () => {
+    const aurora = FACTS.about.find(([name]) => name === 'aurora')![1];
+    for (const l of aurora) expect(l).not.toMatch(/northern|southern/i);
+    const said = Array.from({ length: 200 }, (_, i) => line(new Date(2026, 0, 1 + i, 22), { south: true, seen: ['aurora'] }));
+    expect(said.some((l) => aurora.includes(l))).toBe(true);
   });
 
   it('says the same thing all day, and something else most days', () => {
@@ -43,12 +42,12 @@ describe('the line under the view', () => {
 
   it('walks through its lines with none coming round twice, for years', () => {
     const said: string[] = [];
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < FACTS.walk.length; i++) {
       const l = line(new Date(2026, 10, 30 + i, 20));
       if (walk.has(l)) said.push(l);
     }
-    // Most days get the next line of the walk, and in four years none is said twice.
-    expect(said.length).toBeGreaterThan(700);
+    // Most days get the next line of the walk, and in the three years it lasts none is said twice.
+    expect(said.length).toBeGreaterThan(FACTS.walk.length / 2);
     expect(new Set(said).size).toBe(said.length);
   });
 
@@ -81,10 +80,10 @@ describe('the lines themselves', () => {
   });
 
   it('are enough to last', () => {
-    expect(FACTS.walk.length).toBeGreaterThan(1900);
+    expect(FACTS.walk.length).toBeGreaterThan(1100);
     expect(FACTS.walk.length).toBe(Object.values(TOPICS).flat().length);
-    for (const [name, lines] of FACTS.about) expect(lines.length, name).toBeGreaterThanOrEqual(7);
-    for (const lines of Object.values(FACTS.seasons)) expect(lines.length).toBeGreaterThanOrEqual(35);
+    for (const [name, lines] of FACTS.about) expect(lines.length, name).toBeGreaterThanOrEqual(2);
+    for (const lines of Object.values(FACTS.seasons)) expect(lines.length).toBeGreaterThanOrEqual(9);
   });
 
   it('come out in an order that mixes the subjects up', () => {

@@ -1,7 +1,7 @@
 // The one line under Today's view once the day's done: something small and true to end on.
 // A day the sky does something gets that (lib/sky.ts). Otherwise it's about whoever has turned
 // up in the picture just now (lib/scene.ts), or the time of year, or the moon, or, most days,
-// the next of a couple of thousand lines about nothing in particular. It's settled by the day,
+// the next of more than a thousand lines about nothing in particular. It's settled by the day,
 // so it reads the same however often it's looked at, and a line doesn't come round again until
 // the others like it have had their turn.
 //
@@ -55,16 +55,15 @@ export function dayLine(now: Date, facts: Facts, { south = southern(), seen = []
 
   const number = Math.floor(Date.parse(`${day}T12:00:00Z`) / 86_400_000);
   // Whoever's in the picture gets the line on some of their days, not all of them: the same few
-  // visitors come by often, and there's only so much to say about each.
-  const about = facts.about.find(([name]) => seen.includes(name) && rng(`${day} about ${name}`)() < (LINGER.has(name) ? 0.3 : 0.6));
-  if (about) {
-    const said = turnOf(about[1], number);
-    return about[0] === 'aurora' && south ? said.replace('northern', 'southern') : said;
-  }
+  // visitors come by often, and there's only so much to say about each. The less there is to say,
+  // the fewer of their days, so two lines about sheep aren't said every time there are sheep.
+  const about = facts.about.find(([name, lines]) => seen.includes(name) && rng(`${day} about ${name}`)() < Math.min(LINGER.has(name) ? 0.3 : 0.6, lines.length / 15));
+  if (about) return turnOf(about[1], number);
 
   const kind = rng(`${day} line`)();
   if (kind < 0.08) return turnOf(skyTrend(now, south), number);
-  if (kind < 0.3) return turnOf(facts.seasons[season(yearTurn(now, south))], number);
+  // About one day in ten: a season has only a dozen lines or so, and gets through them once a year.
+  if (kind < 0.18) return turnOf(facts.seasons[season(yearTurn(now, south))], number);
   // One step along the walk for every day since it began, whatever the days between were given.
   const walk = facts.walk;
   return walk[(((number - START) % walk.length) + walk.length) % walk.length]!;
