@@ -3,6 +3,7 @@
 // take it over.
 import { Capacitor } from '@capacitor/core';
 import { useSyncExternalStore } from 'react';
+import { webReminderBody } from '../../../shared/reminders.ts';
 import type { FromWorker, ToWorker } from '../worker/protocol.ts';
 
 declare global {
@@ -63,20 +64,51 @@ export function onDeviceChange(fn: () => void) {
 
 const send = (message: ToWorker, transfer: Transferable[] = []) => worker!.postMessage(message, transfer);
 
+/** Opens an app path (such as a task or list from a notification click) inside the running SPA. */
+export const OPEN_PATH = 'amble:open-path';
+
+function reminderClickUrl(message: Extract<FromWorker, { type: 'notify' }>['message']) {
+  const base = message.url ?? `${basePath}/`;
+  const data = message.data as { kind?: string; reminderId?: string; taskId?: string; listId?: string | null } | undefined;
+  if (data?.kind !== 'reminder' || !data.taskId) return base;
+  const params = new URLSearchParams({ from: 'reminder' });
+  if (data.reminderId) params.set('reminder', data.reminderId);
+  if (data.listId) params.set('task', data.taskId);
+  const target = data.listId ? `${basePath}/list/${data.listId}` : `${basePath}/task/${data.taskId}`;
+  return `${target}?${params.toString()}`;
+}
+
 async function showNotification(message: Extract<FromWorker, { type: 'notify' }>['message']) {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
-  const options = {
-    body: message.body,
-    tag: message.tag,
-    icon: new URL('icon-192.png', document.baseURI).href,
-    badge: new URL('badge-96.png', document.baseURI).href,
-    actions: message.actions ?? [],
-    data: { url: message.url, ...message.data },
-  };
+  // The sample's lines are about the phone's buttons, so a browser keeps its plain line.
+  const body = message.rich && !message.rich.isTest ? webReminderBody(message.rich) : message.body;
+  const url = reminderClickUrl(message);
+  const icon = new URL('icon-192.png', document.baseURI).href;
+  const badge = new URL('badge-96.png', document.baseURI).href;
+  const data = { url, ...message.data };
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (reg) await reg.showNotification(message.title, options);
-    else new Notification(message.title, options);
+    if (reg) {
+      await reg.showNotification(message.title, {
+        body,
+        tag: message.tag,
+        icon,
+        badge,
+        actions: message.actions ?? [],
+        data,
+        renotify: true,
+      } as NotificationOptions);
+      return true;
+    }
+    // Non-SW notifications reject `actions` in Chromium; keep them plain and wire onclick directly.
+    const n = new Notification(message.title, { body, tag: message.tag, icon, badge, data });
+    n.onclick = () => {
+      window.focus();
+      n.close();
+      const target = new URL(url, window.location.origin);
+      const path = `${target.pathname.startsWith(basePath) ? target.pathname.slice(basePath.length) || '/' : target.pathname}${target.search}`;
+      window.dispatchEvent(new CustomEvent(OPEN_PATH, { detail: { path } }));
+    };
     return true;
   } catch {
     return false;

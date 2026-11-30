@@ -103,8 +103,11 @@ export function Notifications() {
           <h2 className="display text-xl font-medium">Reminders, and nothing else</h2>
         </div>
         <p className="mt-2">
-          Amble only notifies you about reminders you set on a task: one notification at the time you picked, with Done and Snooze
-          right on it. Nothing else ever pings you, not even tasks someone hands you.
+          Amble only notifies you about reminders you set on a task.{' '}
+          {native
+            ? 'Open one up for its notes, steps or list, and finish or snooze it from the notification without opening Amble.'
+            : 'Each is one notification at the time you picked, with Done and Snooze right on it.'}{' '}
+          Nothing else ever pings you, not even tasks someone hands you.
         </p>
       </section>
 

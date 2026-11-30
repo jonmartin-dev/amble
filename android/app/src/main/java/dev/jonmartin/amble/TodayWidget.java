@@ -29,6 +29,7 @@ public class TodayWidget extends AppWidgetProvider {
 
     static final String PREFS = "amble-widget";
     static final String KEY = "today";
+    static final String HIDDEN = "hidden";
     private static final String SCHEME = "dev.jonmartin.amble";
     // Before Android 12 the list can't scroll, so it shows what fits.
     private static final int ROWS_WITHOUT_SCROLLING = 4;
@@ -45,6 +46,36 @@ public class TodayWidget extends AppWidgetProvider {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, TodayWidget.class));
         for (int id : ids) manager.updateAppWidget(id, render(context));
+    }
+
+    /** Hides a task finished from the notification shade right away, before Amble next opens. */
+    static void hideTask(Context context, String taskId) {
+        if (taskId == null || taskId.isEmpty()) return;
+        JSONObject hidden = hiddenIds(context);
+        try {
+            hidden.put(taskId, true);
+        } catch (Exception ignored) {}
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(HIDDEN, hidden.toString()).apply();
+        refresh(context);
+    }
+
+    /** Brings a task back on the widget when Done is undone from the notification shade. */
+    static void restoreHiddenTask(Context context, String taskId) {
+        if (taskId == null || taskId.isEmpty()) return;
+        JSONObject hidden = hiddenIds(context);
+        if (!hidden.has(taskId)) return;
+        hidden.remove(taskId);
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(HIDDEN, hidden.toString()).apply();
+        refresh(context);
+    }
+
+    private static JSONObject hiddenIds(Context context) {
+        String json = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(HIDDEN, "{}");
+        try {
+            return new JSONObject(json);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
     }
 
     /** On Android 12 and up the home screen picks the version for the widget's size by itself. */
@@ -105,8 +136,16 @@ public class TodayWidget extends AppWidgetProvider {
         views.setProgressBar(R.id.widget_bar, 100, percent > 0 ? Math.max(percent, 2) : 0, false);
         colors.bar(views, R.id.widget_bar, heavy ? "warm" : "primary", "track");
 
-        JSONArray tasks = day.optJSONArray("tasks");
-        int count = tasks == null ? 0 : tasks.length();
+        JSONArray rawTasks = day.optJSONArray("tasks");
+        JSONObject hidden = hiddenIds(context);
+        JSONArray tasks = new JSONArray();
+        if (rawTasks != null) {
+            for (int i = 0; i < rawTasks.length(); i++) {
+                JSONObject task = rawTasks.optJSONObject(i);
+                if (task != null && !hidden.optBoolean(task.optString("id"), false)) tasks.put(task);
+            }
+        }
+        int count = tasks.length();
         if (count == 0) {
             views.setViewVisibility(R.id.widget_empty, View.VISIBLE);
             return views;

@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.text.TextUtils;
 import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.work.Constraints;
@@ -132,6 +133,7 @@ public class ReminderCheck extends Worker {
                 JSONObject state = fromServer(server, prefs.getString(SERVER_TOKEN, ""), prefs);
                 if (state != null) {
                     found = coming(state, memberId);
+                    ReminderNotification.cleanupDelivered(context, openTimes(state, memberId));
                     Log.i(TAG, "Read the household from its server: " + found.length() + " coming reminders");
                 }
                 arm(context, prefs, found);
@@ -144,7 +146,9 @@ public class ReminderCheck extends Worker {
                 String md5 = new JSONObject(text(get(context, token, DRIVE + Uri.encode(fileId) + "?fields=md5Checksum"))).optString("md5Checksum");
                 if (md5.isEmpty() || !md5.equals(prefs.getString(MD5, null))) {
                     InputStream file = new GZIPInputStream(get(context, token, DRIVE + Uri.encode(fileId) + "?alt=media"));
-                    found = coming(new JSONObject(text(file)), memberId);
+                    JSONObject state = new JSONObject(text(file));
+                    found = coming(state, memberId);
+                    ReminderNotification.cleanupDelivered(context, openTimes(state, memberId));
                     prefs.edit().putString(MD5, md5).apply();
                     Log.i(TAG, "Read the household: " + found.length() + " coming reminders");
                 }
@@ -209,32 +213,197 @@ public class ReminderCheck extends Worker {
     }
 
     /**
+     * Every reminder for `memberId` on an open task in the household state, as { reminderId: fireAt }.
+     * Used to clear delivered notifications once a task is completed or moved on another device.
+     */
+    static JSONObject openTimes(JSONObject state, String memberId) throws JSONException {
+        JSONObject tables = state.getJSONObject("tables");
+        Map<String, JSONObject> tasks = rows(tables.optJSONObject("tasks"));
+        JSONObject out = new JSONObject();
+        for (JSONObject r : rows(tables.optJSONObject("reminders")).values()) {
+            JSONObject task = tasks.get(r.optString("task_id"));
+            if (!memberId.equals(r.optString("member_id"))) continue;
+            if (task == null || !"open".equals(task.optString("status"))) continue;
+            out.put(r.optString("id"), r.optLong("fire_at"));
+        }
+        return out;
+    }
+
+    /**
      * This person's coming reminders on open tasks in a household's state (server/sync/state.ts),
-     * soonest first: { reminder id: { at, taskId, title, body } }.
+     * soonest first, with full rich context matching server/notify/reminders.ts.
      */
     static JSONObject coming(JSONObject state, String memberId) throws JSONException {
         JSONObject tables = state.getJSONObject("tables");
         Map<String, JSONObject> tasks = rows(tables.optJSONObject("tasks"));
-        JSONObject member = rows(tables.optJSONObject("members")).get(memberId);
+        Map<String, JSONObject> members = rows(tables.optJSONObject("members"));
+        Map<String, JSONObject> groups = rows(tables.optJSONObject("groups"));
+        Map<String, JSONObject> subtasks = rows(tables.optJSONObject("subtasks"));
+        Map<String, JSONObject> listItems = rows(tables.optJSONObject("list_items"));
+        Map<String, JSONObject> links = rows(tables.optJSONObject("task_links"));
+        JSONObject member = members.get(memberId);
+
         long now = System.currentTimeMillis();
         List<JSONObject> mine = new ArrayList<>();
         for (JSONObject r : rows(tables.optJSONObject("reminders")).values()) {
             JSONObject task = tasks.get(r.optString("task_id"));
             if (!memberId.equals(r.optString("member_id")) || r.optLong("fire_at") <= now) continue;
             if (task == null || !"open".equals(task.optString("status"))) continue;
+            String groupId = text(task, "group_id");
+            JSONObject group = groupId != null ? groups.get(groupId) : null;
+            String priv = group != null ? text(group, "private_to") : null;
+            if (priv != null && !memberId.equals(priv)) continue;
             mine.add(r);
         }
         mine.sort((a, b) -> Long.compare(a.optLong("fire_at"), b.optLong("fire_at")));
+
+        Map<String, List<JSONObject>> subsByTask = new HashMap<>();
+        for (JSONObject s : subtasks.values()) {
+            String tid = s.optString("task_id");
+            subsByTask.computeIfAbsent(tid, k -> new ArrayList<>()).add(s);
+        }
+        for (List<JSONObject> list : subsByTask.values()) list.sort((a, b) -> Integer.compare(a.optInt("sort_order"), b.optInt("sort_order")));
+
+        Map<String, List<JSONObject>> itemsByList = new HashMap<>();
+        for (JSONObject item : listItems.values()) {
+            if (!item.isNull("checked_at")) continue;
+            String gid = item.optString("group_id");
+            itemsByList.computeIfAbsent(gid, k -> new ArrayList<>()).add(item);
+        }
+        for (List<JSONObject> list : itemsByList.values()) {
+            list.sort((a, b) -> {
+                int c = Integer.compare(a.optInt("sort_order"), b.optInt("sort_order"));
+                return c != 0 ? c : Long.compare(a.optLong("created_at"), b.optLong("created_at"));
+            });
+        }
+
+        Map<String, JSONObject> linkByTask = new HashMap<>();
+        for (JSONObject l : links.values()) {
+            String tid = l.optString("task_id");
+            if (!linkByTask.containsKey(tid)) linkByTask.put(tid, l);
+        }
+
         JSONObject found = new JSONObject();
         for (JSONObject r : mine.subList(0, Math.min(AHEAD, mine.size()))) {
             JSONObject task = tasks.get(r.optString("task_id"));
+            String rid = r.optString("id");
+            String tid = task.optString("id");
             long at = r.optLong("fire_at");
-            JSONObject one = new JSONObject().put("at", at).put("taskId", task.optString("id")).put("title", task.optString("title"));
+
+            String groupId = text(task, "group_id");
+            JSONObject group = groupId != null ? groups.get(groupId) : null;
+            String groupName = group != null ? text(group, "name") : null;
+
+            String rawListId = text(task, "list_id");
+            JSONObject rawList = rawListId != null ? groups.get(rawListId) : null;
+            String listPriv = rawList != null ? text(rawList, "private_to") : null;
+            JSONObject list = rawList != null && (listPriv == null || memberId.equals(listPriv)) ? rawList : null;
+            String listId = list != null ? list.optString("id") : null;
+            String listName = list != null ? text(list, "name") : null;
+            boolean isPrivate = (group != null && text(group, "private_to") != null) || (list != null && text(list, "private_to") != null);
+
+            String creatorId = text(task, "created_by_id");
+            String fromName = null;
+            if (creatorId != null && !memberId.equals(creatorId)) {
+                JSONObject creator = members.get(creatorId);
+                String full = creator != null ? text(creator, "name") : null;
+                if (full != null) fromName = full.split("\\s+")[0];
+            }
+
+            List<JSONObject> taskSubs = subsByTask.getOrDefault(tid, Arrays.asList());
+            JSONArray openSteps = new JSONArray();
+            int stepsDone = 0;
+            for (JSONObject s : taskSubs) {
+                if (s.optInt("done", 0) != 0 || s.optBoolean("done", false)) stepsDone++;
+                else if (openSteps.length() < 6) openSteps.put(s.optString("title"));
+            }
+
+            List<JSONObject> openList = listId != null ? itemsByList.getOrDefault(listId, Arrays.asList()) : Arrays.asList();
+            JSONArray openItems = new JSONArray();
+            for (int i = 0; i < Math.min(6, openList.size()); i++) {
+                JSONObject it = openList.get(i);
+                String q = text(it, "quantity");
+                openItems.put(q != null ? it.optString("name") + " (" + q + ")" : it.optString("name"));
+            }
+
+            boolean mustDo = task.optInt("must_do", 0) != 0 || task.optBoolean("must_do", false);
+            int est = task.isNull("estimate_minutes") ? 0 : task.optInt("estimate_minutes", 0);
+            String dueLabel = dueLabel(task, member, at);
+            String handedNote = text(task, "handed_back_note");
+            String notes = text(task, "notes");
+            if (notes != null) {
+                notes = notes.replace("\r\n", "\n").trim();
+                if (notes.length() > 600) notes = notes.substring(0, 599) + "…";
+            }
+
+            List<String> subParts = new ArrayList<>();
+            String topName = groupName != null ? groupName : (listName != null && !listName.equals(task.optString("title")) ? listName : null);
+            if (topName != null) subParts.add(topName);
+            if (mustDo) subParts.add("Must do");
+            if (est > 0) subParts.add(est < 60 ? est + " min" : (est % 60 == 0 ? (est / 60) + " h" : (est / 60) + " h " + (est % 60) + " min"));
+            if (fromName != null) subParts.add("From " + fromName);
+            String subText = subParts.isEmpty() ? null : TextUtils.join(" · ", subParts.subList(0, Math.min(2, subParts.size())));
+
             String body = body(task, member, at);
+            if (body == null && listId != null && listName != null) {
+                body = openList.isEmpty() ? "Open " + listName : openList.size() + " on " + listName;
+            } else if (body == null && openSteps.length() > 0) {
+                int left = taskSubs.size() - stepsDone;
+                body = left + (left == 1 ? " step left: " : " steps left: ") + openSteps.optString(0);
+            } else if (body == null && dueLabel != null) {
+                body = dueLabel;
+            }
+
+            JSONObject link = linkByTask.get(tid);
+            JSONObject one = new JSONObject()
+                .put("id", rid)
+                .put("at", at)
+                .put("taskId", tid)
+                .put("title", task.optString("title"))
+                .put("isPrivate", isPrivate)
+                .put("mustDo", mustDo)
+                .put("steps", openSteps)
+                .put("stepsTotal", taskSubs.size())
+                .put("stepsDone", stepsDone)
+                .put("listItems", openItems)
+                .put("listCount", openList.size());
             if (body != null) one.put("body", body);
-            found.put(r.optString("id"), one);
+            if (subText != null) one.put("subText", subText);
+            if (notes != null && !notes.isEmpty()) one.put("notes", notes);
+            if (dueLabel != null) one.put("dueLabel", dueLabel);
+            if (groupName != null) one.put("groupName", groupName);
+            if (listId != null) one.put("listId", listId);
+            if (listName != null) one.put("listName", listName);
+            if (est > 0) one.put("estimateMinutes", est);
+            if (fromName != null) one.put("fromName", fromName);
+            if (handedNote != null) one.put("handedBackNote", handedNote);
+            if (link != null) {
+                one.put("linkUrl", text(link, "url"));
+                String lt = text(link, "title");
+                if (lt != null) one.put("linkTitle", lt);
+            }
+            found.put(rid, one);
         }
         return found;
+    }
+
+    private static String dueLabel(JSONObject task, JSONObject member, long at) {
+        String due = text(task, "due_date");
+        if (due == null || member == null) return null;
+        String tz = text(member, "timezone");
+        Calendar day = Calendar.getInstance(tz == null ? TimeZone.getDefault() : TimeZone.getTimeZone(tz));
+        day.setTimeInMillis(at);
+        if (day.get(Calendar.HOUR_OF_DAY) < member.optInt("day_cutoff_hour", 4)) day.add(Calendar.DAY_OF_MONTH, -1);
+        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+        format.setTimeZone(day.getTimeZone());
+        if (due.equals(format.format(day.getTime()))) return "Due today";
+        Calendar next = (Calendar) day.clone();
+        next.add(Calendar.DAY_OF_MONTH, 1);
+        if (due.equals(format.format(next.getTime()))) return "Due tomorrow";
+        Calendar prev = (Calendar) day.clone();
+        prev.add(Calendar.DAY_OF_MONTH, -1);
+        if (due.equals(format.format(prev.getTime()))) return "Due yesterday";
+        return null;
     }
 
     /** A table's living rows by id, each as { column: value }. */
@@ -314,7 +483,7 @@ public class ReminderCheck extends Worker {
             if (reminder == null) continue;
             long at = reminder.optLong("at");
             PendingIntent intent = alarm(context, id, reminder);
-            if (at <= now || handed.optLong(id, -1) == at || shown.optLong(id, -1) == at) {
+            if (at <= now || handed.optLong(id, -1) == at || shown.optLong(id, -1) == at || ReminderNotification.hasPendingDone(context, id)) {
                 alarms.cancel(intent);
             } else if (exact) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent);
@@ -328,6 +497,7 @@ public class ReminderCheck extends Worker {
     private static PendingIntent alarm(Context context, String id, JSONObject reminder) {
         Intent intent = new Intent(context, ReminderAlarm.class)
             .setData(Uri.parse("amble-reminder:" + Uri.encode(id)))
+            .putExtra("source", "check")
             .putExtra("reminderId", id);
         if (reminder != null) {
             intent

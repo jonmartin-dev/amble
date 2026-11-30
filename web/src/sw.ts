@@ -122,7 +122,8 @@ async function openApp(url: string | undefined) {
   if (open) {
     // The app routes itself, so it keeps its state rather than loading again. Told first, so a
     // browser that won't bring the window forward still lands it on the task.
-    open.postMessage({ type: 'open', path: target.pathname.slice(base.length) || '/' });
+    const pathname = target.pathname.slice(base.length) || '/';
+    open.postMessage({ type: 'open', path: `${pathname}${target.search}` });
     await open.focus().catch(() => {});
     return;
   }
@@ -140,7 +141,7 @@ async function act(action: 'done' | 'snooze', title: string, data: NonNullable<P
       ? { path: `/tasks/${data.taskId}/complete`, body: { done: true }, label: `Finish ${title}` }
       : { path: `/reminders/${data.reminderId}/snooze`, body: { minutes: data.snoozeMinutes ?? 60 }, label: `Snooze ${title}` };
   await addOp({ ...op, method: 'POST', memberId: data.memberId, key: crypto.randomUUID(), at: Date.now() });
-  for (const client of await sw.clients.matchAll({ type: 'window' })) client.postMessage({ type: 'outbox-added' });
+  for (const client of await sw.clients.matchAll({ type: 'window' })) client.postMessage({ type: 'outbox-added', action, title });
 }
 
 sw.addEventListener('notificationclick', (event) => {

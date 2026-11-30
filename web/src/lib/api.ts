@@ -177,6 +177,26 @@ export interface UpcomingReminder {
   at: string;
   /** The line under the title in its notification. */
   body: string | null;
+  subText: string | null;
+  notes: string | null;
+  dueLabel: string | null;
+  steps: string[];
+  stepsTotal: number;
+  stepsDone: number;
+  listId: string | null;
+  listName: string | null;
+  listItems: string[];
+  listCount: number;
+  groupName: string | null;
+  isPrivate: boolean;
+  estimateMinutes: number | null;
+  mustDo: boolean;
+  fromName: string | null;
+  handedBackNote: string | null;
+  linkUrl: string | null;
+  linkTitle: string | null;
+  photoFileId: string | null;
+  photoHasPreview: boolean;
 }
 
 export interface DayLoad {

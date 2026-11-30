@@ -17,7 +17,9 @@ import { listSections, listTemplate, tripTitle, weekFrom, type ListTemplate } fr
 import { GroupSheet } from '../components/GroupSheet.tsx';
 import { GroupIcon, tone } from '../components/icons.tsx';
 import { ItemSheet, ListMenu, SectionsSheet } from '../components/ListSheets.tsx';
-import { DaySheet } from '../components/MoveSheet.tsx';
+import { DaySheet, MoveSheet } from '../components/MoveSheet.tsx';
+import { ReminderBanner } from '../components/ReminderBanner.tsx';
+import { ReminderSheet } from '../components/ReminderSheet.tsx';
 import { BackButton, Checkbox, Chip, ScrollRow, SectionToggle, useBack } from '../components/ui.tsx';
 import { ApiError, type ListItem } from '../lib/api.ts';
 import { dayLabel, todayIso } from '../lib/dates.ts';
@@ -26,6 +28,7 @@ import { expressive } from '../lib/motion.ts';
 import { useSend, useTaskActions } from '../lib/mutations.ts';
 import { haptic } from '../lib/native.ts';
 import { useGroups, useList, useListHistory, useTasks } from '../lib/queries.ts';
+import { clearReminderArrival, useReminderArrival } from '../lib/reminder-arrival.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
 
 /** The + in the toolbar, on a list page, adds to the list instead of opening quick add. */
@@ -152,7 +155,8 @@ export function ListPage({ groupId }: { groupId: string }) {
   const [store, setStore] = useState<string | null>(null);
   const [showChecked, setShowChecked] = useState(false);
   const [editing, setEditing] = useState<ListItem | null>(null);
-  const [sheet, setSheet] = useState<'menu' | 'sections' | 'edit' | 'trip' | 'look' | null>(null);
+  const [sheet, setSheet] = useState<'menu' | 'sections' | 'edit' | 'trip' | 'look' | 'snooze' | 'move' | null>(null);
+  const arrival = useReminderArrival();
 
   const group = data?.group;
   const template = listTemplate(group?.template);
@@ -168,6 +172,7 @@ export function ListPage({ groupId }: { groupId: string }) {
   );
   const stores = useMemo(() => [...new Set([...open, ...checked].map((i) => i.store).filter((s): s is string => !!s))].sort(), [open, checked]);
   const trip = openTasks.find((t) => t.listId === groupId && t.status === 'open');
+  const reminderTask = arrival?.listId === groupId ? (openTasks.find((t) => t.id === arrival.taskId && t.status === 'open') ?? null) : null;
   const title = group ? tripTitle(group) : null;
   // Where a meal's ingredients go: the household's list of the kind the template names, like Groceries.
   const partsTo = template.actions?.sendParts;
@@ -307,6 +312,18 @@ export function ListPage({ groupId }: { groupId: string }) {
           </>
         )}
       </header>
+
+      <AnimatePresence initial={false}>
+        {reminderTask && (
+          <ReminderBanner
+            task={reminderTask}
+            onList
+            onSnooze={() => setSheet('snooze')}
+            onMove={() => setSheet('move')}
+            onDismiss={() => clearReminderArrival(reminderTask.id)}
+          />
+        )}
+      </AnimatePresence>
 
       {group && (title || template.actions?.reset || stores.length > 0) && (
         <ScrollRow className="-mx-4 mt-1 -mb-2 flex gap-2 overflow-x-auto px-4 py-2" aria-label="List actions">
@@ -511,6 +528,25 @@ export function ListPage({ groupId }: { groupId: string }) {
           <SectionsSheet open={sheet === 'sections'} group={group} label={sectionLabel} used={open.map((i) => i.section)} onClose={() => setSheet(null)} />
           {title && <DaySheet open={sheet === 'trip'} verb="Plan" title={title} today={today} onPick={planTrip} onClose={() => setSheet(null)} />}
           <GroupSheet open={sheet === 'look'} group={{ ...group, open: open.length }} onClose={() => setSheet(null)} />
+        </>
+      )}
+      {reminderTask && (
+        <>
+          <ReminderSheet
+            task={reminderTask}
+            open={sheet === 'snooze'}
+            snoozing
+            onPicked={() => clearReminderArrival(reminderTask.id)}
+            onClose={() => setSheet(null)}
+          />
+          <MoveSheet
+            task={sheet === 'move' ? reminderTask : null}
+            today={today}
+            onClose={() => {
+              setSheet(null);
+              clearReminderArrival(reminderTask.id);
+            }}
+          />
         </>
       )}
     </>

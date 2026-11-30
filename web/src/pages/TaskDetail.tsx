@@ -20,6 +20,7 @@ import Timer from '~icons/material-symbols/timer-outline-rounded';
 import { ActivityRow } from '../components/ActivityList.tsx';
 import { GroupIcon } from '../components/icons.tsx';
 import { MoveSheet } from '../components/MoveSheet.tsx';
+import { ReminderBanner } from '../components/ReminderBanner.tsx';
 import { ReminderField, ReminderSheet } from '../components/ReminderSheet.tsx';
 import { RepeatSheet } from '../components/RepeatSheet.tsx';
 import { TaskFiles } from '../components/TaskFiles.tsx';
@@ -32,6 +33,7 @@ import { unfold } from '../lib/morph.ts';
 import { expressive } from '../lib/motion.ts';
 import { useTaskActions, type TaskPatch } from '../lib/mutations.ts';
 import { useGroups, useMe, useMembers, useTask, useTaskActivity, useTaskGap } from '../lib/queries.ts';
+import { clearReminderArrival, useReminderArrival } from '../lib/reminder-arrival.ts';
 
 function Field({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
@@ -77,6 +79,8 @@ function Detail({ task }: { task: Task }) {
   const [moving, setMoving] = useState(false);
   const [repeating, setRepeating] = useState(false);
   const [reminding, setReminding] = useState(false);
+  const arrival = useReminderArrival();
+  const fromReminder = arrival?.taskId === task.id && task.status === 'open';
   const [handOff, setHandOff] = useState<{ id: string | null; note: string } | null>(null);
   const [newSubtask, setNewSubtask] = useState('');
   const [newLink, setNewLink] = useState('');
@@ -179,6 +183,16 @@ function Detail({ task }: { task: Task }) {
         <p className="mt-2 ml-11 text-sm text-primary">From {firstName(task.createdByName)}</p>
       )}
       {task.handedBackNote && <p className="mt-2 ml-11 rounded-2xl bg-surface-high px-4 py-2.5 text-on-surface-variant">"{task.handedBackNote}"</p>}
+      <AnimatePresence initial={false}>
+        {fromReminder && (
+          <ReminderBanner
+            task={task}
+            onSnooze={() => setReminding(true)}
+            onMove={() => setMoving(true)}
+            onDismiss={() => clearReminderArrival(task.id)}
+          />
+        )}
+      </AnimatePresence>
       {task.listId && <TripCard task={task} />}
 
       <AnimatePresence initial={false}>
@@ -519,8 +533,21 @@ function Detail({ task }: { task: Task }) {
         </div>
       )}
 
-      <ReminderSheet task={task} open={reminding} onClose={() => setReminding(false)} />
-      <MoveSheet task={moving ? task : null} today={today} onClose={() => setMoving(false)} />
+      <ReminderSheet
+        task={task}
+        open={reminding}
+        snoozing={fromReminder}
+        onPicked={() => clearReminderArrival(task.id)}
+        onClose={() => setReminding(false)}
+      />
+      <MoveSheet
+        task={moving ? task : null}
+        today={today}
+        onClose={() => {
+          setMoving(false);
+          if (fromReminder) clearReminderArrival(task.id);
+        }}
+      />
       <RepeatSheet
         open={repeating}
         onClose={() => setRepeating(false)}

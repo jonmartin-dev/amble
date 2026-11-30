@@ -17,7 +17,12 @@ public class TodayWidgetPlugin extends Plugin {
     @PluginMethod
     public void update(PluginCall call) {
         Context context = getContext();
-        context.getSharedPreferences(TodayWidget.PREFS, Context.MODE_PRIVATE).edit().putString(TodayWidget.KEY, call.getData().toString()).apply();
+        context
+            .getSharedPreferences(TodayWidget.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(TodayWidget.KEY, call.getData().toString())
+            .remove(TodayWidget.HIDDEN)
+            .apply();
         TodayWidget.refresh(context);
         call.resolve();
     }

@@ -50,9 +50,36 @@
                 android:resource="@xml/widget_today_info" />
         </receiver>
 
-        <!-- Shows a reminder the background check found (ReminderCheck), at its time. -->
+        <!-- Shows a scheduled or background-synced reminder at its time. -->
         <receiver
             android:name=".ReminderAlarm"
+            android:exported="false" />
+
+        <!-- Handles Done, Snooze, Undo and Dismiss directly from the notification shade. -->
+        <receiver
+            android:name=".ReminderActionReceiver"
+            android:exported="false" />
+
+        <!-- Re-arms scheduled reminders after reboot, update, clock change or alarm permission change. -->
+        <receiver
+            android:name=".ReminderBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Translucent quick-snooze sheet opened from a notification's Later button without launching Amble. -->
+        <activity
+            android:name=".ReminderSnoozeActivity"
+            android:theme="@style/AppTheme.SnoozeSheet"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
             android:exported="false" />
 
         <provider
@@ -69,6 +96,10 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Showing reminders the person asked for, on time and after a restart. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- A tick under the finger: a swipe reaching its line, a long press. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Reading the phone's own calendars, so busy days have less room for tasks. Asked for only when someone turns it on. -->

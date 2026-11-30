@@ -1,31 +1,68 @@
 // Amble as the Android app: Capacitor around the device build. The phone itself shows each
 // reminder at its time, even with Amble closed, so the app hands it the coming ones whenever they
-// may have changed. For reminders set elsewhere while Amble is closed (through Claude, say), the
-// phone checks the household in the background (ReminderCheck.java). Done and Snooze on a
-// notification work as they do for web push.
+// may have changed (the Reminders plugin: ReminderNotification.java, ReminderActionReceiver.java,
+// ReminderSnoozeActivity.java). Done and Snooze on a notification act without opening Amble, with
+// Undo, and Later opens a small sheet of other times. For reminders set elsewhere while Amble is
+// closed (through Claude, say), the phone checks the household in the background
+// (ReminderCheck.java) and shows them the same way.
 import { App } from '@capacitor/app';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import type { RichReminder } from '../../../shared/reminders.ts';
 import { loadRatio, loadWord } from '../components/ui.tsx';
 import { api, type Task, type Today, type UpcomingReminder } from './api.ts';
+import { deviceFetch } from './device.ts';
 import { stageGesture } from './morph.ts';
 import { motionChoices } from './motion-settings.ts';
+import { setReminderArrival } from './reminder-arrival.ts';
 import { acceptServerReturn } from './server-sync.ts';
 import { applyTheme, loadLocalTheme, setPhoneColors, themeVariables, type PhoneColors } from './theme.ts';
 
 /** Running inside the Android app. */
 export const native = Capacitor.isNativePlatform();
 
-const CHANNEL = 'reminders';
-const ACTIONS = 'reminder';
 // As in server/notify/reminders.ts.
 const SNOOZE_MINUTES = 60;
 // Android keeps a limited number of alarms for an app; the next hundred reminders are plenty.
 const AHEAD = 100;
+// Maximum photo preview bytes cached on disk for expanded BigPictureStyle notifications.
+const MAX_PHOTO_BYTES = 768 * 1024;
 // The reminders handed to the phone, by id, with when it shows each: what it has shown already
 // doesn't need showing again when the app catches up.
 const HANDED_KEY = 'almanac-phone-reminders';
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface NativeReminderAction {
+  id: string;
+  op: 'done' | 'reopen' | 'snooze';
+  taskId: string;
+  reminderId: string;
+  fireAt?: number;
+  prevAt?: number;
+  at: number;
+}
+
+interface RemindersPlugin {
+  checkPermissions(): Promise<{ display: 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' }>;
+  requestPermissions(): Promise<{ display: 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' }>;
+  checkExact(): Promise<{ granted: boolean }>;
+  requestExact(): Promise<{ granted: boolean }>;
+  sync(options: {
+    reminders: RichReminder[];
+    open: Record<string, number>;
+    colors: { light: Record<string, string>; dark: Record<string, string> };
+  }): Promise<void>;
+  show(options: {
+    reminder: RichReminder;
+    colors: { light: Record<string, string>; dark: Record<string, string> };
+  }): Promise<{ ok: boolean }>;
+  cancelAll(): Promise<void>;
+  cachePhoto(options: { fileId: string; data: string }): Promise<void>;
+  prunePhotos(options: { keep: string[] }): Promise<void>;
+  drainActions(): Promise<{ actions: NativeReminderAction[] }>;
+  addListener(event: 'action', listener: () => void): Promise<{ remove(): Promise<void> }>;
+}
+const Reminders = registerPlugin<RemindersPlugin>('Reminders');
 
 interface ReminderCheckPlugin {
   start(options: { fileId?: string; email?: string | null; server?: string; token?: string; memberId: string }): Promise<void>;
@@ -106,13 +143,6 @@ async function refreshPhoneColors() {
   return setPhoneColors((await SystemColors.palettes()).palettes);
 }
 
-/** Android wants a 32-bit number for each notification. */
-function notificationId(reminderId: string) {
-  let h = 0;
-  for (const ch of reminderId) h = (Math.imul(31, h) + ch.charCodeAt(0)) | 0;
-  return h & 0x7fffffff;
-}
-
 function handed(): Record<string, number> {
   try {
     return JSON.parse(localStorage.getItem(HANDED_KEY) ?? '{}') as Record<string, number>;
@@ -121,35 +151,13 @@ function handed(): Record<string, number> {
   }
 }
 
-let channel: Promise<void> | null = null;
-function setUp() {
-  channel ??= (async () => {
-    await LocalNotifications.createChannel({ id: CHANNEL, name: 'Reminders', description: 'The reminders you set on tasks', importance: 4, visibility: 1 });
-    await LocalNotifications.registerActionTypes({
-      types: [
-        {
-          id: ACTIONS,
-          actions: [
-            { id: 'done', title: 'Done' },
-            { id: 'snooze', title: 'Snooze 1 hour' },
-          ],
-        },
-      ],
-    });
-  })().catch((err: unknown) => {
-    channel = null;
-    throw err;
-  });
-  return channel;
-}
-
 export async function phoneNotifyPermission(): Promise<'granted' | 'denied' | 'prompt'> {
-  const { display } = await LocalNotifications.checkPermissions();
+  const { display } = await Reminders.checkPermissions();
   return display === 'granted' ? 'granted' : display === 'denied' ? 'denied' : 'prompt';
 }
 
 export async function askPhoneNotifyPermission(): Promise<'granted' | 'denied' | 'prompt'> {
-  const { display } = await LocalNotifications.requestPermissions();
+  const { display } = await Reminders.requestPermissions();
   return display === 'granted' ? 'granted' : display === 'denied' ? 'denied' : 'prompt';
 }
 
@@ -158,13 +166,99 @@ export async function askPhoneNotifyPermission(): Promise<'granted' | 'denied' |
  * settings). Without it they still show, sometimes a few minutes late while the phone is idle.
  */
 export async function exactReminders() {
-  return (await LocalNotifications.checkExactNotificationSetting()).exact_alarm === 'granted';
+  return (await Reminders.checkExact()).granted;
 }
 
 /** Opens Android's setting for reminders on the minute; when it's back, they're handed over again. */
 export async function allowExactReminders() {
-  await LocalNotifications.changeExactNotificationSetting();
+  await Reminders.requestExact();
   await schedulePhoneReminders();
+}
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+const cachedPhotos = new Set<string>();
+
+/** Caches small photo previews on disk so expanded BigPictureStyle notifications work offline. */
+async function cacheReminderPhotos(items: { photoFileId: string | null; photoHasPreview: boolean }[]) {
+  const needed = items.filter((r) => r.photoFileId != null);
+  const keep = [...new Set(needed.map((r) => r.photoFileId!))];
+  for (const r of needed) {
+    const id = r.photoFileId!;
+    if (cachedPhotos.has(id)) continue;
+    try {
+      const res = await deviceFetch(r.photoHasPreview ? `/files/${id}/preview` : `/files/${id}`);
+      if (!res.ok) continue;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > MAX_PHOTO_BYTES) continue;
+      await Reminders.cachePhoto({ fileId: id, data: bytesToBase64(bytes) });
+      cachedPhotos.add(id);
+    } catch {
+      // Missing file bytes (not synced yet): the notification still shows without the photo.
+    }
+  }
+  await Reminders.prunePhotos({ keep }).catch(() => {});
+}
+
+// Clear any alarms left over from older builds that used @capacitor/local-notifications.
+let legacyCleared = false;
+async function clearLegacyLocalNotifications() {
+  if (legacyCleared) return;
+  legacyCleared = true;
+  try {
+    const { notifications } = await LocalNotifications.getPending();
+    if (notifications.length) await LocalNotifications.cancel({ notifications: notifications.map((n) => ({ id: n.id })) });
+  } catch {
+    // Ignore when no legacy alarms exist.
+  }
+}
+
+let onShadeChange: (() => void) | null = null;
+let draining: Promise<boolean> | null = null;
+
+/**
+ * Applies Done, Reopen and Snooze actions tapped silently in the notification shade (either just
+ * now while Amble is open, or earlier while Amble was closed). Returns true if anything changed.
+ */
+export function drainPhoneActions(): Promise<boolean> {
+  if (!native) return Promise.resolve(false);
+  if (draining) return draining;
+  draining = (async () => {
+    try {
+      const { actions } = await Reminders.drainActions();
+      if (!actions?.length) return false;
+      for (const a of actions) {
+        const age = String(Math.max(0, Date.now() - (a.at || Date.now())));
+        const headers = { 'almanac-age': age };
+        if (a.op === 'done' && a.taskId) {
+          await api(`/tasks/${a.taskId}/complete`, { method: 'POST', headers, body: JSON.stringify({ done: true }) }).catch(() => {});
+        } else if (a.op === 'reopen' && a.taskId) {
+          await api(`/tasks/${a.taskId}/complete`, { method: 'POST', headers, body: JSON.stringify({ done: false }) }).catch(() => {});
+        } else if (a.op === 'snooze' && a.fireAt) {
+          const atIso = new Date(a.fireAt).toISOString();
+          const ok = a.reminderId
+            ? await api(`/reminders/${a.reminderId}/snooze`, { method: 'POST', headers, body: JSON.stringify({ at: atIso }) })
+                .then(() => true)
+                .catch(() => false)
+            : false;
+          if (!ok && a.taskId) {
+            await api(`/tasks/${a.taskId}`, { method: 'PATCH', headers, body: JSON.stringify({ remindAt: atIso }) }).catch(() => {});
+          }
+        }
+      }
+      onShadeChange?.();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      draining = null;
+    }
+  })();
+  return draining;
 }
 
 let scheduling: Promise<void> | null = null;
@@ -189,30 +283,23 @@ export function schedulePhoneReminders(): Promise<void> {
   return scheduling;
 }
 
+function toRichPayload(r: UpcomingReminder): RichReminder {
+  return { ...r, at: Date.parse(r.at) };
+}
+
 async function reschedule() {
   if ((await phoneNotifyPermission()) !== 'granted') return;
-  await setUp();
-  const { reminders } = await api<{ reminders: UpcomingReminder[] }>('/reminders');
+  await drainPhoneActions();
+  await clearLegacyLocalNotifications();
+  const { reminders, open } = await api<{ reminders: UpcomingReminder[]; open?: Record<string, number> }>('/reminders');
   const now = Date.now();
   const coming = reminders.filter((r) => Date.parse(r.at) > now).slice(0, AHEAD);
-  const { notifications: had } = await LocalNotifications.getPending();
-  if (had.length) await LocalNotifications.cancel({ notifications: had.map((n) => ({ id: n.id })) });
-  // Asking for an exact time that isn't allowed makes the plugin open Android's settings.
-  const exact = await exactReminders();
-  if (coming.length) {
-    await LocalNotifications.schedule({
-      notifications: coming.map((r) => ({
-        id: notificationId(r.id),
-        title: r.title,
-        body: r.body ?? '',
-        channelId: CHANNEL,
-        actionTypeId: ACTIONS,
-        schedule: { at: new Date(r.at), allowWhileIdle: true },
-        isExactNotification: exact,
-        extra: { reminderId: r.id, taskId: r.taskId },
-      })),
-    });
-  }
+  await cacheReminderPhotos(coming);
+  await Reminders.sync({
+    reminders: coming.map(toRichPayload),
+    open: open ?? {},
+    colors: { light: widgetColors(false), dark: widgetColors(true) },
+  });
   // Keeps what was handed over until well after it showed.
   const kept = Object.fromEntries(Object.entries(handed()).filter(([, at]) => at <= now && at > now - KEEP_MS));
   for (const r of coming) kept[r.id] = Date.parse(r.at);
@@ -226,7 +313,7 @@ async function reschedule() {
 }
 
 /**
- * While the household syncs through Drive, the phone checks its file about every 15 minutes for
+ * While the household syncs through Drive or a server, the phone checks about every 15 minutes for
  * this person's reminders set elsewhere, and shows them with Amble closed. Stops otherwise.
  */
 export async function checkInBackground() {
@@ -238,41 +325,69 @@ export async function checkInBackground() {
 
 /** Takes every reminder back from the phone: notifications are off here. */
 export async function cancelPhoneReminders() {
-  const { notifications } = await LocalNotifications.getPending();
-  if (notifications.length) await LocalNotifications.cancel({ notifications: notifications.map((n) => ({ id: n.id })) });
+  await Reminders.cancelAll().catch(() => {});
+  await clearLegacyLocalNotifications();
   localStorage.removeItem(HANDED_KEY);
   await ReminderCheck.stop().catch(() => {});
 }
 
 /**
  * The app's own reminder check found one due: the phone showed it already if it was handed over
- * for that time, or shows it now (one set for right now, say).
+ * for that time, or shows it now (one set for right now, or the sample test notification).
  */
-export async function showOnPhone(message: { title: string; body?: string; tag?: string; data?: { reminderId?: string; taskId?: string; at?: number } }) {
+export async function showOnPhone(message: {
+  title: string;
+  body?: string;
+  tag?: string;
+  data?: { kind?: string; reminderId?: string; taskId?: string; at?: number };
+  rich?: RichReminder;
+}) {
   if ((await phoneNotifyPermission()) !== 'granted') return false;
-  const id = message.data?.reminderId ?? message.tag;
-  const at = id ? handed()[id] : undefined;
-  if (at != null && at <= Date.now()) return true;
-  // Or the background check showed it, for that time, while the app was closed.
-  if (id && message.data?.at != null) {
-    const { reminders } = await ReminderCheck.shown().catch(() => ({ reminders: {} as Record<string, number> }));
-    if (reminders[id] === message.data.at) return true;
+  const isTest = message.data?.kind === 'test' || message.tag === 'amble-test';
+  const id = message.rich?.id ?? message.data?.reminderId ?? message.tag;
+  if (!isTest) {
+    const at = id ? handed()[id] : undefined;
+    if (at != null && at <= Date.now()) return true;
+    // Or the background check showed it, for that time, while the app was closed.
+    if (id && message.data?.at != null) {
+      const { reminders } = await ReminderCheck.shown().catch(() => ({ reminders: {} as Record<string, number> }));
+      if (reminders[id] === message.data.at) return true;
+    }
   }
-  await setUp();
-  await LocalNotifications.schedule({
-    notifications: [
-      {
-        id: notificationId(id ?? crypto.randomUUID()),
-        title: message.title,
-        body: message.body ?? '',
-        channelId: CHANNEL,
-        actionTypeId: id ? ACTIONS : undefined,
-        isExactNotification: false,
-        extra: { reminderId: id, taskId: message.data?.taskId },
-      },
-    ],
+  const reminder: RichReminder = message.rich ?? {
+    id: id ?? crypto.randomUUID(),
+    taskId: message.data?.taskId ?? '',
+    title: message.title,
+    at: message.data?.at ?? Date.now(),
+    body: message.body ?? null,
+    subText: null,
+    notes: null,
+    dueLabel: null,
+    steps: [],
+    stepsTotal: 0,
+    stepsDone: 0,
+    listId: null,
+    listName: null,
+    listItems: [],
+    listCount: 0,
+    groupName: null,
+    isPrivate: false,
+    estimateMinutes: null,
+    mustDo: false,
+    fromName: null,
+    handedBackNote: null,
+    linkUrl: null,
+    linkTitle: null,
+    photoFileId: null,
+    photoHasPreview: false,
+    isTest,
+  };
+  if (reminder.photoFileId) await cacheReminderPhotos([reminder]);
+  const { ok } = await Reminders.show({
+    reminder,
+    colors: { light: widgetColors(false), dark: widgetColors(true) },
   });
-  return true;
+  return ok;
 }
 
 interface WidgetTask {
@@ -302,7 +417,7 @@ const WIDGET_TASKS = 30;
 const TIME_OF_DAY = { morning: 'Morning', afternoon: 'Afternoon', evening: 'Evening' } as const;
 const TIMES = Object.keys(TIME_OF_DAY);
 
-/** The widget's colors from the app's theme, by the names TodayWidget.java uses. */
+/** The widget's and notification sheet's colors from the app's theme. */
 function widgetColors(dark: boolean) {
   const v = themeVariables(loadLocalTheme(), dark);
   const pick = (name: string) => v[`--md-${name}`]!;
@@ -356,8 +471,8 @@ export async function updateTodayWidget() {
 /** Opens quick add, from the widget's +. */
 export const QUICK_ADD = 'amble:quick-add';
 
-/** Done or Snooze on a reminder's notification; null for anything else. */
-function reminderAction(action: string, taskId: string, reminderId: string | null | undefined) {
+/** Legacy fallback for Done or Snooze links from older alarms still on a phone after an update. */
+function legacyReminderAction(action: string, taskId: string, reminderId: string | null | undefined) {
   return action === 'done'
     ? api(`/tasks/${taskId}/complete`, { method: 'POST', body: JSON.stringify({ done: true }) })
     : action === 'snooze' && reminderId
@@ -365,13 +480,22 @@ function reminderAction(action: string, taskId: string, reminderId: string | nul
       : null;
 }
 
+// Cold-start intents reach both App.getLaunchUrl() and appUrlOpen; ignore an immediate duplicate.
+let lastLink: { url: string; at: number } | null = null;
+
 /**
- * Where a link from the widget or the background check's notifications goes:
- * dev.jonmartin.amble://task/<id>, ://add or ://today. A notification's Done and Snooze add ?do=,
- * with the reminder and the notification. ://signed-in is the household's server sending the
- * person back after they signed in there.
+ * Where a link from a notification or the home-screen widget goes:
+ * - dev.jonmartin.amble://task/<id>?from=reminder&reminder=<rid>
+ * - dev.jonmartin.amble://list/<id>?task=<tid>&from=reminder&reminder=<rid>
+ * - dev.jonmartin.amble://settings/notifications
+ * - dev.jonmartin.amble://add or ://today
+ * - dev.jonmartin.amble://signed-in (returning from the household's server)
  */
 function followLink(url: string, open: (path: string) => void, changed: () => void) {
+  const now = Date.now();
+  if (lastLink && lastLink.url === url && now - lastLink.at < 2000) return;
+  lastLink = { url, at: now };
+
   let link: URL;
   try {
     link = new URL(url);
@@ -380,13 +504,27 @@ function followLink(url: string, open: (path: string) => void, changed: () => vo
   }
   if (link.host === 'signed-in') return acceptServerReturn(link.searchParams);
   const id = link.pathname.replace(/^\//, '');
-  const act = link.host === 'task' && id ? reminderAction(link.searchParams.get('do') ?? '', id, link.searchParams.get('reminder')) : null;
+  if (link.host === 'settings') {
+    open(id ? `/settings/${id}` : '/settings');
+    return;
+  }
+  const act = link.host === 'task' && id ? legacyReminderAction(link.searchParams.get('do') ?? '', id, link.searchParams.get('reminder')) : null;
   if (act) {
-    const notification = Number(link.searchParams.get('notification'));
-    if (notification) void LocalNotifications.removeDeliveredNotificationsById({ ids: [notification] }).catch(() => {});
     void act.then(changed, () => {});
-  } else if (link.host === 'task' && id) open(`/task/${id}`);
-  else {
+    return;
+  }
+  if (link.host === 'task' && id) {
+    if (link.searchParams.get('from') === 'reminder') {
+      setReminderArrival({ taskId: id, reminderId: link.searchParams.get('reminder'), listId: null });
+    }
+    open(`/task/${id}`);
+  } else if (link.host === 'list' && id) {
+    const taskId = link.searchParams.get('task');
+    if (link.searchParams.get('from') === 'reminder' && taskId) {
+      setReminderArrival({ taskId, reminderId: link.searchParams.get('reminder'), listId: id });
+    }
+    open(`/list/${id}`);
+  } else {
     open('/');
     // After the page it's on has drawn.
     if (link.host === 'add') setTimeout(() => window.dispatchEvent(new Event(QUICK_ADD)), 300);
@@ -400,32 +538,31 @@ export async function pinTodayWidget() {
 }
 
 /**
- * Starts the phone's side of the app: a tap on a reminder opens its task, its buttons finish or
- * snooze it, the back button goes back (or leaves, from the first page), the widget's links open
- * their page, and coming back to the app brings the widget up to date.
+ * Starts the phone's side of the app: a tap on a reminder opens its task or linked list, silent
+ * shade actions drain into the database right away, the back button goes back (or leaves, from
+ * the first page), the widget's links open their page, and coming back to the app brings the
+ * widget and reminders up to date.
  */
 export function startPhone({ open, changed, resumed }: { open: (path: string) => void; changed: () => void; resumed: () => void }) {
   if (!native) return () => {};
-  // The theme and the widget follow the phone's colors when someone picked them.
+  onShadeChange = changed;
+  // The theme, widget and notification tint follow the phone's colors when someone picked them.
   const recolor = () =>
-    void refreshPhoneColors().then((changed) => {
-      if (!changed) return;
+    void refreshPhoneColors().then((updated) => {
+      if (!updated) return;
       applyTheme(loadLocalTheme());
       void updateTodayWidget().catch(() => {});
+      void schedulePhoneReminders().catch(() => {});
     }, () => {});
   recolor();
+  void drainPhoneActions();
+
   const listeners = [
-    LocalNotifications.addListener('localNotificationActionPerformed', ({ actionId, notification }) => {
-      const { reminderId, taskId } = (notification.extra ?? {}) as { reminderId?: string; taskId?: string };
-      if (!taskId) return;
-      const act = reminderAction(actionId, taskId, reminderId);
-      if (act) void act.then(changed, () => {});
-      else open(`/task/${taskId}`);
-    }),
-    // Back in front, maybe on a new day: the widget catches up.
+    Reminders.addListener('action', () => void drainPhoneActions()),
+    // Back in front, maybe after shade actions or on a new day: drain first, then catch up.
     App.addListener('resume', () => {
       recolor();
-      resumed();
+      void drainPhoneActions().finally(resumed);
     }),
     App.addListener('appUrlOpen', ({ url }) => followLink(url, open, changed)),
     App.addListener('backButton', ({ canGoBack }) => {
@@ -443,6 +580,7 @@ export function startPhone({ open, changed, resumed }: { open: (path: string) =>
   // Opened from the widget or a notification: the link that opened it.
   void App.getLaunchUrl().then((launch) => launch?.url && followLink(launch.url, open, changed));
   return () => {
+    onShadeChange = null;
     for (const l of listeners) void l.then((h) => h.remove());
   };
 }

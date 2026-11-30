@@ -20,10 +20,11 @@ export interface ReminderChoice {
 const at = (date: string, time: string) => new Date(`${date}T${time}`);
 
 /** Quick times that fit the moment and the task: soon, this evening, tomorrow, its day. */
-export function reminderChoices(task: Pick<Task, 'plannedDate' | 'dueDate'>, now = new Date()): ReminderChoice[] {
+export function reminderChoices(task: Pick<Task, 'plannedDate' | 'dueDate'>, now = new Date(), snoozing = false): ReminderChoice[] {
   const today = isoDate(now);
   const tomorrow = addDays(today, 1);
   const out: ReminderChoice[] = [];
+  if (snoozing) out.push({ label: 'In 15 minutes', at: new Date(now.getTime() + 15 * 60_000) });
   const inAnHour = new Date(Math.ceil((now.getTime() + 60 * 60_000) / (5 * 60_000)) * 5 * 60_000);
   out.push({ label: 'In an hour', at: inAnHour });
   if (now.getHours() < 17) out.push({ label: 'This evening', at: at(today, '18:00') });
@@ -77,7 +78,7 @@ export function useSetReminder() {
 }
 
 /** Pick when to be reminded about a task: a quick time, or any day and time. */
-export function ReminderSheet({ task, open, onClose }: { task: Task; open: boolean; onClose: () => void }) {
+export function ReminderSheet({ task, open, snoozing = false, onPicked, onClose }: { task: Task; open: boolean; snoozing?: boolean; onPicked?: () => void; onClose: () => void }) {
   const { set } = useSetReminder();
   const now = new Date();
   const pending = task.reminder && !task.reminder.sentAt ? task.reminder : null;
@@ -95,6 +96,7 @@ export function ReminderSheet({ task, open, onClose }: { task: Task; open: boole
 
   const pick = (when: Date | null) => {
     set(task, when);
+    onPicked?.();
     onClose();
   };
 
@@ -127,7 +129,7 @@ export function ReminderSheet({ task, open, onClose }: { task: Task; open: boole
       <p className="display mt-0.5 text-2xl leading-tight font-medium">{task.title}</p>
 
       <ul className="mt-5 flex flex-col gap-1">
-        {reminderChoices(task, now).map((c, i) => (
+        {reminderChoices(task, now, snoozing || !!task.reminder?.sentAt).map((c, i) => (
           <motion.li key={c.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...expressive.fastSpatial, delay: i * 0.03 }}>
             <button type="button" onClick={() => pick(c.at)} className="flex w-full items-center gap-4 rounded-2xl px-3 py-3 text-left transition-colors hover:bg-surface-high">
               <Bell className="size-5 shrink-0 text-on-surface-variant" aria-hidden />

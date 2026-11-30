@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import ChevronRight from '~icons/material-symbols/chevron-right-rounded';
@@ -110,14 +110,16 @@ export function Today() {
   const [moving, setMoving] = useState<Task | null>(null);
   const [showDone, setShowDone] = useState(false);
   const navigate = useNavigate();
+  const onToday = useRouterState({ select: (s) => s.location.pathname === '/' });
   const briefing = useBriefing();
   const { data: events } = useEvents(data?.today ?? '', data?.today ?? '', !!data && who === 'me');
 
   // The first open of the day starts with the briefing, which the app usually opens before Today
-  // shows at all (main.tsx). This catches the rest: a slow start, or the app brought back on a new day.
+  // shows at all (main.tsx). This catches the rest: a slow start, or the app brought back on a new
+  // day, without pulling someone away from a task or list they opened directly from a notification.
   useEffect(() => {
-    if (briefing.isFetchedAfterMount && briefingDue(briefing.data)) void navigate({ to: '/briefing' });
-  }, [briefing.data, briefing.isFetchedAfterMount, navigate]);
+    if (onToday && briefing.isFetchedAfterMount && briefingDue(briefing.data)) void navigate({ to: '/briefing' });
+  }, [onToday, briefing.data, briefing.isFetchedAfterMount, navigate]);
 
   const today = data?.today ?? '';
   const row = (t: Task, { showDay = false, showTime = true } = {}) => (

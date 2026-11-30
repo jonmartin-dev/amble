@@ -61,11 +61,29 @@ import { SyncSettings } from './pages/SyncSettings.tsx';
 import { startDriveSync, syncSoon } from './lib/drive-sync.ts';
 import { takeGoogleReturn } from './lib/google.ts';
 import { takeServerReturn } from './lib/server-sync.ts';
-import { onDeviceChange, useDeviceState } from './lib/device.ts';
+import { onDeviceChange, OPEN_PATH, useDeviceState } from './lib/device.ts';
 import { native, QUICK_ADD, startPhone, updateTodayWidget } from './lib/native.ts';
+import { readInitialReminderArrival, setReminderArrival } from './lib/reminder-arrival.ts';
 import { startTouch } from './lib/touch.ts';
 import { Stats } from './pages/Stats.tsx';
 import { Today } from './pages/Today.tsx';
+
+/** Opens an app path (such as /task/<id>, /list/<id> or /settings/notifications) from a notification or widget. */
+function openAppPath(rawPath: string) {
+  const url = new URL(rawPath, window.location.origin);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const arrival = readInitialReminderArrival(path, url.search);
+  if (arrival) setReminderArrival(arrival);
+  if (path.startsWith('/task/')) {
+    const taskId = path.slice('/task/'.length).split('/')[0];
+    if (taskId) return void router.navigate({ to: '/task/$taskId', params: { taskId } });
+  }
+  if (path.startsWith('/list/')) {
+    const groupId = path.slice('/list/'.length).split('/')[0];
+    if (groupId) return void router.navigate({ to: '/list/$groupId', params: { groupId } });
+  }
+  void router.navigate({ to: path as '/' });
+}
 
 /** In the Android app: the phone's reminders and home-screen widget follow what changed. */
 function phoneChanged() {
@@ -100,6 +118,17 @@ function SyncBridge() {
       }),
     [qc, snack],
   );
+  // Calm confirmation when a web notification's Done or Snooze runs while this window is open.
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data as { type?: string; action?: string; title?: string } | null;
+      if (data?.type !== 'outbox-added' || !data.title) return;
+      if (data.action === 'done') snack({ message: `Done: ${data.title}` });
+      else if (data.action === 'snooze') snack({ message: `Snoozed ${data.title} for 1 hour` });
+    };
+    navigator.serviceWorker?.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
+  }, [snack]);
   // On a device, the worker says when something changed by itself, like a size guess.
   useEffect(
     () =>
@@ -118,11 +147,11 @@ function SyncBridge() {
       }),
     [qc],
   );
-  // In the Android app: the phone gets the coming reminders, and its notifications' buttons act here.
+  // In the Android app: the phone gets the coming reminders, and its notifications' actions sync here.
   useEffect(() => {
     phoneChanged();
     return startPhone({
-      open: (path) => void router.navigate({ to: path as '/' }),
+      open: openAppPath,
       resumed: phoneChanged,
       changed: () => {
         refreshViews(qc);
@@ -188,11 +217,12 @@ function Root() {
   const due = fresh && briefingDue(briefing.data);
   const settled = fresh || (!!briefing.data?.seen && briefing.data.date === todayIso());
   useEffect(() => {
-    if (!opening || !memberId) return;
-    if (shown !== '/') setOpening(false);
+    if (!opening) return;
+    if (pathname !== '/' || shown !== '/') setOpening(false);
+    else if (!memberId) return;
     else if (due) void navigate({ to: '/briefing' });
     else if (settled) setOpening(false);
-  }, [opening, memberId, shown, due, settled, navigate]);
+  }, [opening, memberId, pathname, shown, due, settled, navigate]);
   useEffect(() => {
     if (!opening || !memberId) return;
     const t = setTimeout(() => setOpening(false), 2000);
@@ -219,8 +249,10 @@ function Root() {
   const [seen, setSeen] = useState(shown);
   if (shown !== seen) {
     setSeen(shown);
-    if (staged && isDetail(shown) && stage && stage.phase !== 'leaving') setStage({ ...stage, path: shown, phase: 'open' });
-    else if (staged && isDetail(shown) && seen in TABS) {
+    // Before the shell has drawn (a cold start from a notification), skip staging a morph over Today.
+    const ready = !!memberId;
+    if (staged && ready && isDetail(shown) && stage && stage.phase !== 'leaving') setStage({ ...stage, path: shown, phase: 'open' });
+    else if (staged && ready && isDetail(shown) && seen in TABS) {
       setStage({ path: shown, phase: 'building', inSheet: !!peekOrigin(shown)?.inSheet });
       setOverlay(true);
       morphing = true;
@@ -282,15 +314,23 @@ function Root() {
     return () => clearTimeout(t);
   }, [memberId]);
 
-  // Tapping a reminder while the app is open brings it to that task.
+  // Tapping a reminder while the app is open brings it to that task or linked list.
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const data = e.data as { type?: string; path?: string } | null;
-      if (data?.type === 'open' && data.path) void navigate({ to: data.path as '/' });
+      if (data?.type === 'open' && data.path) openAppPath(data.path);
+    };
+    const onOpen = (e: Event) => {
+      const path = (e as CustomEvent<{ path?: string }>).detail?.path;
+      if (path) openAppPath(path);
     };
     navigator.serviceWorker?.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [navigate]);
+    window.addEventListener(OPEN_PATH, onOpen);
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', onMessage);
+      window.removeEventListener(OPEN_PATH, onOpen);
+    };
+  }, []);
 
   useEffect(() => {
     if (!memberId) return;
@@ -441,6 +481,15 @@ const routeTree = rootRoute.addChildren([
 takeGoogleReturn();
 // Back from signing in on the household's server, the same way.
 takeServerReturn();
+// Opened in a new tab from a web notification: capture the reminder arrival before cleaning the URL.
+{
+  const path = basePath && window.location.pathname.startsWith(basePath) ? window.location.pathname.slice(basePath.length) || '/' : window.location.pathname;
+  const arrival = readInitialReminderArrival(path, window.location.search);
+  if (arrival) {
+    setReminderArrival(arrival);
+    window.history.replaceState(null, '', window.location.pathname);
+  }
+}
 
 // Apply the saved theme (and the look under the status bar) before the first paint so there's no
 // flash of the default colors.
