@@ -112,7 +112,7 @@ function DayEnd({ finished, arrive, open, onToggle }: { finished: number; arrive
       <p className="display mt-6 text-[1.625rem] leading-tight font-medium">{finished ? 'Done for today' : 'A clear day'}</p>
       <p className="mt-1.5 max-w-88 text-on-surface-variant">{line}</p>
       {finished > 0 && (
-        <SectionToggle open={open} onToggle={onToggle} className="mt-4 justify-center">
+        <SectionToggle open={open} onToggle={onToggle} className="mt-4 mb-4 justify-center">
           {finished} finished
         </SectionToggle>
       )}

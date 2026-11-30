@@ -676,16 +676,17 @@ export function SectionTitle({ children, action }: { children: ReactNode; action
 
 /**
  * A section title that opens and closes what's under it: a text button whose chevron turns. It sits
- * where a title would, text in line with the others, and its pressed tint is a pill around it.
+ * where a title would, text in line with the others, and its pressed tint is a pill around it,
+ * short enough to stop clear of the list that opens under it.
  */
-export function SectionToggle({ open, onToggle, className = 'mt-7', children }: { open: boolean; onToggle: () => void; className?: string; children: ReactNode }) {
+export function SectionToggle({ open, onToggle, className = 'mt-7 mb-2', children }: { open: boolean; onToggle: () => void; className?: string; children: ReactNode }) {
   return (
-    <div className={`mb-2 flex px-1 ${className}`}>
+    <div className={`flex px-1 ${className}`}>
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="tap -mx-3 -my-2.5 flex h-10 items-center gap-1 rounded-full pr-2 pl-3 text-sm font-medium text-primary"
+        className="tap -mx-3 -my-1.5 flex h-8 items-center gap-1 rounded-full pr-2 pl-3 text-sm font-medium text-primary"
       >
         {children}
         <motion.span animate={{ rotate: open ? 180 : 0 }} transition={expressive.fastSpatial} className="grid">

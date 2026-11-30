@@ -478,7 +478,7 @@ export function ListPage({ groupId }: { groupId: string }) {
 
       {checked.length > 0 && (
         <>
-          <SectionToggle open={showChecked} onToggle={() => setShowChecked((v) => !v)} className="mt-6">
+          <SectionToggle open={showChecked} onToggle={() => setShowChecked((v) => !v)} className="mt-6 mb-2">
             {template.checked} · tap to add again
           </SectionToggle>
           <AnimatePresence initial={false}>
