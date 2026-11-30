@@ -1,14 +1,15 @@
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ChevronRight from '~icons/material-symbols/chevron-right-rounded';
 import Sparkle from '~icons/material-symbols/auto-awesome-outline-rounded';
 import Sun from '~icons/material-symbols/wb-sunny-outline-rounded';
+import { DayScene, useDayView } from '../components/DayScene.tsx';
 import { EventList } from '../components/Events.tsx';
 import { MoveSheet } from '../components/MoveSheet.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
-import { Chip, DoneMark, LoadRing, loadWord, minutesLabel, ScrollRow, SectionTitle, SectionToggle, titleAction } from '../components/ui.tsx';
+import { Chip, LoadRing, loadWord, minutesLabel, ScrollRow, SectionTitle, SectionToggle, titleAction } from '../components/ui.tsx';
 import type { DayLoad, Task, TimeOfDay } from '../lib/api.ts';
 import { firstName, longDate, planningDate } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
@@ -48,15 +49,13 @@ function TaskList({ tasks, render }: { tasks: Task[]; render: (t: Task) => React
  * The day's load in one short card: a ring, its word and the hours. Your own day opens the
  * briefing, which has the rest (the calendar, what can wait), and the card says how many picks it has.
  */
-function LoadCard({ load, whose, done, picks }: { load: DayLoad; whose: string; done: number; picks?: number }) {
+function LoadCard({ load, whose, picks }: { load: DayLoad; whose: string; picks?: number }) {
   const word = loadWord(load);
   const hours =
     load.tasks === 0
-      ? done
-        ? `${done} done today`
-        : load.capacityMinutes
-          ? `Room for about ${minutesLabel(load.capacityMinutes)}`
-          : 'Nothing planned'
+      ? load.capacityMinutes
+        ? `Room for about ${minutesLabel(load.capacityMinutes)}`
+        : 'Nothing planned'
       : load.capacityMinutes
         ? `${minutesLabel(load.plannedMinutes)} of ${minutesLabel(load.capacityMinutes)}`
         : `${minutesLabel(load.plannedMinutes)} planned`;
@@ -100,6 +99,27 @@ function LoadCard({ load, whose, done, picks }: { load: DayLoad; whose: string; 
   );
 }
 
+/**
+ * A day with nothing left on it, whether it all got done or nothing was planned: the view from
+ * today, a word for it, and one small true thing to end on. Nothing here asks for anything. The
+ * finished things are a tap away for anyone who wants to look, or to untick one.
+ */
+function DayEnd({ finished, arrive, open, onToggle }: { finished: number; arrive: boolean; open: boolean; onToggle: () => void }) {
+  const { made, line } = useDayView();
+  return (
+    <>
+      <DayScene made={made} arrive={arrive} className="max-w-lg" />
+      <p className="display mt-6 text-[1.625rem] leading-tight font-medium">{finished ? 'Done for today' : 'A clear day'}</p>
+      <p className="mt-1.5 max-w-88 text-on-surface-variant">{line}</p>
+      {finished > 0 && (
+        <SectionToggle open={open} onToggle={onToggle} className="mt-4 justify-center">
+          {finished} finished
+        </SectionToggle>
+      )}
+    </>
+  );
+}
+
 export function Today() {
   const me = useMe();
   const { data: household } = useMembers();
@@ -129,6 +149,10 @@ export function Today() {
   const nothingYet = data && planned.length === 0 && data.carriedOver.length === 0 && data.due.length === 0;
   // Nothing left because it all got done, which is worth more than "nothing's planned".
   const allDone = nothingYet && data.done.length > 0;
+  // Whether there was something left to do while this page has been open, so the view can tell
+  // the last tick of the day from Today being opened afterwards.
+  const hadMore = useRef(false);
+  if (data && !nothingYet) hadMore.current = true;
   const whose = who === 'me' ? 'Your' : who === 'everyone' ? 'Everyone\'s' : `${firstName(others.find((o) => o.id === who)?.name ?? '')}'s`;
 
   return (
@@ -151,7 +175,8 @@ export function Today() {
         </ScrollRow>
       )}
 
-      {data && <LoadCard load={data.load} whose={whose} done={allDone ? data.done.length : 0} picks={who === 'me' ? briefing.data?.suggestions.length : undefined} />}
+      {/* A finished day has no load left to show, and nothing more to pick. */}
+      {data && !allDone && <LoadCard load={data.load} whose={whose} picks={who === 'me' ? briefing.data?.suggestions.length : undefined} />}
 
       {who === 'me' && events && events.length > 0 && (
         <>
@@ -217,25 +242,21 @@ export function Today() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
             transition={expressive.defaultSpatial}
-            className="mt-10 flex flex-col items-center text-center"
+            className={`flex flex-col items-center text-center ${allDone ? '' : 'mt-4'}`}
           >
-            {allDone && <DoneMark />}
-            <p className={`display text-xl font-medium ${allDone ? 'mt-4' : ''}`}>{allDone ? 'All done for today' : 'A clear day'}</p>
-            <p className="mt-1 text-on-surface-variant">
-              {allDone ? (who === 'me' ? 'Everything you planned is finished. The rest of the day is yours.' : 'Everything planned is finished.') : "Nothing's planned. That's allowed."}
-            </p>
-            <Link to="/backlog" className="mt-5 inline-block rounded-full bg-surface-high px-5 py-3 font-medium">
-              Look at the backlog
-            </Link>
+            <DayEnd finished={data.done.length} arrive={hadMore.current} open={showDone} onToggle={() => setShowDone((v) => !v)} />
           </motion.div>
         )}
       </AnimatePresence>
 
       {data && data.done.length > 0 && (
         <>
-          <SectionToggle open={showDone} onToggle={() => setShowDone((v) => !v)}>
-            Done today · {data.done.length}
-          </SectionToggle>
+          {/* A finished day has this under its view instead, in the middle with the rest. */}
+          {!allDone && (
+            <SectionToggle open={showDone} onToggle={() => setShowDone((v) => !v)}>
+              Done today · {data.done.length}
+            </SectionToggle>
+          )}
           <AnimatePresence initial={false}>
             {showDone && (
               <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={expressive.defaultSpatial}>

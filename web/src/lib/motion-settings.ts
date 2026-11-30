@@ -8,6 +8,7 @@ export const MOTION_TOGGLES = [
   ['finish', 'Finishing sweeps the row', 'Color sweeps across a task as you tick it off, and a line draws through it'],
   ['swipePop', 'Swipes pop at the line', 'A swipe’s icon pops once letting go will act'],
   ['cascade', 'Rows cascade in', 'A page’s rows arrive one after another'],
+  ['scene', 'Today’s view moves', 'Once the day’s done, its clouds drift, its smoke rises and its snow falls'],
 ] as const;
 
 export const TOUCH_TOGGLES = [
@@ -29,6 +30,7 @@ const DEFAULTS: Motion = {
   finish: true,
   swipePop: true,
   cascade: true,
+  scene: true,
 };
 // The name from while these were being tried out, so what someone turned off then stays off.
 const KEY = 'amble.motion-try';
