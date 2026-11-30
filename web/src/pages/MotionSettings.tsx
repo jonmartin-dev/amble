@@ -1,6 +1,7 @@
 import { ListGroup, SubpageHeader, Switch } from '../components/ui.tsx';
 import { MOTION_TOGGLES, reduced, setMotion, TOUCH_TOGGLES, useMotion, type Motion } from '../lib/motion-settings.ts';
 import { native } from '../lib/native.ts';
+import { keyboardFromApp } from '../lib/viewport.ts';
 
 type Toggle = (typeof MOTION_TOGGLES | typeof TOUCH_TOGGLES)[number];
 
@@ -28,7 +29,8 @@ export function MotionSettings() {
           Your phone is set to remove animations, so Amble keeps them to a minimum whatever's on here.
         </p>
       )}
-      <Toggles label="Motion" toggles={MOTION_TOGGLES} />
+      {/* In the Android app the add card comes up with the keyboard instead of growing out of the +. */}
+      <Toggles label="Motion" toggles={MOTION_TOGGLES.filter(([key]) => key !== 'morphAdd' || !keyboardFromApp)} />
     </>
   );
 }

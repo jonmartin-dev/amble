@@ -85,8 +85,9 @@ function OptionChip({ on, icon, onClick, children, label }: { on?: boolean; icon
 }
 
 /**
- * Send: a quiet circle until there's something to send, then a filled rounded square (an M3
- * Expressive shape change). While the model reads, a shape turns inside it.
+ * Send: a quiet circle until there's something to send, then filled in the app's main color, as
+ * the + that opened this is. Pressed, its corners square. While the model reads, a shape turns
+ * inside it.
  */
 function SendButton({ ready, thinking, smart }: { ready: boolean; thinking: boolean; smart: boolean }) {
   const active = ready || thinking;
@@ -97,7 +98,7 @@ function SendButton({ ready, thinking, smart }: { ready: boolean; thinking: bool
       disabled={!ready || thinking}
       aria-label={thinking ? 'Reading it' : smart ? 'Read it' : 'Add'}
       initial={false}
-      animate={{ borderRadius: active ? 18 : 28 }}
+      style={{ borderRadius: 28 }}
       whileTap={{ borderRadius: 12 }}
       transition={expressive.fastSpatial}
       className={`relative grid size-14 shrink-0 place-items-center overflow-hidden transition-colors duration-200 ${
@@ -708,6 +709,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
       onClose={onClose}
       origin={origin}
       typing
+      card
       label="Add"
       header={header}
       footer={

@@ -33,13 +33,13 @@ interface Ctx {
 
 function Meta({ children, warm }: { children: ReactNode; warm?: boolean }) {
   return (
-    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs ${warm ? 'bg-warm-container text-on-warm-container' : 'bg-surface-high text-on-surface-variant'}`}>
+    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs ${warm ? 'bg-warm-container text-on-warm-container' : 'bg-surface-highest text-on-surface-variant'}`}>
       {children}
     </span>
   );
 }
 
-const fieldInput = 'w-full rounded-xl bg-surface-high px-3 py-2.5 outline-none placeholder:text-on-surface-variant';
+const fieldInput = 'w-full rounded-xl bg-surface-highest px-3 py-2.5 outline-none placeholder:text-on-surface-variant';
 
 function summary(p: Proposal, ctx: Ctx): { icon: ReactNode; title: string; meta: ReactNode[] } {
   const group = (id: string | null | undefined) => ctx.groups.find((g) => g.id === id);
@@ -232,7 +232,7 @@ export function ProposalCard({
       initial={{ opacity: 0, y: 18, scale: 0.94 }}
       animate={{ opacity: draft.include ? 1 : 0.5, y: 0, scale: 1 }}
       transition={{ ...expressive.defaultSpatial, delay: Math.min(index, 8) * 0.06, layout: expressive.fastSpatial, opacity: { duration: 0.2, delay: Math.min(index, 8) * 0.06 } }}
-      className="rounded-3xl bg-surface-high/60"
+      className="rounded-3xl bg-surface-high"
     >
       <div className="flex items-start gap-3 p-3">
         <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full bg-secondary-container text-on-secondary-container" aria-hidden>

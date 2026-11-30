@@ -263,8 +263,18 @@ body::before {
 }
 @keyframes sheet-in {
   from {
-    transform: translateY(100%);
+    transform: translateY(calc(100% + var(--sheet-gap, 0px)));
   }
+}
+/* The add sheet is a card of its own, resting as far from the bottom edge as the toolbar does and
+   closer than that over the keyboard (lib/viewport.ts moves it up that much less). Under it the
+   page fades into its own color, dimmed as the rest of the page is while a sheet is open. */
+.sheet-card {
+  --sheet-gap: max(1.25rem, env(safe-area-inset-bottom));
+  padding-bottom: var(--sheet-gap);
+}
+.sheet-ground {
+  background: linear-gradient(transparent, color-mix(in srgb, var(--md-surface) 70%, black) 3.5rem);
 }
 .sheet-keyboard {
   transition: transform 250ms cubic-bezier(0.2, 0, 0, 1);

@@ -1,6 +1,6 @@
 import { Link, useRouter, useRouterState } from '@tanstack/react-router';
 import { AnimatePresence, motion, useDragControls, usePresence, type DragControls, type PanInfo } from 'motion/react';
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import ArrowBack from '~icons/material-symbols/arrow-back-rounded';
 import Check from '~icons/material-symbols/check-rounded';
 import ChevronRight from '~icons/material-symbols/chevron-right-rounded';
@@ -266,6 +266,10 @@ export function ChoiceList<T extends string | number>({
  * M3 bottom sheet with a scrim. Drag the handle down, tap outside, press Escape or the phone's
  * Back to close. It rides on top of the on-screen keyboard, and `footer` (a text box, the main
  * buttons) stays pinned just above it while the body scrolls.
+ *
+ * `card` makes it a card of its own instead: round all the way round, clear of the screen's edges
+ * and of the keyboard, resting where the toolbar does. That's the add sheet, which is mostly a box
+ * to type in. It has no handle; a tap outside or Back puts it away.
  */
 export function Sheet({
   open,
@@ -276,6 +280,7 @@ export function Sheet({
   header,
   origin,
   typing: opensTyping = false,
+  card = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -287,6 +292,7 @@ export function Sheet({
   origin?: Origin | null;
   /** It opens with a text box taking the keyboard, so in the Android app it comes up with the keyboard. */
   typing?: boolean;
+  card?: boolean;
 }) {
   // Only the handle starts a drag, so scrolling inside the sheet still works.
   const controls = useDragControls();
@@ -316,7 +322,8 @@ export function Sheet({
   // stays with what's typed. Asked as the tap starts: by the time it lands the box has let go.
   const typing = useRef(false);
   const keyboardUp = view.keyboard > 0;
-  const maxHeight = Math.max(240, view.height - (keyboardUp ? 8 : view.height * 0.1));
+  // A card also keeps clear of what's under it: the keyboard by 8px, the screen's edge by more.
+  const maxHeight = Math.max(240, view.height - (keyboardUp ? 8 : view.height * 0.1) - (card ? (keyboardUp ? 8 : 20) : 0));
   const natural = useNaturalHeight(open);
 
   return (
@@ -341,9 +348,19 @@ export function Sheet({
               isn't caught on the way out. */}
           <div
             ref={rideKeyboard}
-            className="sheet-keyboard pointer-events-none fixed inset-x-0 bottom-0 z-30 mx-auto max-w-xl"
-            style={{ left: 'var(--rail)', ...(!keyboardFromApp && view.keyboard && { transform: `translateY(${-view.keyboard}px)` }) }}
+            // How far over the keyboard a card stops (lib/viewport.ts, styles.css).
+            data-keyboard-gap={card ? 8 : undefined}
+            className={`sheet-keyboard pointer-events-none fixed inset-x-0 bottom-0 z-30 mx-auto max-w-xl ${card ? 'sheet-card px-2' : ''}`}
+            style={
+              {
+                left: 'var(--rail)',
+                ...(!keyboardFromApp && view.keyboard && { transform: `translateY(${-view.keyboard}px)`, ...(card && { '--sheet-gap': '0.5rem' }) }),
+              } as CSSProperties
+            }
           >
+            {/* Under a card on a phone the page fades into its own color, as it does under the
+                toolbar, so nothing of a row shows through the gaps round the card. */}
+            {card && <motion.div aria-hidden className="sheet-ground pointer-events-none absolute inset-x-0 top-9 h-[200dvh] medium:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />}
             <SheetPanel
               label={label}
               // The sheet glides to fit what's in it.
@@ -353,9 +370,10 @@ export function Sheet({
               onDragEnd={onDragEnd}
               origin={origin}
               typing={opensTyping}
+              card={card}
             >
-              <div ref={natural.header} onPointerDown={(e) => controls.start(e)} className="shrink-0 cursor-grab touch-none px-5 pt-3 pb-1">
-                <div className="mx-auto mb-2 h-1 w-8 rounded-full bg-outline-variant" aria-hidden />
+              <div ref={natural.header} onPointerDown={(e) => controls.start(e)} className={`shrink-0 cursor-grab touch-none px-5 ${card ? (header ? 'pt-4' : 'pt-2.5') : 'pt-3 pb-1'}`}>
+                {!card && <div className="mx-auto mb-2 h-1 w-8 rounded-full bg-outline-variant" aria-hidden />}
                 {header}
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5">
@@ -366,18 +384,23 @@ export function Sheet({
               <div ref={natural.footer} className={`shrink-0 px-5 ${footer ? 'pt-2' : ''}`}>
                 {footer}
               </div>
-              {/* Room for the home indicator, which the keyboard hides while it's up. */}
-              <div ref={natural.spacer} className="shrink-0" style={{ height: keyboardUp ? 10 : 'max(1.25rem, env(safe-area-inset-bottom))' }} />
+              {/* Room for the home indicator, which the keyboard hides while it's up. A card stands
+                  clear of it already. */}
+              <div ref={natural.spacer} className="shrink-0" style={{ height: card ? 14 : keyboardUp ? 10 : 'max(1.25rem, env(safe-area-inset-bottom))' }} />
             </SheetPanel>
             {/* The sheet's color carried on below it, out of sight behind the keyboard or under the
                 screen's edge, so a frame where the keyboard drops faster never shows a gap. */}
-            {keyboardFromApp && <div aria-hidden className="pointer-events-none absolute inset-x-0 top-full h-dvh bg-surface-low" />}
+            {keyboardFromApp && !card && <div aria-hidden className="pointer-events-none absolute inset-x-0 top-full h-dvh bg-surface-low" />}
           </div>
         </>
       )}
     </AnimatePresence>
   );
 }
+
+// Just out of sight under the screen's edge: its own height down, and for a card the gap it keeps
+// from the edge as well (--sheet-gap, styles.css).
+const UNDER = 'translateY(calc(100% + var(--sheet-gap, 0px)))';
 
 /**
  * The sheet itself. It slides in and out as browser animations, which run on the GPU even while
@@ -391,6 +414,7 @@ function SheetPanel({
   onDragEnd,
   origin,
   typing,
+  card,
   children,
 }: {
   label: string;
@@ -400,6 +424,7 @@ function SheetPanel({
   onDragEnd: (e: unknown, info: PanInfo) => void;
   origin?: Origin | null;
   typing: boolean;
+  card: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -412,10 +437,10 @@ function SheetPanel({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!rise || !el) return;
-    const under = { transform: 'translateY(100%)' };
+    const under = { transform: UNDER };
     // A little further down while it waits, so its shadow doesn't show over the edge. Still there
     // to be seen as far as the page knows: something hidden can't take the keyboard's focus.
-    const below = { transform: 'translateY(calc(100% + 4rem))' };
+    const below = { transform: 'translateY(calc(100% + var(--sheet-gap, 0px) + 4rem))' };
     const wait = el.animate([below, below], { duration: 1, fill: 'forwards' });
     const up = (duration: number, easing: string) => {
       wait.cancel();
@@ -438,7 +463,7 @@ function SheetPanel({
     const o = origin.rect;
     const inset = `inset(${o.top - r.top}px ${r.right - o.right}px ${r.bottom - o.bottom}px ${o.left - r.left}px round ${origin.radius}px)`;
     const moves = [
-      el.animate({ clipPath: [inset, 'inset(0px 0px 0px 0px round 32px 32px 0px 0px)'], backgroundColor: [origin.color, getComputedStyle(el).backgroundColor] }, { duration: 460, easing: EMPHASIZED }),
+      el.animate({ clipPath: [inset, `inset(0px 0px 0px 0px round ${getComputedStyle(el).borderRadius})`], backgroundColor: [origin.color, getComputedStyle(el).backgroundColor] }, { duration: 460, easing: EMPHASIZED }),
       // From all but invisible rather than invisible: the phone skips drawing what can't be seen, and
       // drawing all of it in the frame it first showed held the grow up for a few frames.
       ...[...el.children].map((part) => part.animate({ opacity: [0.002, 0.002, 1], offset: [0, 0.3, 1] } as PropertyIndexedKeyframes, { duration: 380, easing: 'ease-out' })),
@@ -474,7 +499,7 @@ function SheetPanel({
     el.style.pointerEvents = 'none';
     const style = getComputedStyle(el);
     const from = style.transform === 'none' ? 'translateY(0)' : style.transform;
-    const out = el.animate([{ transform: from }, { transform: 'translateY(100%)' }], {
+    const out = el.animate([{ transform: from }, { transform: UNDER }], {
       duration: 420,
       easing: style.getPropertyValue('--spring').trim() || 'ease-in',
       fill: 'forwards',
@@ -493,7 +518,10 @@ function SheetPanel({
       aria-modal="true"
       aria-label={label}
       tabIndex={-1}
-      className={`${grow || rise ? '' : 'sheet-in'} pointer-events-auto flex flex-col overflow-hidden rounded-t-[2rem] bg-surface-low shadow-2xl outline-none`}
+      // `relative`, so it stands over the ground a card has under it.
+      className={`${grow || rise ? '' : 'sheet-in'} pointer-events-auto relative flex flex-col overflow-hidden shadow-2xl outline-none ${
+        card ? 'rounded-[1.75rem] bg-surface-container ring-1 ring-outline-variant/45' : 'rounded-t-[2rem] bg-surface-low'
+      }`}
       animate={height ? { height } : undefined}
       transition={expressive.defaultSpatial}
       style={{ maxHeight }}

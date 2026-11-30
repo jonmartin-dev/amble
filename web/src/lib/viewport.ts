@@ -85,13 +85,19 @@ export function nextKeyboardMove(run: (move: KeyboardMove) => void, late: () => 
   return stop;
 }
 
-/** A ref that keeps its element just above the keyboard, moving with it (the Android app only). */
+/**
+ * A ref that keeps its element just above the keyboard, moving with it (the Android app only).
+ * Something that rests clear of the screen's edge (padding under it) and wants a smaller gap over
+ * the keyboard says so with data-keyboard-gap, in pixels, and goes up that much less.
+ */
 export function rideKeyboard(el: HTMLElement | null) {
   if (!keyboardFromApp || !el) return;
   const ride = ({ to, ms, easing }: KeyboardMove, now = false) => {
     const still = now || !ms || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const gap = el.dataset.keyboardGap;
+    const less = gap === undefined ? 0 : Math.max(0, parseFloat(getComputedStyle(el).paddingBottom) - Number(gap));
     el.style.transition = still ? 'none' : `transform ${ms}ms ${easing}`;
-    el.style.transform = to ? `translateY(${-to}px)` : '';
+    el.style.transform = to ? `translateY(${less - to}px)` : '';
   };
   ride(keyboardAt, true);
   riders.add(ride);

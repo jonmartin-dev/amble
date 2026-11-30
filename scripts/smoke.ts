@@ -81,15 +81,16 @@ await check('the add sheet rides on the keyboard; Back drops the keyboard, then 
     vv.dispatchEvent(new Event('resize'));
   });
   const viewport = p.viewportSize()!;
-  // The sheet springs up onto the keyboard; give it a moment to settle there.
+  // It's a card, which stops 8px over the keyboard; give it a moment to settle there.
+  const over = viewport.height - 300 - 8;
   let bottom = 0;
   for (let i = 0; i < 20; i++) {
     await p.waitForTimeout(100);
     const box = (await sheet.boundingBox())!;
     bottom = box.y + box.height;
-    if (Math.abs(bottom - (viewport.height - 300)) <= 2) break;
+    if (Math.abs(bottom - over) <= 2) break;
   }
-  if (Math.abs(bottom - (viewport.height - 300)) > 2) throw new Error(`sheet bottom at ${bottom}, keyboard top at ${viewport.height - 300}`);
+  if (Math.abs(bottom - over) > 2) throw new Error(`card bottom at ${bottom}, keyboard top at ${viewport.height - 300}`);
   const input = (await p.getByLabel('Task', { exact: true }).boundingBox())!;
   if (input.y + input.height > viewport.height - 300) throw new Error('the text box is under the keyboard');
   // As in Android apps, Back while typing only lets go of the keyboard; what was typed stays.

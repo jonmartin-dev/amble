@@ -104,7 +104,7 @@ export function WaitingCard() {
       transition={{ ...expressive.defaultSpatial, layout: expressive.fastSpatial }}
       className="rounded-3xl"
     >
-      <div className="waiting-card flex items-start gap-3 rounded-3xl bg-surface-high/60 p-3">
+      <div className="waiting-card flex items-start gap-3 rounded-3xl bg-surface-high p-3">
         <span className="size-9 shrink-0 rounded-full bg-secondary-container" />
         <span className="flex min-w-0 flex-1 flex-col gap-2 pt-1">
           <span className="h-3.5 w-3/5 rounded-full bg-on-surface/10" />
