@@ -59,7 +59,8 @@ export function FloatingToolbar({ onAdd, label, away = false }: { onAdd: () => v
       inert={away}
     >
       {/* Material's vibrant toolbar: a color the pages' cards don't use, so it stands off whatever
-          scrolls under it, and the + in the accent nothing else on a page wears. */}
+          scrolls under it. The + is round like the toolbar's ends and wears the app's main color,
+          as its Save and Create buttons do. */}
       <div ref={body} className="toolbar-body flex items-center gap-3">
         <nav aria-label="Main" className="relative flex items-center gap-1 rounded-full bg-primary-container p-2 shadow-lg">
           {/* One pill that slides between tabs. A CSS transition keeps it on the GPU, so it glides
@@ -86,7 +87,7 @@ export function FloatingToolbar({ onAdd, label, away = false }: { onAdd: () => v
             );
           })}
         </nav>
-        <button type="button" aria-label={label} onClick={onAdd} data-morph="add" className="grid size-14 place-items-center rounded-2xl bg-tertiary-container text-on-tertiary-container shadow-lg">
+        <button type="button" aria-label={label} onClick={onAdd} data-morph="add" className="grid size-14 place-items-center rounded-full bg-primary text-on-primary shadow-lg">
           <Add className="size-6" aria-hidden />
         </button>
       </div>

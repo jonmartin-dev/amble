@@ -148,8 +148,10 @@ function splitBounce(): Animation[] {
   ];
 }
 
+/** A corner's radius as it's drawn: a fully round one is written as a huge number, and half the box is all that shows. */
 export function radiusOf(el: Element) {
-  return parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+  const { width, height } = el.getBoundingClientRect();
+  return Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, Math.min(width, height) / 2);
 }
 
 /** The first solid background in it, the row's own color. */
