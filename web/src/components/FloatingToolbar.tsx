@@ -21,7 +21,7 @@ export const NAV_ITEMS = [
 // Each button is 48px wide with 4px between them.
 const STEP = 52;
 
-/** `away`: slid down out of sight, on pages with their own back arrow. */
+/** `away`: slid down out of sight, on pages with their own back arrow or their own way on. */
 export function FloatingToolbar({ onAdd, label, away = false }: { onAdd: () => void; label: string; away?: boolean }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isActive = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to));
@@ -51,46 +51,52 @@ export function FloatingToolbar({ onAdd, label, away = false }: { onAdd: () => v
   }, [pathname]);
 
   return (
-    <div
-      className={`toolbar fixed inset-x-0 z-10 flex justify-center px-4 medium:hidden ${away ? 'toolbar-away' : ''}`}
-      // Its own layer when a task or list morphs open or closed (lib/morph.ts), so it stays on top
-      // rather than going under the card and popping back in after.
-      style={{ bottom: 'max(1.25rem, env(safe-area-inset-bottom))', viewTransitionName: 'toolbar' }}
-      inert={away}
-    >
-      {/* Material's vibrant toolbar: a color the pages' cards don't use, so it stands off whatever
-          scrolls under it. The + is round like the toolbar's ends and wears the app's main color,
-          as its Save and Create buttons do. */}
-      <div ref={body} className="toolbar-body flex items-center gap-3">
-        <nav aria-label="Main" className="relative flex items-center gap-1 rounded-full bg-primary-container p-2 shadow-lg">
-          {/* One pill that slides between tabs. A CSS transition keeps it on the GPU, so it glides
-              the moment a tab is tapped, even while the new page is still being built. */}
-          <span
-            aria-hidden
-            className="toolbar-pill absolute top-2 left-2 size-12 rounded-full bg-surface-container"
-            style={{ transform: `translateX(${last.current * STEP}px) scale(${active >= 0 ? 1 : 0.6})`, opacity: active >= 0 ? 1 : 0 }}
-          />
-          {NAV_ITEMS.map(({ to, label, Icon, ActiveIcon }) => {
-            const active = isActive(to);
-            const Glyph = active ? ActiveIcon : Icon;
-            return (
-              <Link
-                key={to}
-                to={to}
-                aria-label={label}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => !active && haptic('pick')}
-                className="relative grid size-12 place-items-center rounded-full text-on-primary-container"
-              >
-                <Glyph className={`relative size-6 ${active ? 'text-on-surface' : ''}`} aria-hidden />
-              </Link>
-            );
-          })}
-        </nav>
-        <button type="button" aria-label={label} onClick={onAdd} data-morph="add" className="grid size-14 place-items-center rounded-full bg-primary text-on-primary shadow-lg">
-          <Add className="size-6" aria-hidden />
-        </button>
+    <>
+      {/* Toward the bottom edge the page fades into its own color, so rows and buttons dissolve
+          before they reach the toolbar rather than showing behind it, as the top does under the
+          status bar (styles.css). Under the status pill and the toolbar, over the page. */}
+      <div aria-hidden className={`toolbar-fade pointer-events-none fixed inset-x-0 bottom-0 z-9 medium:hidden ${away ? 'opacity-0' : ''}`} />
+      <div
+        className={`toolbar fixed inset-x-0 z-10 flex justify-center px-4 medium:hidden ${away ? 'toolbar-away' : ''}`}
+        // Its own layer when a task or list morphs open or closed (lib/morph.ts), so it stays on top
+        // rather than going under the card and popping back in after.
+        style={{ bottom: 'max(1.25rem, env(safe-area-inset-bottom))', viewTransitionName: 'toolbar' }}
+        inert={away}
+      >
+        {/* Material's vibrant toolbar: a color the pages' cards don't use, so it stands off whatever
+            scrolls under it. The + is round like the toolbar's ends and wears the app's main color,
+            as its Save and Create buttons do. */}
+        <div ref={body} className="toolbar-body flex items-center gap-3">
+          <nav aria-label="Main" className="relative flex items-center gap-1 rounded-full bg-primary-container p-2 shadow-lg">
+            {/* One pill that slides between tabs. A CSS transition keeps it on the GPU, so it glides
+                the moment a tab is tapped, even while the new page is still being built. */}
+            <span
+              aria-hidden
+              className="toolbar-pill absolute top-2 left-2 size-12 rounded-full bg-surface-container"
+              style={{ transform: `translateX(${last.current * STEP}px) scale(${active >= 0 ? 1 : 0.6})`, opacity: active >= 0 ? 1 : 0 }}
+            />
+            {NAV_ITEMS.map(({ to, label, Icon, ActiveIcon }) => {
+              const active = isActive(to);
+              const Glyph = active ? ActiveIcon : Icon;
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  aria-label={label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => !active && haptic('pick')}
+                  className="relative grid size-12 place-items-center rounded-full text-on-primary-container"
+                >
+                  <Glyph className={`relative size-6 ${active ? 'text-on-surface' : ''}`} aria-hidden />
+                </Link>
+              );
+            })}
+          </nav>
+          <button type="button" aria-label={label} onClick={onAdd} data-morph="add" className="grid size-14 place-items-center rounded-full bg-primary text-on-primary shadow-lg">
+            <Add className="size-6" aria-hidden />
+          </button>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

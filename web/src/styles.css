@@ -528,6 +528,13 @@ body::before {
     transform 350ms var(--spring-fast),
     opacity 150ms;
 }
+/* The page fading into its own color under the phone's toolbar: clear at its top, solid by the
+   time it reaches the toolbar. It goes when the toolbar does. */
+.toolbar-fade {
+  height: calc(max(1.25rem, env(safe-area-inset-bottom)) + var(--toolbar) + 2.5rem);
+  background: linear-gradient(transparent, color-mix(in srgb, var(--md-surface) 70%, transparent) 38%, var(--md-surface) 78%);
+  transition: opacity 250ms;
+}
 /* The phone's toolbar leaves quickly and comes back gently (Material's emphasized easing). */
 .toolbar {
   transition:

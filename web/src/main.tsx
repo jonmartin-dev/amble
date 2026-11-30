@@ -350,6 +350,8 @@ function Root() {
   const onAdd = () => (onList ? window.dispatchEvent(new Event(ADD_TO_LIST)) : setAdding(true));
   const addLabel = onList ? 'Add to this list' : 'Add a task';
   const subpage = SUBPAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  // No toolbar there, or on the briefing, whose Start my day is the way on and sat under it.
+  const bare = subpage || pathname === '/briefing';
 
   return (
     <div className="min-h-dvh" style={{ paddingLeft: 'var(--rail)' }}>
@@ -361,7 +363,7 @@ function Root() {
               ? // Its own scroll, so picking one task after another doesn't move the list.
                 'sticky top-0 h-dvh w-[min(26rem,44%)] shrink-0 overflow-y-auto overscroll-contain px-4 pb-10 [scrollbar-width:thin]'
               : // At least the screen's height, so a short page morphs into the whole screen.
-                `mx-auto min-h-dvh max-w-xl px-4 medium:max-w-2xl medium:px-6 medium:pb-12 ${subpage ? 'pb-12' : 'pb-36'}`
+                `mx-auto min-h-dvh max-w-xl px-4 medium:max-w-2xl medium:px-6 medium:pb-12 ${bare ? 'pb-12' : 'pb-36'}`
           }
           style={{ paddingTop: 'max(1.5rem, env(safe-area-inset-top))' }}
         >
@@ -421,7 +423,7 @@ function Root() {
         )}
       </div>
       <StatusPill />
-      <FloatingToolbar onAdd={onAdd} label={addLabel} away={subpage} />
+      <FloatingToolbar onAdd={onAdd} label={addLabel} away={bare} />
       <AddSheet open={adding} onClose={() => setAdding(false)} plannedByDefault={pathname === '/'} />
     </div>
   );
