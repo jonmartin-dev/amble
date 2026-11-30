@@ -100,7 +100,7 @@ export function Capacity() {
                   />
                 </span>
               </span>
-              <span className="display w-18 shrink-0 text-center text-lg font-medium" aria-live="polite">
+              <span className="display w-24 shrink-0 text-center text-lg font-medium" aria-live="polite">
                 {day || pinned !== undefined ? (value ? minutesLabel(value) : 'Day off') : ''}
               </span>
               <button
