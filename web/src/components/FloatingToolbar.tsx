@@ -1,5 +1,5 @@
 import { Link, useRouterState } from '@tanstack/react-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import Add from '~icons/material-symbols/add-rounded';
 import Chart from '~icons/material-symbols/bar-chart-rounded';
 import CalendarOutline from '~icons/material-symbols/calendar-month-outline-rounded';
@@ -10,29 +10,34 @@ import SunOutline from '~icons/material-symbols/wb-sunny-outline-rounded';
 import SunFilled from '~icons/material-symbols/wb-sunny-rounded';
 import { haptic } from '../lib/native.ts';
 
-/** The app's four pages, in the toolbar on a phone and down the rail on a wider screen. */
-export const NAV_ITEMS = [
+/** The app's four pages. */
+const NAV_ITEMS = [
   { to: '/', label: 'Today', Icon: SunOutline, ActiveIcon: SunFilled },
   { to: '/backlog', label: 'Backlog', Icon: ListOutline, ActiveIcon: ListFilled },
   { to: '/calendar', label: 'Calendar', Icon: CalendarOutline, ActiveIcon: CalendarFilled },
   { to: '/stats', label: 'Stats', Icon: Chart, ActiveIcon: Chart },
 ] as const;
 
-// Each button is 48px wide with 4px between them.
-const STEP = 52;
-
-/** `away`: slid down out of sight, on pages with their own back arrow or their own way on. */
-export function FloatingToolbar({ onAdd, label, away = false }: { onAdd: () => void; label: string; away?: boolean }) {
+/**
+ * The app's way around, the same parts on every screen: the four pages in a pill, a circle sliding
+ * to the one showing, and the + beside it. On a phone it floats along the bottom. On a wider screen
+ * it stands upright in a gutter down the left edge, each page's name under its icon, where there's
+ * room for words and a hand already is (styles.css lays out both).
+ *
+ * `away`: slid down out of sight, on a phone's pages with their own back arrow or their own way on.
+ * `current`: the page showing beside an open task or list on a wide screen, which stays lit.
+ */
+export function FloatingToolbar({ onAdd, label, away = false, current = null }: { onAdd: () => void; label: string; away?: boolean; current?: string | null }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const isActive = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to));
+  const isActive = (to: string) => (current ? to === current : to === '/' ? pathname === '/' : pathname.startsWith(to));
   const active = NAV_ITEMS.findIndex(({ to }) => isActive(to));
-  // On a page that isn't one of these, the pill fades where it last was.
+  // On a page that isn't one of these, the circle fades where it last was.
   const last = useRef(0);
   if (active >= 0) last.current = active;
 
-  // Scrolling down a page, it shrinks a little toward the bottom edge to get out of the way of
-  // what's being read. Scrolling back up, reaching the top, or going to another page brings it
-  // back. Not reaching the end: on a short page that comes at once, and it shrank and grew in a
+  // Scrolling down a page on a phone, it shrinks a little toward the bottom edge to get out of the
+  // way of what's being read. Scrolling back up, reaching the top, or going to another page brings
+  // it back. Not reaching the end: on a short page that comes at once, and it shrank and grew in a
   // blink. An attribute rather than state, so scrolling never renders anything.
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -57,23 +62,24 @@ export function FloatingToolbar({ onAdd, label, away = false }: { onAdd: () => v
           status bar (styles.css). Under the status pill and the toolbar, over the page. */}
       <div aria-hidden className={`toolbar-fade pointer-events-none fixed inset-x-0 bottom-0 z-9 medium:hidden ${away ? 'opacity-0' : ''}`} />
       <div
-        className={`toolbar fixed inset-x-0 z-10 flex justify-center px-4 medium:hidden ${away ? 'toolbar-away' : ''}`}
+        className={`toolbar fixed z-10 flex justify-center ${away ? 'toolbar-away' : ''}`}
         // Its own layer when a task or list morphs open or closed (lib/morph.ts), so it stays on top
         // rather than going under the card and popping back in after.
-        style={{ bottom: 'max(1.25rem, env(safe-area-inset-bottom))', viewTransitionName: 'toolbar' }}
+        style={{ viewTransitionName: 'toolbar' }}
         inert={away}
       >
         {/* Material's vibrant toolbar: a color the pages' cards don't use, so it stands off whatever
             scrolls under it. The + is round like the toolbar's ends and wears the app's main color,
             as its Save and Create buttons do. */}
         <div ref={body} className="toolbar-body flex items-center gap-3">
-          <nav aria-label="Main" className="relative flex items-center gap-1 rounded-full bg-primary-container p-2 shadow-lg">
-            {/* One pill that slides between tabs. A CSS transition keeps it on the GPU, so it glides
-                the moment a tab is tapped, even while the new page is still being built. */}
+          <nav aria-label="Main" className="toolbar-tabs relative flex items-center gap-1 rounded-full bg-primary-container p-2 shadow-lg">
+            {/* One circle that slides between tabs: along the bar on a phone, down it on a wider
+                screen (--at is which tab). A CSS transition keeps it on the GPU, so it glides the
+                moment a tab is tapped, even while the new page is still being built. */}
             <span
               aria-hidden
-              className="toolbar-pill absolute top-2 left-2 size-12 rounded-full bg-surface-container"
-              style={{ transform: `translateX(${last.current * STEP}px) scale(${active >= 0 ? 1 : 0.6})`, opacity: active >= 0 ? 1 : 0 }}
+              className="toolbar-pill absolute size-12 rounded-full bg-surface-container"
+              style={{ '--at': last.current, '--pill-scale': active >= 0 ? 1 : 0.6, opacity: active >= 0 ? 1 : 0 } as CSSProperties}
             />
             {NAV_ITEMS.map(({ to, label, Icon, ActiveIcon }) => {
               const active = isActive(to);
@@ -85,14 +91,17 @@ export function FloatingToolbar({ onAdd, label, away = false }: { onAdd: () => v
                   aria-label={label}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => !active && haptic('pick')}
-                  className="relative grid size-12 place-items-center rounded-full text-on-primary-container"
+                  className="toolbar-tab relative grid size-12 place-items-center rounded-full text-on-primary-container"
                 >
                   <Glyph className={`relative size-6 ${active ? 'text-on-surface' : ''}`} aria-hidden />
+                  <span aria-hidden className="toolbar-label relative">
+                    {label}
+                  </span>
                 </Link>
               );
             })}
           </nav>
-          <button type="button" aria-label={label} onClick={onAdd} data-morph="add" className="grid size-14 place-items-center rounded-full bg-primary text-on-primary shadow-lg">
+          <button type="button" aria-label={label} onClick={onAdd} data-morph="add" className="grid size-14 shrink-0 place-items-center rounded-full bg-primary text-on-primary shadow-lg">
             <Add className="size-6" aria-hidden />
           </button>
         </div>

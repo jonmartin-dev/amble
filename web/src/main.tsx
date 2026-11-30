@@ -19,11 +19,10 @@ import { createRoot } from 'react-dom/client';
 import { AddSheet } from './components/AddSheet.tsx';
 import { DetailStage } from './components/DetailStage.tsx';
 import { FloatingToolbar } from './components/FloatingToolbar.tsx';
-import { NavRail } from './components/NavRail.tsx';
 import { StatusPill } from './components/StatusPill.tsx';
 import { basePath } from './lib/api.ts';
 import { readCalendarsWhileOpen } from './lib/calendar.ts';
-import { EXPANDED, InPane, isDetail, useMedia } from './lib/layout.ts';
+import { EXPANDED, InPane, isDetail, MEDIUM, useMedia } from './lib/layout.ts';
 import { findRow, morph, peekOrigin } from './lib/morph.ts';
 import { useMotion } from './lib/motion-settings.ts';
 import { refreshViews } from './lib/mutations.ts';
@@ -230,6 +229,8 @@ function Root() {
   const tab = shown in TABS ? shown : null;
   // On a wide screen a task or list opens beside the page it came from, which stays as it was.
   const wide = useMedia(EXPANDED);
+  // From here up the toolbar stands in its own gutter at the left, so it never has to leave.
+  const sideToolbar = useMedia(MEDIUM);
   const [lastTab, setLastTab] = useState('/');
   useEffect(() => {
     if (tab) setLastTab(tab);
@@ -350,12 +351,11 @@ function Root() {
   const onAdd = () => (onList ? window.dispatchEvent(new Event(ADD_TO_LIST)) : setAdding(true));
   const addLabel = onList ? 'Add to this list' : 'Add a task';
   const subpage = SUBPAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-  // No toolbar there, or on the briefing, whose Start my day is the way on and sat under it.
+  // No toolbar there on a phone, or on the briefing, whose Start my day is the way on and sat under it.
   const bare = subpage || pathname === '/briefing';
 
   return (
     <div className="min-h-dvh" style={{ paddingLeft: 'var(--rail)' }}>
-      <NavRail current={listed} settings={pathname.startsWith('/settings')} onAdd={onAdd} label={addLabel} />
       <div className={split ? 'flex items-start' : undefined}>
         <main
           className={
@@ -423,7 +423,7 @@ function Root() {
         )}
       </div>
       <StatusPill />
-      <FloatingToolbar onAdd={onAdd} label={addLabel} away={bare} />
+      <FloatingToolbar onAdd={onAdd} label={addLabel} away={bare && !sideToolbar} current={split ? listed : null} />
       <AddSheet open={adding} onClose={() => setAdding(false)} plannedByDefault={pathname === '/'} />
     </div>
   );

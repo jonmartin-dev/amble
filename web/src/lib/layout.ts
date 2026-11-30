@@ -1,7 +1,7 @@
 // How the app fits the screen it's on, after Material's window sizes. A phone (and a Fold's cover
-// screen) gets the floating toolbar. From medium, 600dp (a big phone on its side, a Fold opened,
-// a small tablet), a navigation rail runs down the left. From expanded, 840dp (a Fold opened wide,
-// tablets), a task or list opens beside the page it came from instead of in place of it.
+// screen) gets the toolbar floating along the bottom. From medium, 600dp (a big phone on its side,
+// a Fold opened, a small tablet), it stands down the left edge. From expanded, 840dp (a Fold
+// opened wide, tablets), a task or list opens beside the page it came from instead of in its place.
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 export const MEDIUM = '(min-width: 37.5rem)';

@@ -1,16 +1,16 @@
 @import 'tailwindcss';
 
 /*
- * Material's window sizes (web/src/lib/layout.ts): `medium:` from 600dp, where the navigation rail
- * takes over from the floating toolbar, and `expanded:` from 840dp, where a task or list opens
- * beside its page.
+ * Material's window sizes (web/src/lib/layout.ts): `medium:` from 600dp, where the toolbar moves
+ * from the bottom to stand down the left edge, and `expanded:` from 840dp, where a task or list
+ * opens beside its page.
  */
 @theme {
   --breakpoint-medium: 37.5rem;
   --breakpoint-expanded: 52.5rem;
 }
 
-/* Room the floating toolbar takes at the bottom, and the rail at the left. */
+/* Room the toolbar takes: along the bottom of a phone, or in a gutter down the left (--rail). */
 :root {
   --toolbar: 4.75rem;
   --rail: 0rem;
@@ -522,11 +522,19 @@ body::before {
   background: var(--md-surface-container);
 }
 
-.toolbar-pill,
-.rail-pill {
+/* The circle behind the current tab in the toolbar. --at is which tab, counted along the bar: a
+   tab is 48px with 4px to the next. */
+.toolbar-pill {
+  top: 0.5rem;
+  left: 0.5rem;
+  transform: translateX(calc(var(--at) * 3.25rem)) scale(var(--pill-scale));
   transition:
     transform 350ms var(--spring-fast),
     opacity 150ms;
+}
+/* A page's name, which only a wider screen has room for. */
+.toolbar-label {
+  display: none;
 }
 /* The page fading into its own color under the phone's toolbar: clear at its top, solid by the
    time it reaches the toolbar. It goes when the toolbar does. */
@@ -535,8 +543,11 @@ body::before {
   background: linear-gradient(transparent, color-mix(in srgb, var(--md-surface) 70%, transparent) 38%, var(--md-surface) 78%);
   transition: opacity 250ms;
 }
-/* The phone's toolbar leaves quickly and comes back gently (Material's emphasized easing). */
+/* The toolbar floats along the bottom of a phone. It leaves quickly and comes back gently
+   (Material's emphasized easing). */
 .toolbar {
+  inset: auto 0 max(1.25rem, env(safe-area-inset-bottom)) 0;
+  padding-inline: 1rem;
   transition:
     transform 400ms cubic-bezier(0.05, 0.7, 0.1, 1),
     opacity 250ms;
@@ -558,9 +569,51 @@ body::before {
     transform 200ms cubic-bezier(0.3, 0, 0.8, 0.15),
     opacity 200ms;
 }
-.rail-pill-off {
-  transform: scaleX(0.4);
-  opacity: 0;
+/* On a wider screen the same toolbar stands upright in its gutter down the left edge, the + under
+   it. Nothing scrolls under it there, so it doesn't shrink, and the circle slides down the bar. */
+@media (width >= 37.5rem) {
+  .toolbar {
+    inset: 0 auto 0 0;
+    width: var(--rail);
+    padding-inline: env(safe-area-inset-left) 0;
+    align-items: center;
+  }
+  .toolbar-body,
+  .toolbar-tabs {
+    flex-direction: column;
+  }
+  .toolbar-body[data-compact] {
+    transform: none;
+  }
+  .toolbar-pill {
+    transform: translateY(calc(var(--at) * 3.25rem)) scale(var(--pill-scale));
+  }
+}
+/* With the height for it too (not a phone on its side), each page's name goes under its icon: a
+   tab is its 48px icon over a line of text, 56px wide so Calendar fits, with 4px to the next. */
+@media (width >= 37.5rem) and (height >= 30rem) {
+  .toolbar-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 3.5rem;
+    height: auto;
+    border-radius: 1.25rem;
+    padding-bottom: 0.25rem;
+  }
+  .toolbar-tab > svg {
+    margin-block: 0.75rem;
+  }
+  .toolbar-label {
+    display: block;
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 500;
+  }
+  .toolbar-pill {
+    left: 0.75rem;
+    transform: translateY(calc(var(--at) * 4.5rem)) scale(var(--pill-scale));
+  }
 }
 /* Eight dots that spring out from the middle and fade: the moment of finishing something. */
 .burst-dot {
@@ -862,7 +915,6 @@ html[data-morph='unfold']::view-transition-new(root) {
   .toolbar-body,
   .toolbar-body[data-compact],
   .toolbar-pill,
-  .rail-pill,
   .check,
   .check-mark,
   .press-row {
