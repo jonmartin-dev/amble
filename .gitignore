@@ -4,7 +4,8 @@ data/
 .env
 *.log
 .DS_Store
-design/screens/
+# Screens captured for review, early concepts and old plans
+design/
 
 # Household notes for the Amble skill, added by scripts/sync-skill.ts
 skill/household.md
