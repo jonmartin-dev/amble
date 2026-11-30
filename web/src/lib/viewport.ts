@@ -59,6 +59,32 @@ if (keyboardFromApp) {
   });
 }
 
+/** Whether the keyboard is up, or on its way up (the Android app only). */
+export const keyboardRaised = () => keyboardAt.to > 0;
+
+/**
+ * The keyboard's next move in the Android app, heard once as it starts. `late` runs instead when
+ * it hasn't started in time: a keyboard with real keys never will. (On a Fold 7 it starts 50 to
+ * 60ms after the text box is focused, and 250ms the first time after the app opens.) Returns a
+ * way to stop waiting.
+ */
+export function nextKeyboardMove(run: (move: KeyboardMove) => void, late: () => void, wait = 350) {
+  const stop = () => {
+    clearTimeout(timer);
+    riders.delete(heard);
+  };
+  const heard = (move: KeyboardMove) => {
+    stop();
+    run(move);
+  };
+  const timer = setTimeout(() => {
+    stop();
+    late();
+  }, wait);
+  riders.add(heard);
+  return stop;
+}
+
 /** A ref that keeps its element just above the keyboard, moving with it (the Android app only). */
 export function rideKeyboard(el: HTMLElement | null) {
   if (!keyboardFromApp || !el) return;

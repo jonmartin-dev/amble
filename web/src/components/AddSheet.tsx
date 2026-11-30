@@ -24,7 +24,6 @@ import { editTask } from '../lib/local.ts';
 import { expressive } from '../lib/motion.ts';
 import { useMotion } from '../lib/motion-settings.ts';
 import { peekOrigin } from '../lib/morph.ts';
-import { native } from '../lib/native.ts';
 import { useSend, useTaskActions } from '../lib/mutations.ts';
 import { useAi, useGroups, useMe, useMembers } from '../lib/queries.ts';
 import { useSyncState } from '../lib/sync.ts';
@@ -257,16 +256,9 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   // Grown out of the + that was tapped (Material's container transform), when it was.
   const origin = morphAdd && open ? peekOrigin('add') : null;
   // Focus while the tap that opened the sheet is still being handled, or phones won't raise the
-  // keyboard. The Android app raises it later too, and there, while the sheet grows out of the +,
-  // the keyboard waits for it: rising sooner, it would shove the sheet up halfway through.
-  const waitForGrow = native && !!origin;
+  // keyboard. In the Android app the sheet then comes up with the keyboard (Sheet's `typing`).
   useLayoutEffect(() => {
-    if (!open) return;
-    if (!waitForGrow) return input.current?.focus({ preventScroll: true });
-    const t = setTimeout(() => input.current?.focus({ preventScroll: true }), 380);
-    return () => clearTimeout(t);
-    // Only as it opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (open) input.current?.focus({ preventScroll: true });
   }, [open]);
 
   useLayoutEffect(() => {
@@ -715,6 +707,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
       open={open}
       onClose={onClose}
       origin={origin}
+      typing
       label="Add"
       header={header}
       footer={

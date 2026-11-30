@@ -11,7 +11,7 @@ import type { DayLoad } from '../lib/api.ts';
 import { EXPANDED, isDetail, useInPane, useMedia } from '../lib/layout.ts';
 import { EMPHASIZED, type Origin } from '../lib/morph.ts';
 import { expressive } from '../lib/motion.ts';
-import { keyboardFromApp, rideKeyboard, typingWithKeyboard, useBackToClose, useScrollLock, useVisualViewport } from '../lib/viewport.ts';
+import { keyboardFromApp, keyboardRaised, nextKeyboardMove, rideKeyboard, typingWithKeyboard, useBackToClose, useScrollLock, useVisualViewport } from '../lib/viewport.ts';
 
 /**
  * Header for a page reached from somewhere else: back arrow and title. The arrow goes back the way
@@ -275,6 +275,7 @@ export function Sheet({
   footer,
   header,
   origin,
+  typing: opensTyping = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -284,6 +285,8 @@ export function Sheet({
   header?: ReactNode;
   /** The button it grows out of, rather than sliding up from the bottom. */
   origin?: Origin | null;
+  /** It opens with a text box taking the keyboard, so in the Android app it comes up with the keyboard. */
+  typing?: boolean;
 }) {
   // Only the handle starts a drag, so scrolling inside the sheet still works.
   const controls = useDragControls();
@@ -349,6 +352,7 @@ export function Sheet({
               controls={controls}
               onDragEnd={onDragEnd}
               origin={origin}
+              typing={opensTyping}
             >
               <div ref={natural.header} onPointerDown={(e) => controls.start(e)} className="shrink-0 cursor-grab touch-none px-5 pt-3 pb-1">
                 <div className="mx-auto mb-2 h-1 w-8 rounded-full bg-outline-variant" aria-hidden />
@@ -386,6 +390,7 @@ function SheetPanel({
   controls,
   onDragEnd,
   origin,
+  typing,
   children,
 }: {
   label: string;
@@ -394,13 +399,38 @@ function SheetPanel({
   controls: DragControls;
   onDragEnd: (e: unknown, info: PanInfo) => void;
   origin?: Origin | null;
+  typing: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [isPresent, safeToRemove] = usePresence();
+  // Opened to type in, in the Android app: the sheet and the keyboard come up as one piece. It
+  // waits out of sight under the screen's edge until the keyboard starts, then rises in the
+  // keyboard's own time and on its curve, out from behind it. (Sliding up first and then being
+  // pushed the rest of the way by the keyboard was two moves, the second a shove.)
+  const [rise] = useState(() => typing && keyboardFromApp && !keyboardRaised() && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!rise || !el) return;
+    const under = { transform: 'translateY(100%)' };
+    // A little further down while it waits, so its shadow doesn't show over the edge. Still there
+    // to be seen as far as the page knows: something hidden can't take the keyboard's focus.
+    const below = { transform: 'translateY(calc(100% + 4rem))' };
+    const wait = el.animate([below, below], { duration: 1, fill: 'forwards' });
+    const up = (duration: number, easing: string) => {
+      wait.cancel();
+      el.animate([under, { transform: 'translateY(0)' }], { duration, easing });
+    };
+    const alone = () => up(420, getComputedStyle(el).getPropertyValue('--spring').trim() || 'ease-out');
+    const stop = nextKeyboardMove(({ to, ms, easing }) => (to && ms ? up(ms, easing) : to ? wait.cancel() : alone()), alone);
+    return () => {
+      stop();
+      wait.cancel();
+    };
+  }, [rise]);
   // Grown out of the button that opened it: its corners and color become the sheet's, and what's
   // in it fades in once there's room (Material's container transform).
-  const [grow] = useState(() => !!origin && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [grow] = useState(() => !rise && !!origin && !matchMedia('(prefers-reduced-motion: reduce)').matches);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!grow || !origin || !el) return;
@@ -437,6 +467,8 @@ function SheetPanel({
       return;
     }
     if (leaving.current) return;
+    // The keyboard goes with the sheet it was typing in, not after it.
+    if (el?.contains(document.activeElement) && document.activeElement instanceof HTMLElement) document.activeElement.blur();
     if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) return remove.current?.();
     // Down from wherever it is, partway through a drag included, and no more taps on the way out.
     el.style.pointerEvents = 'none';
@@ -461,7 +493,7 @@ function SheetPanel({
       aria-modal="true"
       aria-label={label}
       tabIndex={-1}
-      className={`${grow ? '' : 'sheet-in'} pointer-events-auto flex flex-col overflow-hidden rounded-t-[2rem] bg-surface-low shadow-2xl outline-none`}
+      className={`${grow || rise ? '' : 'sheet-in'} pointer-events-auto flex flex-col overflow-hidden rounded-t-[2rem] bg-surface-low shadow-2xl outline-none`}
       animate={height ? { height } : undefined}
       transition={expressive.defaultSpatial}
       style={{ maxHeight }}
