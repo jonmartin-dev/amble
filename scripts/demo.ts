@@ -37,11 +37,13 @@ const asPartner: Actor | null = partner ? { member: partner, via: 'app' } : null
 const today = planningDate(me);
 const g = (n: string) => resolveGroup(db, me, n).id;
 
+// Today's four come to 40 minutes. With the dentist and dinner on the calendar below, a weekday has
+// room for about 50 and a weekend day for about 70, so the day reads Steady whichever it's made on.
 const mine: NewTask[] = [
   { title: 'Call the dentist about the crown', groupId: g('Calls'), plannedDate: today, timeOfDay: 'morning', estimateMinutes: 10 },
-  { title: 'Pick up the dry cleaning', groupId: g('Errands'), plannedDate: today, timeOfDay: 'afternoon', estimateMinutes: 20 },
+  { title: 'Pick up the dry cleaning', groupId: g('Errands'), plannedDate: today, timeOfDay: 'afternoon', estimateMinutes: 10 },
   { title: 'Water the herbs', groupId: g('Home'), plannedDate: today, estimateMinutes: 5 },
-  { title: 'Sketch the bookshelf design', groupId: g('Hobby'), plannedDate: today, timeOfDay: 'evening', estimateMinutes: 45 },
+  { title: 'Sketch the bookshelf design', groupId: g('Hobby'), plannedDate: today, timeOfDay: 'evening', estimateMinutes: 15 },
   { title: 'Email the landlord about the faucet', groupId: g('Home'), plannedDate: addDays(today, -1) },
   { title: 'Renew the car registration', groupId: g('Errands'), dueDate: today, mustDo: true, estimateMinutes: 15 },
   {
