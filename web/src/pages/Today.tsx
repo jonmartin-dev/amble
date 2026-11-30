@@ -133,7 +133,7 @@ export function Today() {
 
   return (
     <>
-      <PageHeader eyebrow={longDate(planningDate())} title={`Here's today, ${firstName(me?.name ?? '')}`} short="Today" />
+      <PageHeader eyebrow={longDate(planningDate())} title={`Here's today, ${firstName(me?.name ?? '')}`} />
 
       {others.length > 0 && (
         <ScrollRow className="-mx-4 -mt-2 mb-2 flex gap-2 overflow-x-auto px-4 py-2" role="radiogroup" aria-label="Whose day">
