@@ -51,5 +51,13 @@ const lines: string[] = [
   'An abacus is still used in shops and schools in parts of Asia.',
   'The game of Go has been played for more than 2,500 years.',
   'On a clock face, the numbers from 1 to 12 add up to 78.',
+  'There are more ways to order a deck of cards than there are atoms on Earth.',
+  'If you could fold a sheet of paper in half 42 times, it would reach the moon.',
+  'Four is the only number with as many letters as its value.',
+  'Count the spirals on a pine cone and you’ll usually get a Fibonacci number.',
+  'A ship’s speed is in knots because it was once measured with a knotted rope.',
+  'The king of hearts is the only king in the deck without a mustache.',
+  'The plus and minus signs first appeared in print in 1489.',
+  'A standard chessboard has 204 squares on it, if you count the big ones too.',
 ];
 export default lines;

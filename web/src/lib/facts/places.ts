@@ -58,5 +58,7 @@ const lines: string[] = [
   'The Dead Sea is a lake.',
   'The Sahara is about as big as the United States.',
   'England is a little smaller than the state of New York.',
+  'Some of Stonehenge’s stones came from Wales, a hundred and fifty miles away.',
+  'The Eiffel Tower is repainted about every seven years, by hand.',
 ];
 export default lines;

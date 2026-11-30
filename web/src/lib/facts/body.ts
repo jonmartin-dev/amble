@@ -43,5 +43,11 @@ const lines: string[] = [
   'Your eyes have hardly grown since you were three.',
   'Babies everywhere babble much the same sounds before they learn a language.',
   'A baby can tell its own language from another within days of being born.',
+  'You carry about as many bacteria as you have cells of your own.',
+  'When a choir sings together, the singers’ heartbeats fall into step.',
+  'An empty stomach rumbles because nothing is there to muffle its squeezing.',
+  'Your skin is your largest organ.',
+  'Your ears get a very little longer every year.',
+  'We spend about a third of our lives asleep.',
 ];
 export default lines;

@@ -46,7 +46,7 @@ describe('the line under the view', () => {
       const l = line(new Date(2026, 10, 30 + i, 20));
       if (walk.has(l)) said.push(l);
     }
-    // Most days get the next line of the walk, and in the three years it lasts none is said twice.
+    // Most days get the next line of the walk, and in the years it lasts none is said twice.
     expect(said.length).toBeGreaterThan(FACTS.walk.length / 2);
     expect(new Set(said).size).toBe(said.length);
   });
@@ -80,10 +80,10 @@ describe('the lines themselves', () => {
   });
 
   it('are enough to last', () => {
-    expect(FACTS.walk.length).toBeGreaterThan(1100);
+    expect(FACTS.walk.length).toBeGreaterThan(1300);
     expect(FACTS.walk.length).toBe(Object.values(TOPICS).flat().length);
     for (const [name, lines] of FACTS.about) expect(lines.length, name).toBeGreaterThanOrEqual(2);
-    for (const lines of Object.values(FACTS.seasons)) expect(lines.length).toBeGreaterThanOrEqual(9);
+    for (const lines of Object.values(FACTS.seasons)) expect(lines.length).toBeGreaterThanOrEqual(15);
   });
 
   it('come out in an order that mixes the subjects up', () => {

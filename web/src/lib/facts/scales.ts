@@ -40,5 +40,9 @@ const lines: string[] = [
   'The leatherback is the largest turtle. Its shell is more like leather than bone.',
   'A sea turtle cries salty tears to get rid of the salt it swallows.',
   'A slow worm looks like a snake but is a lizard with no legs.',
+  'A turtle can’t leave its shell. Its ribs and backbone are part of it.',
+  'A tortoise called Jonathan, on St Helena, has lived for more than 190 years.',
+  'A garter snake gives birth to live young.',
+  'The first horses were about the size of a small dog.',
 ];
 export default lines;

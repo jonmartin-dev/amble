@@ -50,5 +50,9 @@ const lines: string[] = [
   'A kite flies for the same reason a wing does.',
   'A golf ball’s dimples make it fly farther than a smooth ball would.',
   'The stitches on a baseball help it curve.',
+  'In space, a candle flame is round and blue.',
+  'A cork floats because it’s mostly tiny pockets of air.',
+  'The first thing ever sold by scanning a barcode was a pack of chewing gum.',
+  'The tiny pocket on a pair of jeans was made for a pocket watch.',
 ];
 export default lines;

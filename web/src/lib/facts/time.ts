@@ -58,5 +58,6 @@ const lines: string[] = [
   'Easter falls on the first Sunday after the first full moon of spring.',
   'A decade is ten years, a score is twenty, and a century is a hundred.',
   'Light takes about a billionth of a second to travel one foot.',
+  'About one baby in fifteen hundred is born on a leap day.',
 ];
 export default lines;

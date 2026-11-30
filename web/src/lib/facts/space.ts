@@ -98,5 +98,6 @@ const lines: string[] = [
   'The Hubble telescope has been looking at the sky since 1990.',
   'Galileo’s telescope showed him four moons going round Jupiter.',
   'Galileo saw Saturn’s rings and thought they looked like ears.',
+  'The Pleiades are called the Seven Sisters, though most people can count only six.',
 ];
 export default lines;

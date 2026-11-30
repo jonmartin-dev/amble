@@ -108,5 +108,9 @@ const lines: string[] = [
   'The Japanese word tsundoku means letting bought books pile up unread.',
   'The Portuguese word saudade means a fond longing for something absent.',
   'The Scots word dreich describes weather that is grey, damp and dreary.',
+  'A group of peacocks is called an ostentation.',
+  'A group of hippos is called a bloat.',
+  'The word set has more meanings than almost any other in English.',
+  'A group of hawks circling together is called a kettle.',
 ];
 export default lines;

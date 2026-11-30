@@ -5,7 +5,7 @@
 //
 // Every line has to be true and has to read calmly: plain words, no exclamation marks, 84
 // characters at most. Every line here was checked against a reference page (an encyclopedia, a
-// dictionary of word origins, a science agency) before it went in, and about four in ten of the
+// dictionary of word origins, a science agency) before it went in, and about a third of the
 // first draft came out because a page contradicted them or none bore them out. A new line needs
 // the same: a page that says it, as worded. almanac.test.ts holds them to the rest: no line
 // twice, each one a sentence, none too long.

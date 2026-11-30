@@ -77,5 +77,10 @@ const lines: string[] = [
   'The Mediterranean has dried up and refilled more than once.',
   'The Mississippi has changed its course many times.',
   'Lake Superior could cover North and South America in water a foot deep.',
+  'All the gold ever mined would make a cube about seventy feet on a side.',
+  'Most coasts have two high tides a day.',
+  'A cave in Vietnam is big enough to have its own jungle and its own clouds.',
+  'Most of the Sahara is rock and gravel, not sand.',
+  'India was once an island. It ran into Asia and pushed up the Himalayas.',
 ];
 export default lines;

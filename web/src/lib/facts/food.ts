@@ -70,5 +70,15 @@ const lines: string[] = [
   'Meringue is egg white and sugar with a great deal of air beaten in.',
   'Bread goes stale faster in the refrigerator than on the counter.',
   'Honey that has gone solid is still good. Warm it gently and it runs again.',
+  'Green, yellow and red bell peppers are often one pepper at different ages.',
+  'Ripe bananas glow blue under ultraviolet light.',
+  'A grapevine can go on giving grapes for more than a hundred years.',
+  'The tea bag caught on by accident, from samples sent out in little silk bags.',
+  'Spin an egg to tell if it’s boiled. A raw one wobbles and slows down.',
+  'An ear of corn almost always has an even number of rows.',
+  'People were eating popcorn in Peru more than six thousand years ago.',
+  'Hawaiian pizza was invented in Canada.',
+  'Water boils cooler up a mountain, so tea brewed there is weaker.',
+  'Asparagus can grow several inches in a day.',
 ];
 export default lines;

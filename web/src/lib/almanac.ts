@@ -62,7 +62,7 @@ export function dayLine(now: Date, facts: Facts, { south = southern(), seen = []
 
   const kind = rng(`${day} line`)();
   if (kind < 0.08) return turnOf(skyTrend(now, south), number);
-  // About one day in ten: a season has only a dozen lines or so, and gets through them once a year.
+  // About one day in ten, so the fifteen or more lines a season has last it longer than a year.
   if (kind < 0.18) return turnOf(facts.seasons[season(yearTurn(now, south))], number);
   // One step along the walk for every day since it began, whatever the days between were given.
   const walk = facts.walk;

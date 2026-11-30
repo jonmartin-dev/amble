@@ -37,5 +37,10 @@ const lines: string[] = [
   'A coconut palm can give fifty or more coconuts a year.',
   'A cypress in Iran is thought to be about four thousand years old.',
   'Japan has cherry trees more than a thousand years old that still blossom.',
+  'A big oak has about a quarter of a million leaves.',
+  'Holly leaves are prickliest low down, where animals could reach them.',
+  'A bare stump can be kept alive for years by the roots of the trees around it.',
+  'The roots of a fig have been found growing four hundred feet down.',
+  'An old oak can be home to more than two thousand kinds of living thing.',
 ];
 export default lines;

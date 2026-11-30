@@ -39,5 +39,10 @@ const lines: string[] = [
   'The pages of medieval books were made from the skins of calves and sheep.',
   'A book’s pages are sewn or glued in bundles called signatures.',
   'The typeface Times New Roman was designed for a London newspaper.',
+  'The colors in fireworks come from different metals.',
+  'Shakespeare spelled his own name several different ways.',
+  'Mark Twain was one of the first authors to hand in a typewritten book.',
+  'The same note sounds different on a flute and a violin because of its overtones.',
+  'A baby can tell a happy tune from a sad one before it can talk.',
 ];
 export default lines;

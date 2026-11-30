@@ -33,5 +33,15 @@ const lines: string[] = [
   'A group of otters on the water is called a raft.',
   'The Sahara was green grassland six thousand years ago.',
   'The Earth is closest to the sun in early January.',
+  'A day on Venus is longer than its year.',
+  'Hummingbirds are the only birds that can fly backwards.',
+  'A sea otter keeps a favorite stone in a pocket of skin under its arm.',
+  'A cloud can weigh as much as a hundred elephants.',
+  'A teaspoon of soil holds more living things than there are people.',
+  'Elephants comfort each other with a touch of the trunk.',
+  'Scotland’s national animal is the unicorn.',
+  'A hedgehog has about five thousand spines.',
+  'Pigeons can learn to tell a Monet from a Picasso.',
+  'Ducklings follow the first moving thing they see.',
 ];
 export default lines;

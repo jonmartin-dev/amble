@@ -52,5 +52,10 @@ const lines: string[] = [
   'Sunbeams fanning out through cloud are really parallel. The fan is perspective.',
   'In the far north in midsummer, the sun doesn’t set at all.',
   'At the North Pole there is one sunrise and one sunset a year.',
+  'About two thirds of the Earth is under cloud at any moment.',
+  'A big raindrop falls at about twenty miles an hour.',
+  'It takes about a million cloud droplets to make one raindrop.',
+  'The clouds were named in 1802 by a London pharmacist called Luke Howard.',
+  'Clouds are white because their droplets scatter all the colors of light alike.',
 ];
 export default lines;
