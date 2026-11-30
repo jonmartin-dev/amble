@@ -40,6 +40,20 @@ describe('the line under the view', () => {
     for (const l of season) expect(l).toMatch(/\.$/);
   });
 
+  it('keeps a day’s line from morning to the small hours, whenever the moon turns', () => {
+    let before = '';
+    for (let i = 0; i < 400; i++) {
+      const said = line(new Date(2026, 10, 30 + i, 5));
+      expect(line(new Date(2026, 10, 30 + i, 12)), String(i)).toBe(said);
+      expect(line(new Date(2026, 10, 30 + i, 21)), String(i)).toBe(said);
+      // Past midnight is still the same day, until the morning.
+      expect(line(new Date(2026, 10, 31 + i, 2)), String(i)).toBe(said);
+      // And a turn of the moon is one day’s line, not the next morning’s too.
+      expect(said, String(i)).not.toBe(before);
+      before = said;
+    }
+  });
+
   it('walks through its lines with none coming round twice, for years', () => {
     const said: string[] = [];
     for (let i = 0; i < FACTS.walk.length; i++) {

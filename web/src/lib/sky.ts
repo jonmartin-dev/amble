@@ -186,17 +186,20 @@ export function skyEvent(date: Date, south = southern()) {
   const meteors = shower(date);
   if (meteors) return `The ${meteors} meteors are at their best around tonight.`;
 
-  const phase = moonPhase(date);
-  const NEAR = 0.017; // Half a day either side.
+  // The quarter the moon is in half a day before and half a day after. When they differ it turns
+  // within the day. Asked of one evening after another, each turn falls to one evening and no
+  // other, however fast the moon is going round.
+  const quarter = (hours: number) => Math.floor(moonPhase(new Date(date.getTime() + hours * 3_600_000)) * 4);
+  const turned = quarter(12);
+  if (quarter(-12) === turned) return null;
   // Which month of the moon this is, so each of its turns is put a different way from the last.
   const month = Math.floor(date.getTime() / 86_400_000 / SYNODIC);
   const say = (lines: string[]) => lines[month % lines.length]!;
-  if (Math.abs(phase - 0.5) < NEAR) return south ? say(FULL) : `Tonight’s full moon is the ${moonName(date)} Moon.`;
-  if (phase < NEAR || phase > 1 - NEAR) return say(NEW);
+  if (turned === 2) return south ? say(FULL) : `Tonight’s full moon is the ${moonName(date)} Moon.`;
+  if (turned === 0) return say(NEW);
   // A half moon comes round twice a month, so it only gets the line every other time.
-  if (month % 2 === 0 && Math.abs(phase - 0.25) < NEAR) return say(GROWING);
-  if (month % 2 === 1 && Math.abs(phase - 0.75) < NEAR) return say(SHRINKING);
-  return null;
+  if (turned === 1) return month % 2 === 0 ? say(GROWING) : null;
+  return month % 2 === 1 ? say(SHRINKING) : null;
 }
 
 // The moon's four turns, each said a few ways. All of it holds north and south of the equator.

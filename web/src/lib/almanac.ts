@@ -81,7 +81,11 @@ export interface LineOptions {
 
 /** Today's line. */
 export function dayLine(now: Date, facts: Facts, { south = southern(), seen = [], day = isoDate(planningDate(now)) }: LineOptions = {}) {
-  const event = skyEvent(now, south);
+  // The sky as it will be this evening, so the day keeps one line from morning until the small
+  // hours: a moon that turns in the afternoon is the day's from its first look, and isn't the next
+  // morning's as well.
+  const tonight = new Date(`${day}T21:00:00`);
+  const event = skyEvent(tonight, south);
   if (event) return event;
 
   const number = Math.floor(Date.parse(`${day}T12:00:00Z`) / 86_400_000);
@@ -93,7 +97,7 @@ export function dayLine(now: Date, facts: Facts, { south = southern(), seen = []
 
   const ofSeason = seasonLine(facts, number, south);
   if (ofSeason) return ofSeason;
-  if (rng(`${day} line`)() < 0.08) return turnOf(skyTrend(now, south), number);
+  if (rng(`${day} line`)() < 0.08) return turnOf(skyTrend(tonight, south), number);
   // One step along the walk for every day since it began, whatever the days between were given.
   const walk = facts.walk;
   return walk[(((number - START) % walk.length) + walk.length) % walk.length]!;

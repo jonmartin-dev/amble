@@ -113,6 +113,20 @@ describe('what the sky is doing today', () => {
     expect(said.size).toBe(3);
   });
 
+  it('gives each turn of the moon to one evening and no other', () => {
+    let fulls = 0;
+    let before: string | null = null;
+    // Three years of evenings have 37 full moons, less any on a night the meteors or the year's turn take.
+    for (let i = 0; i < 1095; i++) {
+      const line = skyEvent(new Date(2026, 0, 1 + i, 21), false);
+      if (line && /full moon/.test(line)) fulls++;
+      if (line) expect(line, String(i)).not.toBe(before);
+      before = line;
+    }
+    expect(fulls).toBeGreaterThanOrEqual(35);
+    expect(fulls).toBeLessThanOrEqual(37);
+  });
+
   it('says nothing special on an ordinary day', () => {
     expect(skyEvent(new Date(2026, 10, 29, 20), false)).toBeNull();
   });
