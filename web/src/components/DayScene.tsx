@@ -42,6 +42,7 @@ function Piece({ bit }: { bit: Bit }) {
     <svg
       className="scene-bit"
       data-move={bit.move}
+      data-when={bit.when}
       viewBox={bit.box.join(' ')}
       style={{ left: share(x, WIDTH), top: share(y, HEIGHT), width: share(width, WIDTH), height: share(height, HEIGHT), ...bit.vars } as CSSProperties}
       dangerouslySetInnerHTML={{ __html: bit.body }}

@@ -1020,40 +1020,60 @@ html[data-morph='unfold']::view-transition-new(root) {
   width: 100%;
   height: 100%;
 }
+/* A piece turns and leans about its own foot when it has one (--ox, --oy), or its middle. */
 .scene-bit {
   transform-origin: var(--ox, 50%) var(--oy, 50%);
 }
-/* Rising smoke and shooting stars only show while they move. A still picture gets a still wisp. */
-.scene-bit:is([data-move='puff'], [data-move='streak']) {
-  opacity: 0;
+/* Rising smoke, sparks and shooting stars belong only to a picture that moves. A still one gets a
+   still wisp of smoke instead. */
+.scene-bit[data-when='moving'] {
+  display: none;
 }
 /* The pieces move only where movement is welcome (Settings, Motion, and the phone's own setting),
-   and only by transform and opacity, so the phone slides finished layers about rather than
-   drawing the picture again. Distances are in the picture's own width and height (cqw, cqh). */
+   and only by transform and opacity (never the separate translate, rotate or scale properties,
+   which cost a restyle every frame), so the phone slides finished layers about rather than
+   drawing the picture again. Distances are in the picture's own width and height (cqw, cqh).
+   Everything is slow: light breathes, a breeze leans things, the wind carries clouds and smoke
+   one way across. */
 @media (prefers-reduced-motion: no-preference) {
-  .scene[data-moving] .scene-bit[data-move='still'] {
+  .scene[data-moving] .scene-bit[data-when='moving'] {
+    display: block;
+  }
+  .scene[data-moving] .scene-bit[data-when='still'] {
     display: none;
   }
   .scene[data-moving] .scene-bit[data-move='drift'] {
     animation: scene-drift var(--t) ease-in-out var(--d) infinite alternate;
   }
+  .scene[data-moving] .scene-bit[data-move='cross'] {
+    animation: scene-cross var(--t) linear var(--d) infinite;
+  }
   .scene[data-moving] .scene-bit[data-move='bob'] {
     animation: scene-bob var(--t) ease-in-out infinite alternate;
   }
   .scene[data-moving] .scene-bit[data-move='sway'] {
-    animation: scene-sway var(--t) ease-in-out infinite alternate;
+    animation: scene-sway var(--t) ease-in-out var(--d, 0s) infinite;
+  }
+  .scene[data-moving] .scene-bit[data-move='spin'] {
+    animation: scene-spin var(--t) linear infinite;
   }
   .scene[data-moving] .scene-bit[data-move='twinkle'] {
-    animation: scene-dim var(--t) ease-in-out var(--d) infinite alternate;
+    animation: scene-twinkle var(--t) ease-in-out var(--d) infinite;
   }
   .scene[data-moving] .scene-bit[data-move='pulse'] {
     animation: scene-dim var(--t) ease-in-out var(--d) infinite alternate;
+  }
+  .scene[data-moving] .scene-bit[data-move='glimmer'] {
+    animation: scene-glimmer var(--t) ease-in-out var(--d) infinite;
   }
   .scene[data-moving] .scene-bit[data-move='streak'] {
     animation: scene-streak var(--t) linear var(--d) infinite;
   }
   .scene[data-moving] .scene-bit[data-move='puff'] {
     animation: scene-puff var(--t) ease-out var(--d) infinite;
+  }
+  .scene[data-moving] .scene-bit[data-move='spark'] {
+    animation: scene-spark var(--t) ease-out var(--d) infinite;
   }
   .scene[data-moving] .scene-bit[data-move='fall'] {
     animation: scene-fall var(--t) linear var(--d) infinite;
@@ -1071,12 +1091,9 @@ html[data-morph='unfold']::view-transition-new(root) {
     transform-origin: 50% 100%;
     animation: scene-flicker 0.7s ease-in-out infinite alternate;
   }
-  /* Ticking off the last thing of the day: the sun or moon comes up into its place, and the stars come out. */
+  /* Ticking off the last thing of the day: the sun or moon comes up into its place. */
   .scene-arrive .scene-orb {
     animation: scene-rise 1.4s cubic-bezier(0.2, 0, 0, 1) both;
-  }
-  .scene-arrive .scene-stars {
-    animation: scene-rise 1.8s cubic-bezier(0.2, 0, 0, 1) both;
   }
 }
 @keyframes scene-drift {
@@ -1084,22 +1101,106 @@ html[data-morph='unfold']::view-transition-new(root) {
     transform: translateX(var(--dx));
   }
 }
+@keyframes scene-cross {
+  from {
+    transform: translateX(var(--from));
+  }
+  to {
+    transform: translateX(var(--to));
+  }
+}
 @keyframes scene-bob {
   to {
     transform: translate(1.2cqw, -2cqh);
   }
 }
+/* A breeze: one long turn of leaning this way and that, never twice quite alike. A long turn
+   also wakes the page far less often than a short one over and over. The same goes for a star's
+   twinkling below. */
 @keyframes scene-sway {
-  from {
-    transform: rotate(-3deg);
+  0%,
+  100% {
+    transform: rotate(calc(var(--a, 3deg) * -1));
   }
-  to {
-    transform: rotate(3.5deg);
+  18% {
+    transform: rotate(var(--a, 3deg));
+  }
+  37% {
+    transform: rotate(calc(var(--a, 3deg) * -0.5));
+  }
+  55% {
+    transform: rotate(calc(var(--a, 3deg) * 0.85));
+  }
+  76% {
+    transform: rotate(calc(var(--a, 3deg) * -0.8));
+  }
+  90% {
+    transform: rotate(calc(var(--a, 3deg) * 0.4));
   }
 }
+@keyframes scene-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* A star's twinkling: it dips and comes back a few times in a turn, and shrinks as it dims. */
+@keyframes scene-twinkle {
+  0%,
+  14%,
+  46%,
+  90%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+  7%,
+  38%,
+  68%,
+  81% {
+    opacity: var(--low, 0.25);
+    transform: scale(var(--small, 1));
+  }
+  31%,
+  74% {
+    opacity: 0.85;
+    transform: none;
+  }
+}
+/* Light breathing: a halo, the moonlight on the hills, a string of bulbs. */
 @keyframes scene-dim {
   to {
-    opacity: 0.25;
+    opacity: var(--low, 0.25);
+  }
+}
+/* Firelight, which never settles. */
+@keyframes scene-glimmer {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  9% {
+    opacity: 0.76;
+  }
+  19% {
+    opacity: 0.96;
+  }
+  29% {
+    opacity: 0.7;
+  }
+  41% {
+    opacity: 0.92;
+  }
+  52% {
+    opacity: 0.8;
+  }
+  63% {
+    opacity: 1;
+  }
+  74% {
+    opacity: 0.72;
+  }
+  88% {
+    opacity: 0.9;
   }
 }
 @keyframes scene-streak {
@@ -1121,12 +1222,25 @@ html[data-morph='unfold']::view-transition-new(root) {
     opacity: 0;
     transform: scale(0.6);
   }
-  15% {
-    opacity: 0.75;
+  12% {
+    opacity: 0.8;
   }
   100% {
     opacity: 0;
-    transform: translate(var(--dx), -16cqh) scale(2.2);
+    transform: translate(var(--dx), -21cqh) scale(2.8);
+  }
+}
+@keyframes scene-spark {
+  0% {
+    opacity: 0;
+    transform: none;
+  }
+  8% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), -14cqh);
   }
 }
 @keyframes scene-fall {

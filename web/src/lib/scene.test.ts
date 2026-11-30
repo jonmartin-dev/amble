@@ -29,8 +29,30 @@ describe('the view', () => {
   });
 
   it('has stars at night and none by day', () => {
-    expect(view(at(11, 29, 21)).sky.includes('scene-stars')).toBe(true);
-    expect(view(at(11, 29, 12)).sky.includes('scene-stars')).toBe(false);
+    const stars = (made: View) => made.bits.filter((b) => b.move === 'twinkle' && /^(stars|twinkle)/.test(b.id));
+    expect(stars(view(at(11, 29, 21))).length).toBeGreaterThan(15);
+    expect(stars(view(at(11, 29, 12)))).toHaveLength(0);
+  });
+
+  it('gives the wind something to move by day and the light something to do at night', () => {
+    const moves = (made: View) => new Set(made.bits.map((b) => b.move));
+    const day = view(at(6, 10, 14), { force: ['clouds'] });
+    expect([...moves(day)]).toEqual(expect.arrayContaining(['sway', 'cross', 'spin', 'pulse']));
+    // Every cloud's shadow crosses the hill in step with it.
+    for (const cloud of day.bits.filter((b) => b.id.startsWith('cloud'))) {
+      expect(day.bits.find((b) => b.id === cloud.id.replace('cloud', 'shade'))?.vars).toEqual(cloud.vars);
+    }
+    const night = view(at(11, 29, 19.5), { force: ['smoke'] });
+    expect([...moves(night)]).toEqual(expect.arrayContaining(['sway', 'twinkle', 'glimmer', 'puff', 'spark', 'streak']));
+    // Smoke is a wisp in a still picture and rising puffs in one that moves, never both.
+    expect(night.bits.find((b) => b.id === 'smoke')?.when).toBe('still');
+    expect(night.bits.filter((b) => b.move === 'puff').every((b) => b.when === 'moving')).toBe(true);
+    expect(night.bits.filter((b) => b.move === 'streak' || b.move === 'spark').every((b) => b.when === 'moving')).toBe(true);
+    // A foot to sway about is somewhere on the piece, near its bottom.
+    for (const bit of [...day.bits, ...night.bits].filter((b) => b.move === 'sway' && /^(tree|pine|tuft|reeds)/.test(b.id))) {
+      expect(parseFloat(bit.vars!['--oy']!), bit.id).toBeGreaterThan(80);
+      expect(parseFloat(bit.vars!['--oy']!), bit.id).toBeLessThanOrEqual(100);
+    }
   });
 
   it('shows what it is asked to, and says so', () => {

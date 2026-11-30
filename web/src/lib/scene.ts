@@ -10,7 +10,7 @@
 import { isoDate, planningDate } from './dates.ts';
 import { rng, shower, skyAt, southern } from './sky.ts';
 
-export type Move = 'drift' | 'bob' | 'sway' | 'twinkle' | 'streak' | 'pulse' | 'puff' | 'still' | 'fall' | 'leaf' | 'firefly' | 'flutter' | 'flicker';
+export type Move = 'drift' | 'cross' | 'bob' | 'sway' | 'spin' | 'twinkle' | 'pulse' | 'glimmer' | 'streak' | 'puff' | 'spark' | 'fall' | 'leaf' | 'firefly' | 'flutter' | 'flicker';
 
 /** A small piece of the picture on its own layer, so it can move without the rest being drawn again. */
 export interface Bit {
@@ -23,6 +23,8 @@ export interface Bit {
   move?: Move;
   /** What its movement needs to know: how long it takes, how far it goes, how late it starts. */
   vars?: Record<string, string>;
+  /** For a piece that belongs only to a picture that moves (rising smoke), or only to a still one (a wisp). */
+  when?: 'moving' | 'still';
 }
 
 export interface View {
@@ -356,6 +358,22 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
 
   const bits: Bit[] = [];
   const seen: string[] = [];
+  const breeze = rng('breeze');
+  /** Something rooted, swaying a little about its foot: where it stands, its size, how far it leans and how many seconds a lean takes. */
+  const rooted = (id: string, box: Bit['box'], footX: number, footY: number, body: string, lean: number, time: number): Bit => ({
+    id,
+    over: 'land',
+    box,
+    body,
+    move: 'sway',
+    vars: { '--ox': `${f(((footX - box[0]) / box[2]) * 100)}%`, '--oy': `${f(((footY - box[1]) / box[3]) * 100)}%`, '--a': `${f(lean)}deg`, '--t': `${f(time * 4.4 * (0.85 + breeze() * 0.3))}s`, '--d': `${f(-breeze() * time * 4.4)}s` },
+  });
+  /** What carries something from off one side of the picture to off the other, starting from where it's drawn. */
+  const crossing = (x: number, width: number, time: number) => {
+    const from = -(x + width + 12);
+    const to = WIDTH - x + 12;
+    return { '--from': `${f(from / 3.6)}cqw`, '--to': `${f(to / 3.6)}cqw`, '--t': `${f(time)}s`, '--d': `${f((from / (to - from)) * time)}s` };
+  };
   const skyParts: string[] = [];
   const land: string[] = [];
 
@@ -379,29 +397,39 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
     skyParts.push(`<g fill="none" stroke-width="3.2" opacity="0.38">${bands.map((c, i) => `<path d="M${64 + i * 3.2} 190A${126 - i * 3.2} ${126 - i * 3.2} 0 0 1 ${316 - i * 3.2} 190" stroke="${c}"/>`).join('')}</g>`);
   }
 
+  // The stars. The faint ones shimmer in a few groups, each to its own slow rhythm, and the
+  // brighter ones twinkle one by one, the brightest with a glint.
   if (dark > 0.12) {
     const shown = dark * (1 - 0.5 * moonlight);
     const clear = (x: number, y: number) => !moonOut || Math.hypot(x - moonAt[0], y - moonAt[1]) > 24;
     const few = STARS.filter(([x, y], i) => clear(x, y) && i / STARS.length < 1.15 - 0.55 * moonlight);
+    const bright = [...few].sort((a, b) => b[2] - a[2]).slice(0, 16);
+    const faint = few.filter((star) => !bright.includes(star));
     const figure = (south ? CROSS : PLOUGH).filter(([x, y]) => clear(x, y));
-    skyParts.push(
-      `<g class="scene-stars" fill="${v('star')}" opacity="${f(shown)}">${few.map(([x, y, r]) => `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}"/>`).join('')}` +
-        `${figure.map(([x, y]) => `<circle cx="${f(x)}" cy="${f(y)}" r="1.35"/>`).join('')}</g>`,
-    );
-    // A few of the brighter ones twinkle.
     const r = rng('twinkle');
-    STARS.filter(([x, y, size]) => size > 1.05 && y < 96 && clear(x, y))
-      .slice(0, 7)
-      .forEach(([x, y, size], i) =>
-        bits.push({
-          id: `twinkle${i}`,
-          over: 'sky',
-          box: [x - 3, y - 3, 6, 6],
-          body: `<circle cx="${f(x)}" cy="${f(y)}" r="${f(size + 0.15)}" fill="${v('star')}" opacity="${f(shown)}"/>`,
-          move: 'twinkle',
-          vars: { '--t': `${f(2.4 + r() * 3.2)}s`, '--d': `${f(-r() * 5)}s` },
-        }),
-      );
+    const GROUPS = 5;
+    for (let group = 0; group <= GROUPS; group++) {
+      const dots = group === GROUPS ? figure.map(([x, y]) => [x, y, 1.35]) : faint.filter((_, i) => i % GROUPS === group);
+      bits.push({
+        id: `stars${group}`,
+        over: 'sky',
+        box: [0, 0, WIDTH, 128],
+        body: `<g fill="${v('star')}" opacity="${f(shown)}">${dots.map(([x, y, size]) => `<circle cx="${f(x!)}" cy="${f(y!)}" r="${f(size!)}"/>`).join('')}</g>`,
+        move: 'twinkle',
+        vars: { '--t': `${f(18 + r() * 14)}s`, '--d': `${f(-r() * 30)}s`, '--low': group === GROUPS ? '0.7' : '0.45' },
+      });
+    }
+    bright.forEach(([x, y, size], i) => {
+      const glint = i < 5 ? `<path d="M${f(x)} ${f(y - 3.4)}Q${f(x)} ${f(y)} ${f(x + 3.4)} ${f(y)}Q${f(x)} ${f(y)} ${f(x)} ${f(y + 3.4)}Q${f(x)} ${f(y)} ${f(x - 3.4)} ${f(y)}Q${f(x)} ${f(y)} ${f(x)} ${f(y - 3.4)}Z" opacity="0.7"/>` : '';
+      bits.push({
+        id: `twinkle${i}`,
+        over: 'sky',
+        box: [x - 4, y - 4, 8, 8],
+        body: `<g fill="${v('star')}" opacity="${f(shown)}">${glint}<circle cx="${f(x)}" cy="${f(y)}" r="${f(size + 0.1)}"/></g>`,
+        move: 'twinkle',
+        vars: { '--t': `${f(8 + r() * 9)}s`, '--d': `${f(-r() * 17)}s`, '--low': f(0.12 + r() * 0.25), '--small': '0.55' },
+      });
+    });
   }
 
   // The sun crosses from one side to the other (the other way round in the south), higher in
@@ -411,19 +439,42 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
     const x = south ? 338 - across * 316 : 22 + across * 316;
     const y = 132 - (20 * (x - 22)) / 316 - (sun.up ? Math.sin(Math.PI * across) * (79 + 17 * season) : -14 * dark);
     const r = 17 + 13 * glow;
-    skyParts.push(
-      `<circle cx="${f(x)}" cy="${f(y)}" r="${f(58 + 40 * glow)}" fill="url(#${tag}-halo)" opacity="${f(sun.up ? 0.45 + 0.55 * glow : 1 - dark)}"/>` +
-        `<g class="scene-orb"><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${blend(v('sun-low'), glow, v('sun'))}"/></g>`,
+    const reach = 58 + 40 * glow;
+    const light = sun.up ? 1 : 1 - dark;
+    const rays = Array.from({ length: 9 }, (_, i) => `<path d="M0 ${f(-r - 7)}L4.6 ${f(-reach)}L-4.6 ${f(-reach)}Z" transform="rotate(${i * 40})"/>`).join('');
+    bits.push(
+      { id: 'rays', over: 'sky', box: [x - reach - 2, y - reach - 2, 2 * reach + 4, 2 * reach + 4], body: `<g transform="translate(${f(x)} ${f(y)})" fill="${v('sun')}" opacity="${f((0.05 + 0.15 * glow) * light)}">${rays}</g>`, move: 'spin', vars: { '--t': '200s' } },
+      {
+        id: 'halo',
+        over: 'sky',
+        box: [x - reach, y - reach, 2 * reach, 2 * reach],
+        body: `<circle cx="${f(x)}" cy="${f(y)}" r="${f(reach)}" fill="url(#${tag}-halo)" opacity="${f((0.45 + 0.55 * glow) * light)}"/>`,
+        move: 'pulse',
+        vars: { '--t': '7s', '--d': '0s', '--low': '0.72' },
+      },
     );
+    skyParts.push(`<g class="scene-orb"><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${blend(v('sun-low'), glow, v('sun'))}"/></g>`);
   }
   if (moonOut) {
     const [x, y] = moonAt;
     const r = 15;
     const shape = `<path d="${litMoon(x, y, r, moon.phase)}"${south ? ` transform="matrix(-1 0 0 1 ${f(2 * x)} 0)"` : ''}`;
     if (dark > 0.25) {
+      bits.push(
+        { id: 'moonhalo', over: 'sky', box: [x - r * 3.4, y - r * 3.4, r * 6.8, r * 6.8], body: `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r * 3.4)}" fill="url(#${tag}-moonlight)" opacity="${f(moonlight)}"/>`, move: 'pulse', vars: { '--t': '9s', '--d': '0s', '--low': '0.55' } },
+        {
+          id: 'moonwash',
+          over: 'land',
+          box: [x - 160, 50, 320, 200],
+          body:
+            `<defs><radialGradient id="${tag}-wash"><stop offset="0" stop-color="${v('moon')}" stop-opacity="0.2"/><stop offset="1" stop-color="${v('moon')}" stop-opacity="0"/></radialGradient></defs>` +
+            `<ellipse cx="${f(x)}" cy="150" rx="160" ry="100" fill="url(#${tag}-wash)" opacity="${f(moonlight)}"/>`,
+          move: 'pulse',
+          vars: { '--t': '11s', '--d': '-3s', '--low': '0.45' },
+        },
+      );
       skyParts.push(
-        `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r * 3.4)}" fill="url(#${tag}-moonlight)" opacity="${f(moonlight)}"/>` +
-          `<g class="scene-orb" opacity="${f(ramp(dark, 0.25, 0.7) * 0.5 + 0.5)}"><circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="${v('moon-shade')}"/>${shape} fill="${v('moon')}"/>` +
+        `<g class="scene-orb" opacity="${f(ramp(dark, 0.25, 0.7) * 0.5 + 0.5)}"><circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="${v('moon-shade')}"/>${shape} fill="${v('moon')}"/>` +
           `<clipPath id="${tag}-lit">${shape}/></clipPath><g clip-path="url(#${tag}-lit)" fill="${v('moon-shade')}" opacity="0.16"><circle cx="${f(x - 4.5)}" cy="${f(y - 3.5)}" r="3.6"/><circle cx="${f(x + 4)}" cy="${f(y + 2.5)}" r="2.6"/><circle cx="${f(x - 1.5)}" cy="${f(y + 6.5)}" r="1.9"/><circle cx="${f(x + 5.5)}" cy="${f(y - 6)}" r="1.5"/></g></g>`,
       );
     } else {
@@ -453,26 +504,31 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
     });
   }
 
-  // Shooting stars: every clear night has the odd one, and a meteor shower's night has plenty.
+  // Shooting stars: any dark night has the odd one, some nights have a few, and a meteor
+  // shower's night has plenty. Only a picture that moves has them.
   const meteors = has('meteors') || !!shower(now);
-  if (dark > 0.8 && (meteors || stay('meteor', 0.3, daylight + 1, 24, 4) !== null)) {
-    seen.push('meteor');
+  if (dark > 0.8) {
+    const several = meteors || stay('meteor', 0.3, daylight + 1, 24, 4) !== null;
+    if (several) seen.push('meteor');
     const r = roll('meteors');
-    for (let i = 0; i < (meteors ? 3 : 1); i++) {
+    for (let i = 0; i < (meteors ? 3 : several ? 2 : 1); i++) {
       const x = 120 + r() * 200;
       const y = 14 + r() * 50;
+      const time = meteors ? 9 + r() * 9 : several ? 22 + r() * 18 : 55 + r() * 40;
       bits.push({
         id: `meteor${i}`,
         over: 'sky',
         box: [x - 2, y - 14, 26, 16],
         body: `<path d="M${f(x)} ${f(y)}L${f(x + 22)} ${f(y - 12.2)}L${f(x + 22.4)} ${f(y - 11.2)}Z" fill="${v('star')}" opacity="0.8"/><circle cx="${f(x)}" cy="${f(y)}" r="1" fill="${v('star')}"/>`,
         move: 'streak',
-        vars: { '--t': `${f(meteors ? 9 + r() * 9 : 26 + r() * 20)}s`, '--d': `${f(-r() * 20)}s` },
+        vars: { '--t': `${f(time)}s`, '--d': `${f(-r() * time)}s` },
+        when: 'moving',
       });
     }
   }
 
-  // Clouds: none, a few or several for the day, drifting along as it goes on.
+  // Clouds: none, a few or several for the day. They cross the sky on the wind, over the moon
+  // when it's in the way, and by day their shadows cross the hill beneath them.
   const cloudRoll = roll('clouds');
   const cover = cloudRoll();
   const cloudCount = has('clouds') ? 4 : has('clear') ? 0 : cover < 0.3 ? 0 : cover < 0.72 ? 2 : cover < 0.92 ? 3 : 5;
@@ -480,21 +536,23 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
   for (let i = 0; i < cloudCount; i++) {
     const shape = CLOUDS[Math.floor(cloudRoll() * CLOUDS.length)]!;
     const scale = 0.7 + cloudRoll() * 0.6;
-    const x = wrap(cloudRoll() * 420 + clock * 9, 420) - 50;
+    const x = cloudRoll() * 400 - 40;
     const y = 12 + cloudRoll() * 56;
-    const vars = { '--t': `${f(70 + cloudRoll() * 80)}s`, '--dx': `${f(3 + cloudRoll() * 4)}cqw`, '--d': `${f(-cloudRoll() * 60)}s` };
     const w = shape.w * scale;
     const h = shape.h * scale;
-    // One that would cross the moon stays away.
-    if (moonOut && Math.abs(x + w / 2 - moonAt[0]) < w / 2 + 12 && Math.abs(y + h / 2 - moonAt[1]) < h / 2 + 12) continue;
+    const vars = crossing(x, w, 260 + cloudRoll() * 160);
     bits.push({
       id: `cloud${i}`,
       over: 'sky',
       box: [x, y, w, h],
       body: `<path d="${shape.d}" transform="translate(${f(x)} ${f(y)}) scale(${f(scale)})" fill="${cloudColor}" opacity="${f((0.9 - i * 0.07) * (1 - dark * 0.45))}"/>`,
-      move: 'drift',
+      move: 'cross',
       vars,
     });
+    if (sun.up && sun.height > 0.1) {
+      const low = 189 + (i % 3) * 9;
+      bits.push({ id: `shade${i}`, over: 'land', box: [x, low - 6, w, 12], body: `<ellipse cx="${f(x + w / 2)}" cy="${low}" rx="${f(w / 2)}" ry="4.6" fill="${ink}" opacity="${f(0.13 * (1 - glow * 0.5))}"/>`, move: 'cross', vars });
+    }
   }
 
   // A hot-air balloon, some fair days.
@@ -539,7 +597,19 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
   const mist = (y: number, id: string) =>
     `<defs><linearGradient id="${tag}-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${v('cloud')}" stop-opacity="0"/><stop offset="0.55" stop-color="${v('cloud')}" stop-opacity="0.42"/><stop offset="1" stop-color="${v('cloud')}" stop-opacity="0"/></linearGradient></defs>` +
     `<rect y="${y}" width="${WIDTH}" height="46" fill="url(#${tag}-${id})" opacity="${f(1 - dark * 0.5)}"/>`;
-  if (misty) seen.push('mist');
+  if (misty) {
+    seen.push('mist');
+    bits.push({
+      id: 'mist',
+      over: 'land',
+      box: [-40, 146, 440, 52],
+      body:
+        `<defs><linearGradient id="${tag}-mist3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${v('cloud')}" stop-opacity="0"/><stop offset="0.5" stop-color="${v('cloud')}" stop-opacity="0.3"/><stop offset="1" stop-color="${v('cloud')}" stop-opacity="0"/></linearGradient></defs>` +
+        `<rect x="-40" y="146" width="440" height="52" fill="url(#${tag}-mist3)" opacity="${f(1 - dark * 0.5)}"/>`,
+      move: 'drift',
+      vars: { '--t': '48s', '--dx': '8cqw', '--d': '0s' },
+    });
+  }
   if (misty) land.push(mist(84, 'mist1'));
 
   land.push(`<path d="${hill(FAR)}" fill="${far}"/>`);
@@ -592,10 +662,12 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
 
   land.push(`<path d="${hill(NEAR)}" fill="${near}"/><path d="${PATH}" fill="${trail}"/>`);
 
-  // Pines behind the cabin, then the cabin itself: its windows lit from dusk until bedtime, and
-  // again before sunrise.
+  // Pines either side, swaying a little, and the cabin: its windows lit from dusk until bedtime,
+  // and again before sunrise.
   const treeSnow = snow ? snowColor : null;
-  land.push(pine(24, 171, 0.9, pineFill, ink, treeSnow) + pine(38, 163, 0.68, pineFill, ink, treeSnow) + pine(346, 174, 0.74, pineFill, ink, treeSnow));
+  for (const [i, [x, y, size]] of [[24, 171, 0.9], [38, 163, 0.68], [346, 174, 0.74]].entries()) {
+    bits.push(rooted(`pine${i}`, [x! - 15 * size!, y! - 38 * size!, 30 * size!, 41 * size!], x!, y!, pine(x!, y!, size!, pineFill, ink, treeSnow), 0.55, 6.5));
+  }
 
   const hour = now.getHours() + now.getMinutes() / 60;
   const bedtime = 22.4 + roll('bedtime')() * 1.6;
@@ -604,8 +676,7 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
   const windowLit = lampsOn && awake;
   const festive = inSeason(0.72, 0.79) || has('lights');
   land.push(
-    (windowLit ? glowAt(60.5, 156, 13 + 9 * dark, 0.5 + 0.5 * dark) : '') +
-      (dark > 0.3 ? glowAt(80, 151.5, 9) : '') +
+    (dark > 0.3 ? glowAt(80, 151.5, 9) : '') +
       place(
         67,
         165,
@@ -616,7 +687,7 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
           pane: windowLit ? lamp : blend(skyTop, 0.5, ink),
           porch: dark > 0.3 ? lamp : null,
           snow: treeSnow,
-          lights: festive && dark > 0.2 ? [lamp, v('pop'), v('snow')] : festive ? [blend(ink, 0.5, v('gold'))] : null,
+          lights: festive && dark <= 0.2 ? [blend(ink, 0.5, v('gold'))] : null,
           box: !snow && inSeason(0.02, 0.5) ? [dim(v('bloom'), 0.5), dim(v('gold'), 0.5), dim(v('pop'), 0.5), dim(v('bloom'), 0.5)] : null,
           wreath: inSeason(0.7, 0.79) ? [pineFill, dim(v('gold'), 0.4)] : null,
           logs: inSeason(0.55, 0.98) ? blend(ink, 0.35 + 0.35 * dark, rust) : null,
@@ -624,27 +695,79 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
       ),
   );
 
-  // Smoke from the chimney when it's cold or the evening fire's lit: a still wisp, or puffs that
-  // rise when the picture can move.
-  if (has('smoke') || (awake && (cold ? windowLit || sky.early : windowLit && roll('fire')() < 0.3))) {
-    const smoke = blend(v('cloud'), 0.8 - 0.4 * dark, skyTop);
+  // Firelight: it glows round the window, brightens the panes and falls on the grass outside,
+  // and all of it flickers.
+  if (windowLit) {
+    const flame = blend(v('snow'), 0.3, lamp);
+    bits.push({
+      id: 'firelight',
+      over: 'land',
+      box: [34, 130, 54, 54],
+      body:
+        glowAt(60.5, 156, 13 + 9 * dark, 0.5 + 0.5 * dark) +
+        `<ellipse cx="60" cy="170.5" rx="13" ry="3.4" fill="url(#${tag}-glow)" opacity="${f(0.9 * dark)}"/>` +
+        `<rect x="56.4" y="152.4" width="3.7" height="3.2" rx="0.5" fill="${flame}" opacity="0.6"/><rect x="60.9" y="156.4" width="3.7" height="3.2" rx="0.5" fill="${flame}" opacity="0.45"/>`,
+      move: 'glimmer',
+      vars: { '--t': '7.4s', '--d': '0s' },
+    });
+  }
+  // A string of lights along the roof at the turn of the year, twinkling by turns once it's dark.
+  if (festive && dark > 0.2) {
+    const colors = [lamp, v('pop'), v('snow')];
+    for (const half of [0, 1]) {
+      bits.push({
+        id: `lights${half}`,
+        over: 'land',
+        box: [46, 129, 42, 22],
+        body: [-16, -11.5, -7, -2.5, 2.5, 7, 11.5, 16]
+          .map((x, i) => (i % 2 === half ? `<circle cx="${f(67 + x)}" cy="${f(165 - 17 - (19.5 - Math.abs(x)) * 0.872 + 2.6)}" r="0.95" fill="${colors[i % colors.length]}"/>` : ''))
+          .join(''),
+        move: 'pulse',
+        vars: { '--t': '1.7s', '--d': half ? '-1.7s' : '0s', '--low': '0.3' },
+      });
+    }
+  }
+
+  // Smoke from the chimney whenever it's cold, and some evenings when it isn't: a still wisp, or
+  // puffs that rise and drift off on the wind when the picture can move. At night a spark or two
+  // goes up with it.
+  const fireLit = cold || (windowLit && roll('fire')() < 0.3);
+  if (has('smoke') || fireLit) {
+    const smoke = blend(v('cloud'), clamp(0.8 - 0.4 * dark + 0.25 * moonlight), skyTop);
     bits.push({
       id: 'smoke',
       over: 'land',
       box: [64, 96, 26, 36],
       body: `<path d="M76.5 129c-4 -5 4 -8 0 -14c-3 -5 3 -8 1 -13" fill="none" stroke="${smoke}" stroke-width="2.6" stroke-linecap="round" opacity="0.8"/>`,
-      move: 'still',
+      when: 'still',
     });
-    [0, 1, 2, 3].forEach((i) =>
+    const PUFFS = 6;
+    for (let i = 0; i < PUFFS; i++) {
       bits.push({
         id: `puff${i}`,
         over: 'land',
         box: [72.5, 124, 8, 8],
-        body: `<circle cx="76.5" cy="128" r="2.6" fill="${smoke}"/>`,
+        body: `<circle cx="76.5" cy="128" r="2.8" fill="${smoke}"/>`,
         move: 'puff',
-        vars: { '--t': '7s', '--d': `${f(-i * 1.75)}s`, '--dx': `${f(1.2 + (i % 2) * 1.6)}cqw` },
-      }),
-    );
+        vars: { '--t': '9.6s', '--d': `${f((-i * 9.6) / PUFFS)}s`, '--dx': `${f(2.4 + (i % 3) * 1.5)}cqw` },
+        when: 'moving',
+      });
+    }
+    if (windowLit && dark > 0.5) {
+      const r = roll('sparks');
+      for (let i = 0; i < 3; i++) {
+        const time = 4.5 + r() * 3.5;
+        bits.push({
+          id: `spark${i}`,
+          over: 'land',
+          box: [74.5, 126, 4, 4],
+          body: `<circle cx="76.5" cy="128" r="0.75" fill="${lamp}"/>`,
+          move: 'spark',
+          vars: { '--t': `${f(time)}s`, '--d': `${f(-r() * time)}s`, '--dx': `${f(1 + r() * 3.5)}cqw` },
+          when: 'moving',
+        });
+      }
+    }
   }
 
   // A fence and a washing line beside the cabin.
@@ -654,24 +777,33 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
   if (stay('laundry', 0.22, 2, daylight - 2, 5) !== null && sun.up && (has('laundry') || (!snow && inSeason(0.1, 0.5)))) {
     seen.push('laundry');
     const cloths = [v('snow'), v('pop'), v('lamp'), v('snow')];
-    land.push(
-      `<path d="M83 148Q98 153 113 147M113 147V158" fill="none" stroke="${blend(ink, 0.8, near)}" stroke-width="0.7" stroke-linecap="round"/>` +
-        cloths.map((c, i) => `<rect x="${86.5 + i * 6.2}" y="${f(149.8 + Math.sin((i + 0.6) * 0.9) * 1.1)}" width="${i % 2 ? 3.6 : 4.6}" height="${i % 2 ? 6 : 4.6}" rx="0.5" fill="${c}"/>`).join(''),
-    );
+    land.push(`<path d="M83 148Q98 153 113 147M113 147V158" fill="none" stroke="${blend(ink, 0.8, near)}" stroke-width="0.7" stroke-linecap="round"/>`);
+    cloths.forEach((color, i) => {
+      const [x, y, w, h] = [86.5 + i * 6.2, 149.8 + Math.sin((i + 0.6) * 0.9) * 1.1, i % 2 ? 3.6 : 4.6, i % 2 ? 6 : 4.6];
+      bits.push(rooted(`cloth${i}`, [x - 2, y - 1, w + 4, h + 3], x + w / 2, y, `<rect x="${f(x)}" y="${f(y)}" width="${w}" height="${h}" rx="0.5" fill="${color}"/>`, 6, 1.6));
+    });
   }
   if ((inSeason(0.52, 0.61) && !snow) || has('pumpkins')) {
     const pumpkin = (x: number, y: number, r: number) => `<ellipse cx="${x}" cy="${f(y - r * 0.8)}" rx="${r}" ry="${f(r * 0.8)}" fill="${dim(v('gold'), 0.45)}"/><path d="M${x} ${f(y - r * 1.6)}v-1.2" stroke="${ink}" stroke-width="0.7" stroke-linecap="round"/>`;
     land.push(pumpkin(88, 167, 2.9) + pumpkin(92.5, 168.5, 2.1) + pumpkin(47, 167.5, 2.4));
   }
 
-  // The two trees, a bench under them, and whoever's in the branches.
-  land.push(
-    `<path d="M257 173.5H269M257 169H269M258.5 169V177M267.5 169V177" fill="none" stroke="${blend(ink, 0.85, near)}" stroke-width="1.3" stroke-linecap="round"/>` +
-      tree(286, 176, 1, { ink, leaf, leaves, bloom: blossom ? dim(v('bloom'), 0.4) : null, snow: treeSnow, fruit: inSeason(0.4, 0.52) ? dim(v('gold'), 0.5) : null }) +
-      tree(314, 174, 0.72, { ink, leaf: blend(v('gold'), golden * 0.35, leaf), leaves: clamp(leaves * 1.15), bloom: blossom ? dim(v('bloom'), 0.4) : null, snow: treeSnow }),
-  );
+  // A bench, and the two trees beside it, swaying a little with whoever's in the branches.
+  land.push(`<path d="M257 173.5H269M257 169H269M258.5 169V177M267.5 169V177" fill="none" stroke="${blend(ink, 0.85, near)}" stroke-width="1.3" stroke-linecap="round"/>`);
   if (stay('owl', 0.22, daylight + 0.8, 24, 5) !== null && dark > 0.5) seen.push('owl');
-  if (seen.includes('owl')) land.push(place(277.5, 147.5, owl(blend(ink, 0.5, rust), lamp), 0.95));
+  const bloom = blossom ? dim(v('bloom'), 0.4) : null;
+  bits.push(
+    rooted(
+      'tree0',
+      [267, 127, 38, 52],
+      286,
+      176,
+      tree(286, 176, 1, { ink, leaf, leaves, bloom, snow: treeSnow, fruit: inSeason(0.4, 0.52) ? dim(v('gold'), 0.5) : null }) + (seen.includes('owl') ? place(277.5, 147.5, owl(blend(ink, 0.5, rust), lamp), 0.95) : ''),
+      1,
+      5.6,
+    ),
+    rooted('tree1', [300, 138, 28, 38], 314, 174, tree(314, 174, 0.72, { ink, leaf: blend(v('gold'), golden * 0.35, leaf), leaves: clamp(leaves * 1.15), bloom, snow: treeSnow }), 1.2, 4.8),
+  );
 
   // What's on the ground for the time of year.
   const groundRoll = rng('ground');
@@ -682,12 +814,11 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
     land.push(spots.slice(0, flowers).map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${f(1.6 + (i % 3) * 0.3)}" fill="${petals[i % 3]}"/>`).join(''));
     const tufts = inSeason(0.12, 0.6) ? 9 : inSeason(0.95, 0.12) ? 4 : 5;
     const blade = blend(lit('trail'), 0.45, near);
-    land.push(
-      `<g fill="none" stroke="${blade}" stroke-width="1.3" stroke-linecap="round">${spots
-        .slice(-tufts)
-        .map(([x, y]) => `<path d="M${x! + 6} ${y! + 4}q-1 -6 -4 -8M${x! + 6} ${y! + 4}q0 -7 1 -10M${x! + 6} ${y! + 4}q2 -5 5 -7"/>`)
-        .join('')}</g>`,
-    );
+    spots.slice(-tufts).forEach(([x, y], i) => {
+      const [footX, footY] = [x! + 6, y! + 4];
+      const body = `<path d="M${footX} ${footY}q-1 -6 -4 -8M${footX} ${footY}q0 -7 1 -10M${footX} ${footY}q2 -5 5 -7" fill="none" stroke="${blade}" stroke-width="1.3" stroke-linecap="round"/>`;
+      bits.push(rooted(`tuft${i}`, [footX - 7, footY - 12, 14, 13.5], footX, footY, body, 6, 3.3));
+    });
     // Mushrooms in autumn, and the first flowers at the end of winter.
     if (inSeason(0.45, 0.69)) {
       const cap = dim(rust, 0.5);
@@ -765,12 +896,21 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
     );
   }
 
-  // The nearest ground, darker, with grass standing up from it.
+  // The nearest ground, darker, with grass standing up from it and leaning in the breeze.
   const reeds = snow ? blend(ink, 0.25, front) : blend(ink, 0.45, near);
   land.push(
-    `<path d="M-20 212C10 200 44 198 74 206C90 210 100 218 108 240H-20Z M250 240C262 218 292 206 326 204C348 203 366 207 380 211V240Z" fill="${front}"/>` +
-      `<g fill="none" stroke="${reeds}" stroke-width="1.4" stroke-linecap="round"><path d="M14 207q-2 -9 -6 -13M14 207q0 -11 2 -15M14 207q3 -8 7 -10M52 203q-2 -8 -5 -11M52 203q1 -9 3 -13M300 209q-2 -9 -6 -12M300 209q0 -10 2 -14M300 209q3 -7 6 -9M342 206q-1 -8 -4 -11M342 206q2 -8 4 -11"/></g>`,
+    `<path d="M-20 212C10 200 44 198 74 206C90 210 100 218 108 240H-20Z M250 240C262 218 292 206 326 204C348 203 366 207 380 211V240Z" fill="${front}"/>`,
   );
+  const clumps: [x: number, y: number, blades: string][] = [
+    [14, 207, 'q-2 -9 -6 -13|q0 -11 2 -15|q3 -8 7 -10'],
+    [52, 203, 'q-2 -8 -5 -11|q1 -9 3 -13'],
+    [300, 209, 'q-2 -9 -6 -12|q0 -10 2 -14|q3 -7 6 -9'],
+    [342, 206, 'q-1 -8 -4 -11|q2 -8 4 -11'],
+  ];
+  clumps.forEach(([x, y, blades], i) => {
+    const body = `<path d="${blades.split('|').map((b) => `M${x} ${y}${b}`).join('')}" fill="none" stroke="${reeds}" stroke-width="1.4" stroke-linecap="round"/>`;
+    bits.push(rooted(`reeds${i}`, [x - 9, y - 17, 18, 18.5], x, y, body, 4.5, 3.8));
+  });
 
   // --- In front of everything: what falls, floats and flies close by.
   if (snowing) {
@@ -787,7 +927,7 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
         box: [x - 2.5, y - 2.5, 5, 5],
         body: `<circle cx="${f(x)}" cy="${f(y)}" r="${f(size)}" fill="${v('snow')}" opacity="${f(0.9 - dark * 0.3)}"/>`,
         move: 'fall',
-        vars: { '--t': `${f(time)}s`, '--y': f((y / HEIGHT) * 100), '--dx': `${f((r() - 0.5) * 7)}cqw`, '--d': `${f((-(y / HEIGHT + 0.04) / 1.08) * time)}s` },
+        vars: { '--t': `${f(time)}s`, '--y': f((y / HEIGHT) * 100), '--dx': `${f((r() - 0.15) * 8)}cqw`, '--d': `${f((-(y / HEIGHT + 0.04) / 1.08) * time)}s` },
       });
     }
   }
@@ -857,7 +997,7 @@ export function view(now: Date, { south = southern(), day = isoDate(planningDate
         `<path d="M${f(x)} ${f(y - 9)}L${f(x + 5.5)} ${f(y)}L${f(x)} ${f(y + 7)}Z" fill="${colors[0]}"/><path d="M${f(x)} ${f(y - 9)}L${f(x - 5.5)} ${f(y)}L${f(x)} ${f(y + 7)}Z" fill="${colors[1]}"/>` +
         `<path d="M${f(x)} ${f(y + 7)}q-3 3 0 6t0 6" fill="none" stroke="${colors[0]}" stroke-width="0.8" stroke-linecap="round"/>`,
       move: 'sway',
-      vars: { '--ox': `${f(((holdX - box[0]) / box[2]) * 100)}%`, '--oy': `${f(((holdY - box[1]) / box[3]) * 100)}%`, '--t': '4.5s' },
+      vars: { '--ox': `${f(((holdX - box[0]) / box[2]) * 100)}%`, '--oy': `${f(((holdY - box[1]) / box[3]) * 100)}%`, '--t': '20s' },
     });
   }
 
