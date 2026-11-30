@@ -185,6 +185,9 @@ export function ButtonGroup<T extends string | number>({
   // number makes the browser scale every corner of the button down to fit, squaring the inner ones
   // and making the shape jump as it animates.
   const round = size === 'sm' ? 20 : 24;
+  // Four across a phone leave no room for a check beside the label, so there the fill and the
+  // round shape alone say which is picked.
+  const check = options.length < 4;
   return (
     // With big text, a button's check goes above its label and the group takes a second row, so
     // nothing spills into the next button.
@@ -214,7 +217,7 @@ export function ButtonGroup<T extends string | number>({
               on ? 'bg-primary text-on-primary' : 'bg-surface-high text-on-surface'
             }`}
           >
-            {on ? <Check className="size-5" aria-hidden /> : o.icon}
+            {on && check ? <Check className="size-5" aria-hidden /> : o.icon}
             {o.label}
           </motion.button>
         );
