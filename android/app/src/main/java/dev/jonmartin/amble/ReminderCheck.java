@@ -84,6 +84,8 @@ public class ReminderCheck extends Worker {
     // As many as the app hands the phone (AHEAD in native.ts), well under Android's limit on alarms.
     private static final int AHEAD = 100;
     private static final int TIMEOUT_MS = 30_000;
+    // Cap expanded sync state reads so a corrupted or malicious gzip stream cannot exhaust memory.
+    private static final int MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
 
     public ReminderCheck(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -109,13 +111,22 @@ public class ReminderCheck extends Worker {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request);
     }
 
-    /** Stops checking and takes back every alarm it set. */
+    /** Stops checking, takes back every alarm it set, and clears stored server credentials. */
     static void stop(Context context) {
         WorkManager.getInstance(context).cancelUniqueWork(WORK);
         SharedPreferences prefs = prefs(context);
         prefs.edit().putBoolean(ON, false).apply();
         arm(context, prefs, new JSONObject());
-        prefs.edit().remove(MD5).remove(HANDED).apply();
+        prefs
+            .edit()
+            .remove(MD5)
+            .remove(HANDED)
+            .remove(SERVER_TOKEN)
+            .remove(SERVER)
+            .remove(FILE_ID)
+            .remove(EMAIL)
+            .remove(MEMBER_ID)
+            .apply();
     }
 
     @NonNull
@@ -143,10 +154,9 @@ public class ReminderCheck extends Worker {
             if (token == null) {
                 Log.i(TAG, "Google wants a sign-in first; the app asks next time it opens");
             } else {
-                String md5 = new JSONObject(text(get(context, token, DRIVE + Uri.encode(fileId) + "?fields=md5Checksum"))).optString("md5Checksum");
+                String md5 = new JSONObject(getText(context, token, DRIVE + Uri.encode(fileId) + "?fields=md5Checksum", false)).optString("md5Checksum");
                 if (md5.isEmpty() || !md5.equals(prefs.getString(MD5, null))) {
-                    InputStream file = new GZIPInputStream(get(context, token, DRIVE + Uri.encode(fileId) + "?alt=media"));
-                    JSONObject state = new JSONObject(text(file));
+                    JSONObject state = new JSONObject(getText(context, token, DRIVE + Uri.encode(fileId) + "?alt=media", true));
                     found = coming(state, memberId);
                     ReminderNotification.cleanupDelivered(context, openTimes(state, memberId));
                     prefs.edit().putString(MD5, md5).apply();
@@ -174,40 +184,54 @@ public class ReminderCheck extends Worker {
     /** The household from its own server, or null when it hasn't changed since the last check. */
     private static JSONObject fromServer(String server, String token, SharedPreferences prefs) throws IOException, JSONException {
         HttpURLConnection connection = (HttpURLConnection) new URL(server + "/sync/state").openConnection();
-        connection.setConnectTimeout(TIMEOUT_MS);
-        connection.setReadTimeout(TIMEOUT_MS);
-        connection.setRequestProperty("Authorization", "Bearer " + token);
-        String known = prefs.getString(MD5, null);
-        if (known != null) connection.setRequestProperty("If-None-Match", known);
-        int status = connection.getResponseCode();
-        if (status == 304) return null;
-        // Signed out there: the app asks the person to sign in again next time it opens.
-        if (status != 200) throw new IOException("The server said " + status);
-        JSONObject state = new JSONObject(text(new GZIPInputStream(connection.getInputStream())));
-        String etag = connection.getHeaderField("ETag");
-        if (etag != null) prefs.edit().putString(MD5, etag).apply();
-        return state;
+        try {
+            connection.setConnectTimeout(TIMEOUT_MS);
+            connection.setReadTimeout(TIMEOUT_MS);
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            String known = prefs.getString(MD5, null);
+            if (known != null) connection.setRequestProperty("If-None-Match", known);
+            int status = connection.getResponseCode();
+            if (status == 304) return null;
+            // Signed out there: the app asks the person to sign in again next time it opens.
+            if (status != 200) throw new IOException("The server said " + status);
+            JSONObject state = new JSONObject(text(new GZIPInputStream(connection.getInputStream())));
+            String etag = connection.getHeaderField("ETag");
+            if (etag != null) prefs.edit().putString(MD5, etag).apply();
+            return state;
+        } finally {
+            connection.disconnect();
+        }
     }
 
-    private static InputStream get(Context context, String token, String url) throws IOException {
+    private static String getText(Context context, String token, String url, boolean gzip) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(TIMEOUT_MS);
-        connection.setReadTimeout(TIMEOUT_MS);
-        connection.setRequestProperty("Authorization", "Bearer " + token);
-        int status = connection.getResponseCode();
-        if (status == 401) {
-            // Turned down: the next check asks for a fresh one.
-            Identity.getAuthorizationClient(context).clearToken(ClearTokenRequest.builder().setToken(token).build());
+        try {
+            connection.setConnectTimeout(TIMEOUT_MS);
+            connection.setReadTimeout(TIMEOUT_MS);
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            int status = connection.getResponseCode();
+            if (status == 401) {
+                // Turned down: the next check asks for a fresh one.
+                Identity.getAuthorizationClient(context).clearToken(ClearTokenRequest.builder().setToken(token).build());
+            }
+            if (status != 200) throw new IOException("Drive said " + status);
+            InputStream stream = connection.getInputStream();
+            return text(gzip ? new GZIPInputStream(stream) : stream);
+        } finally {
+            connection.disconnect();
         }
-        if (status != 200) throw new IOException("Drive said " + status);
-        return connection.getInputStream();
     }
 
     private static String text(InputStream in) throws IOException {
         try (InputStream stream = in) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[16384];
-            for (int n; (n = stream.read(buffer)) > 0; ) out.write(buffer, 0, n);
+            int total = 0;
+            for (int n; (n = stream.read(buffer)) > 0; ) {
+                total += n;
+                if (total > MAX_RESPONSE_BYTES) throw new IOException("Sync response exceeded " + MAX_RESPONSE_BYTES + " bytes");
+                out.write(buffer, 0, n);
+            }
             return out.toString(StandardCharsets.UTF_8.name());
         }
     }

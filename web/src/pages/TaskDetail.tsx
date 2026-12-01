@@ -25,6 +25,7 @@ import { ReminderField, ReminderSheet } from '../components/ReminderSheet.tsx';
 import { RepeatSheet } from '../components/RepeatSheet.tsx';
 import { TaskFiles } from '../components/TaskFiles.tsx';
 import { TripCard } from '../components/TripList.tsx';
+import { webLink } from '../../../shared/links.ts';
 import { describeRepeat, repeatOn } from '../../../shared/repeat.ts';
 import { BackButton, Checkbox, Chip, minutesLabel, ScrollRow, SectionTitle, titleAction } from '../components/ui.tsx';
 import type { Task, TimeOfDay } from '../lib/api.ts';
@@ -481,21 +482,34 @@ function Detail({ task }: { task: Task }) {
           <SectionTitle>Links</SectionTitle>
           <ul className="flex flex-col gap-1 rounded-[1.75rem] bg-surface-low p-2">
             <AnimatePresence initial={false}>
-              {task.links.map((l) => (
-                <motion.li key={l.id} {...ROW_MOTION} layoutDependency={task.links.length} className="flex items-center gap-1 rounded-2xl">
-                  {/* The icon and title are one link, a row tall enough to tap, tinting round when pressed. */}
-                  <a href={l.url} target="_blank" rel="noreferrer noopener" className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 text-primary">
-                    <LinkIcon className="size-5 shrink-0 text-on-surface-variant" aria-hidden />
-                    <span className="truncate">{l.title ?? l.url.replace(/^https?:\/\/(www\.)?/, '')}</span>
-                  </a>
-                  <a href={l.url} target="_blank" rel="noreferrer noopener" aria-label="Open" className="tap grid size-9 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high">
-                    <OpenInNew className="size-5" aria-hidden />
-                  </a>
-                  <button type="button" onClick={() => patch({ removeLinks: [l.id] })} aria-label="Remove link" className="grid size-9 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high">
-                    <Close className="size-5" aria-hidden />
-                  </button>
-                </motion.li>
-              ))}
+              {task.links.map((l) => {
+                const safeUrl = webLink(l.url);
+                const label = l.title ?? l.url.replace(/^https?:\/\/(www\.)?/, '');
+                return (
+                  <motion.li key={l.id} {...ROW_MOTION} layoutDependency={task.links.length} className="flex items-center gap-1 rounded-2xl">
+                    {/* The icon and title are one link, a row tall enough to tap, tinting round when pressed. */}
+                    {safeUrl ? (
+                      <a href={safeUrl} target="_blank" rel="noreferrer noopener" className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 text-primary">
+                        <LinkIcon className="size-5 shrink-0 text-on-surface-variant" aria-hidden />
+                        <span className="truncate">{label}</span>
+                      </a>
+                    ) : (
+                      <span className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 text-on-surface-variant">
+                        <LinkIcon className="size-5 shrink-0" aria-hidden />
+                        <span className="truncate">{label}</span>
+                      </span>
+                    )}
+                    {safeUrl && (
+                      <a href={safeUrl} target="_blank" rel="noreferrer noopener" aria-label="Open" className="tap grid size-9 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high">
+                        <OpenInNew className="size-5" aria-hidden />
+                      </a>
+                    )}
+                    <button type="button" onClick={() => patch({ removeLinks: [l.id] })} aria-label="Remove link" className="grid size-9 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high">
+                      <Close className="size-5" aria-hidden />
+                    </button>
+                  </motion.li>
+                );
+              })}
             </AnimatePresence>
             <motion.li layout="position" layoutDependency={task.links.length} transition={expressive.defaultSpatial}>
               <form

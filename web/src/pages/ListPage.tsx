@@ -13,6 +13,7 @@ import LinkIcon from '~icons/material-symbols/open-in-new-rounded';
 import RestartAlt from '~icons/material-symbols/restart-alt-rounded';
 import Store from '~icons/material-symbols/storefront-outline-rounded';
 import { guessAisle } from '../../../shared/aisles.ts';
+import { webLink } from '../../../shared/links.ts';
 import { listSections, listTemplate, tripTitle, weekFrom, type ListTemplate } from '../../../shared/templates.ts';
 import { GroupSheet } from '../components/GroupSheet.tsx';
 import { GroupIcon, tone } from '../components/icons.tsx';
@@ -119,19 +120,22 @@ function ItemRow({ item, template, showStore, onCheck, onOpen }: { item: ListIte
         >
           Change
         </button>
-        {item.url && (
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noreferrer noopener"
-            onClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            aria-label={`Open the link for ${item.name}`}
-            className="-mr-1 grid size-10 shrink-0 place-items-center rounded-full text-primary hover:bg-surface-high"
-          >
-            <LinkIcon className="size-5" aria-hidden />
-          </a>
-        )}
+        {(() => {
+          const safeUrl = webLink(item.url);
+          return safeUrl ? (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              aria-label={`Open the link for ${item.name}`}
+              className="-mr-1 grid size-10 shrink-0 place-items-center rounded-full text-primary hover:bg-surface-high"
+            >
+              <LinkIcon className="size-5" aria-hidden />
+            </a>
+          ) : null;
+        })()}
       </div>
     </motion.li>
   );

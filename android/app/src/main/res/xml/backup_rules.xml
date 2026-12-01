@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude server sign-in tokens, reminder state, and WebView OPFS storage (which holds local AI keys). -->
+    <exclude domain="sharedpref" path="amble-reminders.xml" />
+    <exclude domain="root" path="app_webview" />
+</full-backup-content>
