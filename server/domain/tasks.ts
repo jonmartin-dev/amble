@@ -141,8 +141,18 @@ export function listTasks(db: Db, me: Member, filter: TaskFilter = {}): TaskDeta
 function withDetails(db: Db, rows: Row[], viewerId: string): TaskDetail[] {
   const ids = rows.map((r) => r.task.id);
   if (ids.length === 0) return [];
-  const subs = db.select().from(subtasks).where(inArray(subtasks.taskId, ids)).orderBy(asc(subtasks.sortOrder)).all();
-  const links = db.select().from(taskLinks).where(inArray(taskLinks.taskId, ids)).orderBy(asc(taskLinks.createdAt)).all();
+  const subsByTask = new Map<string, { id: string; title: string; done: boolean }[]>();
+  for (const s of db.select().from(subtasks).where(inArray(subtasks.taskId, ids)).orderBy(asc(subtasks.sortOrder)).all()) {
+    let list = subsByTask.get(s.taskId);
+    if (!list) subsByTask.set(s.taskId, (list = []));
+    list.push({ id: s.id, title: s.title, done: s.done });
+  }
+  const linksByTask = new Map<string, { id: string; url: string; title: string | null }[]>();
+  for (const l of db.select().from(taskLinks).where(inArray(taskLinks.taskId, ids)).orderBy(asc(taskLinks.createdAt)).all()) {
+    let list = linksByTask.get(l.taskId);
+    if (!list) linksByTask.set(l.taskId, (list = []));
+    list.push({ id: l.id, url: l.url, title: l.title });
+  }
   const reminders = remindersFor(db, viewerId, ids);
   const files = attachmentsFor(db, ids);
   return rows.map(({ task, groupName, listName, listPrivateTo, assigneeName, createdByName, repeat, pausedUntil }) => ({
@@ -154,8 +164,8 @@ function withDetails(db: Db, rows: Row[], viewerId: string): TaskDetail[] {
     createdByName,
     repeat: task.seriesId ? repeat : null,
     pausedUntil: task.seriesId ? pausedUntil : null,
-    subtasks: subs.filter((s) => s.taskId === task.id).map(({ id, title, done }) => ({ id, title, done })),
-    links: links.filter((l) => l.taskId === task.id).map(({ id, url, title }) => ({ id, url, title })),
+    subtasks: subsByTask.get(task.id) ?? [],
+    links: linksByTask.get(task.id) ?? [],
     reminder: reminders.get(task.id) ?? null,
     files: files.get(task.id) ?? [],
   }));

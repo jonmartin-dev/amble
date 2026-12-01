@@ -34,13 +34,25 @@ export function repeatOn(r: Pick<Repeat, 'mode' | 'on'>): 'planned' | 'due' {
 
 // 2024-01-01 was a Monday, which lines ISO weekdays up with real dates for naming them.
 const mondayUtc = Date.UTC(2024, 0, 1, 12);
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function cachedFormatter(locale: string | undefined, key: string, options: Intl.DateTimeFormatOptions) {
+  const full = `${locale ?? ''}|${key}`;
+  let fmt = dateFormatters.get(full);
+  if (!fmt) {
+    if (dateFormatters.size > 64) dateFormatters.clear();
+    fmt = new Intl.DateTimeFormat(locale, options);
+    dateFormatters.set(full, fmt);
+  }
+  return fmt;
+}
 
 export function weekdayName(day: number, style: 'long' | 'short' = 'long', locale?: string) {
-  return new Date(mondayUtc + (day - 1) * 86_400_000).toLocaleDateString(locale, { weekday: style, timeZone: 'UTC' });
+  return cachedFormatter(locale, `w:${style}`, { weekday: style, timeZone: 'UTC' }).format(new Date(mondayUtc + (day - 1) * 86_400_000));
 }
 
 export function monthName(month: number, style: 'long' | 'short' = 'short', locale?: string) {
-  return new Date(Date.UTC(2024, month - 1, 15)).toLocaleDateString(locale, { month: style, timeZone: 'UTC' });
+  return cachedFormatter(locale, `m:${style}`, { month: style, timeZone: 'UTC' }).format(new Date(Date.UTC(2024, month - 1, 15)));
 }
 
 export function ordinal(n: number) {

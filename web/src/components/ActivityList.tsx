@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import Sparkle from '~icons/material-symbols/auto-awesome-outline-rounded';
 import type { ActivityEntry, HouseholdMember } from '../lib/api.ts';
-import { dayLabel, firstName, timeLabel } from '../lib/dates.ts';
+import { dayLabel, firstName, shortDateOf, timeLabel } from '../lib/dates.ts';
 import { Avatar } from './Avatar.tsx';
 
 interface Context {
@@ -159,7 +159,7 @@ export function ActivityRow({ entry, ctx, showTime = true }: { entry: ActivityEn
         </p>
         {note && <p className="mt-1.5 rounded-xl bg-surface-high px-3 py-1.5 text-sm text-on-surface-variant">"{note}"</p>}
         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-on-surface-variant">
-          {showTime ? timeLabel(day) : day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+          {showTime ? timeLabel(day) : shortDateOf(day)}
           {entry.count > 1 && <span>{entry.count} changes</span>}
           {viaAssistant[entry.via] && (
             <span className="flex items-center gap-1 text-primary">

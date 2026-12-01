@@ -28,6 +28,7 @@ import {
   removeAttachment,
   servedAs,
   setPreview,
+  sniffImage,
   tooBigMessage,
   type FileStore,
 } from './domain/files.ts';
@@ -123,12 +124,7 @@ const PREVIEW_TYPES = ['image/webp', 'image/jpeg', 'image/png'];
 const PREVIEW_MAX_BYTES = 3 * 1024 * 1024;
 
 /** What kind of image a preview is, from its first bytes. */
-export function imageType(bytes: Uint8Array) {
-  const ascii = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
-  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
-  if (bytes[0] === 0x89 && ascii(1, 4) === 'PNG') return 'image/png';
-  return 'image/jpeg';
-}
+export const imageType = sniffImage;
 
 /** Parses a JSON body, answering 400 with a readable message when it doesn't fit. */
 async function body<T extends z.ZodType>(c: Context<Env>, schema: T): Promise<z.output<T>> {
@@ -647,9 +643,18 @@ export function registerApi(
     if (!file) return gone(c);
     if (c.req.header('if-none-match') === `"${sha256}"`) return c.body(null, 304);
     const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
-    // A preview's type comes from its first bytes.
-    const type = typeof kind === 'function' ? kind(await file.bytes()) : kind;
-    return c.body(file.stream(), 200, {
+    // A preview's type comes from its first bytes: reuse the read buffer instead of reading twice.
+    let type: string;
+    let payload: ReadableStream<Uint8Array> | Uint8Array<ArrayBuffer>;
+    if (typeof kind === 'function') {
+      const data = await file.bytes();
+      type = kind(data);
+      payload = new Uint8Array(data);
+    } else {
+      type = kind;
+      payload = file.stream();
+    }
+    return c.body(payload, 200, {
       'Content-Type': type,
       'Content-Length': String(file.size),
       'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,

@@ -39,8 +39,16 @@ async function ask<T extends z.ZodType>(
   return output;
 }
 
-const clock = (iso: string, timeZone: string) =>
-  Temporal.Instant.from(iso).toZonedDateTimeISO(timeZone).toPlainTime().toLocaleString('en-US', { hour: 'numeric', minute: '2-digit' });
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+function clock(iso: string, timeZone: string) {
+  let fmt = clockFormatters.get(timeZone);
+  if (!fmt) {
+    if (clockFormatters.size > 64) clockFormatters.clear();
+    fmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
+    clockFormatters.set(timeZone, fmt);
+  }
+  return fmt.format(new Date(iso));
+}
 
 function eventLine(e: EventView, timeZone: string) {
   return e.allDay ? `all day: ${e.title ?? 'busy'}` : `${clock(e.start, timeZone)}-${clock(e.end, timeZone)} ${e.title ?? 'busy'}`;

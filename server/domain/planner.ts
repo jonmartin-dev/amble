@@ -53,6 +53,8 @@ function why(t: Pick<TaskDetail, 'dueDate' | 'mustDo'>, today: string): Why {
   return 'waiting';
 }
 
+const WEEKDAYS_LONG = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
 /** "Sat", or "Sat the 24th" when it's more than a week away. */
 function dayName(date: string, today: string) {
   const d = daysBetween(today, date);
@@ -60,7 +62,7 @@ function dayName(date: string, today: string) {
   if (d === 1) return 'tomorrow';
   if (d === -1) return 'yesterday';
   const day = Temporal.PlainDate.from(date);
-  const name = day.toLocaleString('en-US', { weekday: 'long' });
+  const name = WEEKDAYS_LONG[day.dayOfWeek]!;
   return Math.abs(d) < 7 ? name : `${name} the ${ordinal(day.day)}`;
 }
 
@@ -114,10 +116,14 @@ const dueBy = (t: Pick<TaskDetail, 'dueDate'>, today: string) => !!t.dueDate && 
  * but isn't due (a must-do, or what's waited longest) when nothing before it does, and isn't a
  * third quick one. On a day they said was rough, only must-dos and what's due today come up.
  */
-export function suggestForDay(db: Db, me: Member, { exclude = new Set<string>(), limit = SUGGESTIONS } = {}): Suggestion[] {
+export function suggestForDay(
+  db: Db,
+  me: Member,
+  { exclude = new Set<string>(), limit = SUGGESTIONS, loads, outlook }: { exclude?: Set<string>; limit?: number; loads?: DayLoad[]; outlook?: DayRecord['outlook'] } = {},
+): Suggestion[] {
   const today = planningDate(me);
-  const rough = outlooks(db, me.id, today, today).get(today) === 'rough';
-  const [todayLoad, ...ahead] = getLoad(db, me, me, today, addDays(today, 14));
+  const rough = (outlook !== undefined ? outlook : outlooks(db, me.id, today, today).get(today)) === 'rough';
+  const [todayLoad, ...ahead] = loads ?? getLoad(db, me, me, today, addDays(today, 14));
   let room = todayLoad!.capacityMinutes - todayLoad!.plannedMinutes;
   const left = backlogFor(db, me)
     .filter((t) => !exclude.has(t.id) && (!rough || t.mustDo || dueBy(t, today)))
@@ -227,25 +233,25 @@ function handedOver(db: Db, me: Member, today: string): HandedOver[] {
  * The day's suggestions, using reasons saved earlier (the model's, from the morning) where a task is
  * still suggested; anything new gets the built-in wording.
  */
-export function daySuggestions(db: Db, me: Member, record = dayRecord(db, me.id, planningDate(me))): Suggestion[] {
+export function daySuggestions(db: Db, me: Member, record = dayRecord(db, me.id, planningDate(me)), loads?: DayLoad[]): Suggestion[] {
   const saved = new Map((record.suggestions ?? []).map((s) => [s.taskId, s.reason]));
-  return suggestForDay(db, me, { exclude: new Set(record.dismissed) }).map((s) => ({ ...s, reason: saved.get(s.task.id) ?? s.reason }));
+  return suggestForDay(db, me, { exclude: new Set(record.dismissed), loads, outlook: record.outlook }).map((s) => ({ ...s, reason: saved.get(s.task.id) ?? s.reason }));
 }
 
 export function getBriefing(db: Db, me: Member): Briefing {
   const today = planningDate(me);
   const record = dayRecord(db, me.id, today);
-  const [load] = getLoad(db, me, me, today, today);
+  const loads = getLoad(db, me, me, today, addDays(today, 14));
   const planned = listTasks(db, me, { plannedOn: today, assignee: { memberId: me.id, includeShared: true } });
   return {
     date: today,
     seen: record.briefingSeenAt != null,
     greeting: greeting(me),
-    load: load!,
+    load: loads[0]!,
     events: listEvents(db, me, today, today),
     handedOver: handedOver(db, me, today),
     carriedOver: listTasks(db, me, { plannedBefore: today, assignee: { memberId: me.id, includeShared: true } }),
-    suggestions: daySuggestions(db, me, record),
+    suggestions: daySuggestions(db, me, record, loads),
     outlook: record.outlook,
     canWait: planned.filter((t) => !t.dueDate && !t.mustDo),
   };

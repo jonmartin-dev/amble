@@ -82,6 +82,14 @@ export function fileType(contentType: string | undefined, name: string) {
   return BY_EXTENSION[ext] ?? 'application/octet-stream';
 }
 
+/** What kind of image some bytes are (previews are WebP, PNG, or JPEG). */
+export function sniffImage(bytes: Uint8Array): 'image/webp' | 'image/png' | 'image/jpeg' {
+  const ascii = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
+  if (bytes.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+  if (bytes.length >= 4 && bytes[0] === 0x89 && ascii(1, 4) === 'PNG') return 'image/png';
+  return 'image/jpeg';
+}
+
 /** How to send a file back: shown in the browser for safe types, downloaded otherwise. */
 export function servedAs(mime: string): { type: string; inline: boolean } {
   if (INLINE.has(mime)) return { type: mime === 'text/plain' ? 'text/plain; charset=utf-8' : mime, inline: true };
@@ -124,7 +132,11 @@ export function attachmentsFor(db: Db, taskIds: string[]): Map<string, FileView[
     .where(and(inArray(attachments.taskId, taskIds), isNull(attachments.removedAt)))
     .orderBy(asc(attachments.createdAt))
     .all();
-  for (const a of rows) out.set(a.taskId, [...(out.get(a.taskId) ?? []), view(a)]);
+  for (const a of rows) {
+    let list = out.get(a.taskId);
+    if (!list) out.set(a.taskId, (list = []));
+    list.push(view(a));
+  }
   return out;
 }
 

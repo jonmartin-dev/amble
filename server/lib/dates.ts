@@ -20,8 +20,10 @@ export function daysBetween(from: string, to: string): number {
   return Temporal.PlainDate.from(from).until(Temporal.PlainDate.from(to), { largestUnit: 'days' }).days;
 }
 
+const WEEKDAYS_SHORT = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
 export function weekday(date: string): string {
-  return Temporal.PlainDate.from(date).toLocaleString('en-US', { weekday: 'short' });
+  return WEEKDAYS_SHORT[Temporal.PlainDate.from(date).dayOfWeek]!;
 }
 
 /** Every date from start to end, inclusive. */

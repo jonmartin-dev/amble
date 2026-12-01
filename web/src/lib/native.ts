@@ -11,6 +11,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import type { RichReminder } from '../../../shared/reminders.ts';
 import { loadRatio, loadWord } from '../components/ui.tsx';
 import { api, type Task, type Today, type UpcomingReminder } from './api.ts';
+import { longDate } from './dates.ts';
 import { deviceFetch } from './device.ts';
 import { stageGesture } from './morph.ts';
 import { motionChoices } from './motion-settings.ts';
@@ -490,7 +491,7 @@ export async function updateTodayWidget() {
   const date = new Date(y!, m! - 1, d!);
   await TodayWidget.update({
     validUntil: new Date(y!, m! - 1, d! + 1, DAY_CUTOFF_HOUR).getTime(),
-    date: date.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }),
+    date: longDate(date),
     load: loadWord(day.load),
     heavy: day.load.level === 'full' || day.load.level === 'over',
     percent: Math.round(loadRatio(day.load) * 100),

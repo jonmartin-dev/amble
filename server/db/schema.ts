@@ -134,28 +134,38 @@ export const tasks = sqliteTable(
     index('tasks_group_idx').on(t.groupId),
     index('tasks_assignee_idx').on(t.assigneeId),
     index('tasks_series_idx').on(t.seriesId),
+    index('tasks_completed_idx').on(t.completedById, t.completedAt),
+    index('tasks_list_idx').on(t.listId),
   ],
 );
 
-export const subtasks = sqliteTable('subtasks', {
-  id: id(),
-  taskId: text('task_id')
-    .notNull()
-    .references(() => tasks.id, { onDelete: 'cascade' }),
-  title: text('title').notNull(),
-  done: integer('done', { mode: 'boolean' }).notNull().default(false),
-  sortOrder: integer('sort_order').notNull().default(0),
-});
+export const subtasks = sqliteTable(
+  'subtasks',
+  {
+    id: id(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    done: integer('done', { mode: 'boolean' }).notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (t) => [index('subtasks_task_idx').on(t.taskId)],
+);
 
-export const taskLinks = sqliteTable('task_links', {
-  id: id(),
-  taskId: text('task_id')
-    .notNull()
-    .references(() => tasks.id, { onDelete: 'cascade' }),
-  url: text('url').notNull(),
-  title: text('title'),
-  createdAt: createdAt(),
-});
+export const taskLinks = sqliteTable(
+  'task_links',
+  {
+    id: id(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    title: text('title'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('task_links_task_idx').on(t.taskId)],
+);
 
 export const activity = sqliteTable(
   'activity',
@@ -170,7 +180,7 @@ export const activity = sqliteTable(
     detail: text('detail', { mode: 'json' }),
     createdAt: createdAt(),
   },
-  (t) => [index('activity_created_idx').on(t.createdAt)],
+  (t) => [index('activity_created_idx').on(t.createdAt), index('activity_task_idx').on(t.taskId)],
 );
 
 // Items on a `list` group (groceries, packing). Checked items stay as history for re-adding.
@@ -492,7 +502,7 @@ export const syncTombstones = sqliteTable(
     pk: text('pk').notNull(),
     hlc: text('hlc'),
   },
-  (t) => [primaryKey({ columns: [t.tbl, t.pk] })],
+  (t) => [primaryKey({ columns: [t.tbl, t.pk] }), index('sync_tombstones_hlc_idx').on(t.hlc)],
 );
 
 // Two rows that turned out to be the same thing (one person invited twice, say): the one that

@@ -84,6 +84,7 @@ export function savePhoneCalendars(db: Db, member: Member, list: PhoneCalendar[]
       .all()
       .map((c) => [c.calendarId, c]),
   );
+  let removed = 0;
   db.transaction(() => {
     for (const c of list) {
       const fields = { account: c.account?.slice(0, 200) ?? null, name: c.name.slice(0, 200) || 'Calendar', color: c.color, primary: c.primary };
@@ -92,10 +93,12 @@ export function savePhoneCalendars(db: Db, member: Member, list: PhoneCalendar[]
       else db.insert(calendars).values({ memberId: member.id, calendarId: c.id, counts: countsByDefault(c, email), ...fields }).run();
     }
     const kept = list.map((c) => c.id);
-    db.delete(calendars)
+    removed = db
+      .delete(calendars)
       .where(and(eq(calendars.memberId, member.id), kept.length ? notInArray(calendars.calendarId, kept) : undefined))
-      .run();
+      .run().changes;
   });
+  if (removed > 0) shareBusyDays(db, member);
   const counting = db
     .select({ calendarId: calendars.calendarId })
     .from(calendars)

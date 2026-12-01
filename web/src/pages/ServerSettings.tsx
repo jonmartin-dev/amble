@@ -10,13 +10,14 @@ import OpenInNew from '~icons/material-symbols/open-in-new-rounded';
 import { JoinCode } from '../components/JoinCode.tsx';
 import { ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { api, ApiError, displayEmail, type ServerSettings as Settings } from '../lib/api.ts';
+import { dateTimeLabel } from '../lib/dates.ts';
 import { useDriveSync } from '../lib/drive-sync.ts';
 import { useServerSettings } from '../lib/queries.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
 
 const quiet = 'rounded-full px-4 py-2.5 text-sm font-medium text-primary hover:bg-surface-high disabled:opacity-40';
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
+const when = (iso: string | null) => (iso ? dateTimeLabel(iso) : 'never');
 
 export function ServerSettingsPage() {
   const status = useDriveSync().status;

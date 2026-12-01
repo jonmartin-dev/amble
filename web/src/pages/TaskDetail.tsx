@@ -29,7 +29,7 @@ import { webLink } from '../../../shared/links.ts';
 import { describeRepeat, repeatOn } from '../../../shared/repeat.ts';
 import { BackButton, Checkbox, Chip, minutesLabel, ScrollRow, SectionTitle, titleAction } from '../components/ui.tsx';
 import type { Task, TimeOfDay } from '../lib/api.ts';
-import { dayLabel, firstName, todayIso } from '../lib/dates.ts';
+import { dayLabel, firstName, shortDateOf, todayIso } from '../lib/dates.ts';
 import { unfold } from '../lib/morph.ts';
 import { expressive } from '../lib/motion.ts';
 import { useTaskActions, type TaskPatch } from '../lib/mutations.ts';
@@ -612,7 +612,7 @@ function History({ task }: { task: Task }) {
     return (
       <p className="mt-6 px-1 text-sm text-on-surface-variant">
         Added {task.createdByName ? `by ${firstName(task.createdByName)} ` : ''}
-        {new Date(task.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+        {shortDateOf(task.createdAt)}
       </p>
     );
   }

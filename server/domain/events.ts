@@ -115,23 +115,28 @@ export interface DayBusy {
 
 /** Busy time from the events this copy has. */
 function busyFromEvents(db: Db, member: Pick<Member, 'id' | 'timezone'>, start: string, end: string): Map<string, DayBusy> {
-  const busy = rows(db, member, start, end).filter((r) => r.busy);
+  const busy = rows(db, member, start, end)
+    .filter((r) => r.busy)
+    .map((r) => ({ s: r.startAt.getTime(), e: r.endAt.getTime(), allDay: r.allDay }));
   const out = new Map<string, DayBusy>();
+  let first = 0;
   for (const date of dateRange(start, end)) {
     const dayFrom = midnight(date, member.timezone);
     const dayTo = midnight(addDays(date, 1), member.timezone);
     const winFrom = at(date, DAY_STARTS, member.timezone);
     const winTo = at(date, DAY_ENDS, member.timezone);
+    // Advance past events that have already ended before this day begins; busy is sorted by startAt.
+    while (first < busy.length && busy[first]!.e <= dayFrom) first++;
     const spans: [number, number][] = [];
     let events = 0;
-    for (const r of busy) {
-      const s = r.startAt.getTime();
-      const e = r.endAt.getTime();
-      if (!(s < dayTo && e > dayFrom)) continue;
+    for (let i = first; i < busy.length; i++) {
+      const r = busy[i]!;
+      if (r.s >= dayTo) break;
+      if (r.e <= dayFrom) continue;
       events++;
       // An all-day event marked busy (a trip, a day out of office) fills the day.
-      const from = r.allDay ? winFrom : Math.max(s, winFrom);
-      const to = r.allDay ? winTo : Math.min(e, winTo);
+      const from = r.allDay ? winFrom : Math.max(r.s, winFrom);
+      const to = r.allDay ? winTo : Math.min(r.e, winTo);
       if (to > from) spans.push([from, to]);
     }
     spans.sort((a, b) => a[0] - b[0]);
@@ -162,11 +167,12 @@ function busyFromHousehold(db: Db, memberId: string, start: string, end: string)
 }
 
 /**
- * How much of each day between two dates someone's calendar takes up: from their events on the
- * phone that reads them, or from what that phone shared everywhere else.
+ * How much of each day between two dates someone's calendar takes up: read from the precomputed
+ * busy_days rows that savePhoneEvents / setCalendarCounts keep in step on the phone and sync to the
+ * rest of the household.
  */
 export function busyByDay(db: Db, member: Pick<Member, 'id' | 'timezone'>, start: string, end: string): Map<string, DayBusy> {
-  return hasCalendar(db, member.id) ? busyFromEvents(db, member, start, end) : busyFromHousehold(db, member.id, start, end);
+  return busyFromHousehold(db, member.id, start, end);
 }
 
 /**
@@ -205,18 +211,28 @@ function median(values: number[]) {
   return sorted.length % 2 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
 }
 
+/** Computes each weekday's usual busy minutes from an already-loaded busy map covering the past 8 weeks. */
+export function usualFromBusy(days: Map<string, DayBusy>, today: string): Map<number, number> {
+  const from = addDays(today, -USUAL_WEEKS * 7);
+  const end = addDays(today, -1);
+  const byWeekday = new Map<number, number[]>();
+  for (const [date, { minutes }] of days) {
+    if (date < from || date > end) continue;
+    const dow = Temporal.PlainDate.from(date).dayOfWeek;
+    let list = byWeekday.get(dow);
+    if (!list) byWeekday.set(dow, (list = []));
+    list.push(minutes);
+  }
+  return new Map([1, 2, 3, 4, 5, 6, 7].map((dow) => [dow, median(byWeekday.get(dow) ?? [])]));
+}
+
 /**
  * A usual amount of busy time for each ISO weekday (1 is Monday): the median of the weeks before
  * `today`. A standing work schedule is usual; a dentist appointment on top of it is not.
  */
 export function usualBusy(db: Db, member: Pick<Member, 'id' | 'timezone'>, today: string): Map<number, number> {
   const days = busyByDay(db, member, addDays(today, -USUAL_WEEKS * 7), addDays(today, -1));
-  const byWeekday = new Map<number, number[]>();
-  for (const [date, { minutes }] of days) {
-    const dow = Temporal.PlainDate.from(date).dayOfWeek;
-    byWeekday.set(dow, [...(byWeekday.get(dow) ?? []), minutes]);
-  }
-  return new Map([1, 2, 3, 4, 5, 6, 7].map((dow) => [dow, median(byWeekday.get(dow) ?? [])]));
+  return usualFromBusy(days, today);
 }
 
 /** Whether this copy reads any calendar counting toward this person's load (their phone does). */

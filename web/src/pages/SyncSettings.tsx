@@ -13,6 +13,7 @@ import { CopySection } from '../components/CopySection.tsx';
 import { ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { isAllowedEndpointUrl } from '../../../shared/links.ts';
 import { api, ApiError, displayEmail, servedBy } from '../lib/api.ts';
+import { dateTimeLabel } from '../lib/dates.ts';
 import { joinHousehold, refreshStatus, syncNow, useDriveSync, type DriveSyncStatus } from '../lib/drive-sync.ts';
 import { forgetRefreshToken, forgetToken, googleConfigured, resumeAfterGoogle, syncToken, tokenFromTap } from '../lib/google.ts';
 import { refreshViews } from '../lib/mutations.ts';
@@ -32,6 +33,8 @@ interface Person {
 const button = 'rounded-full bg-primary px-5 py-3 font-medium text-on-primary transition-opacity disabled:opacity-40';
 const quiet = 'rounded-full px-4 py-2.5 text-sm font-medium text-primary hover:bg-surface-high disabled:opacity-40';
 
+const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+
 function syncedLabel(s: DriveSyncStatus, syncing: boolean, needsGoogle: boolean) {
   if (syncing) return 'Syncing…';
   if (needsGoogle) return 'Paused until you sign in to Google again';
@@ -40,8 +43,7 @@ function syncedLabel(s: DriveSyncStatus, syncing: boolean, needsGoogle: boolean)
   if (!s.syncedAt) return 'Not synced yet';
   const minutes = Math.round((Date.now() - new Date(s.syncedAt).getTime()) / 60_000);
   if (minutes < 1) return 'Up to date';
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-  return minutes < 60 ? `Synced ${rtf.format(-minutes, 'minute')}` : `Synced ${rtf.format(-Math.round(minutes / 60), 'hour')}`;
+  return minutes < 60 ? `Synced ${relativeTime.format(-minutes, 'minute')}` : `Synced ${relativeTime.format(-Math.round(minutes / 60), 'hour')}`;
 }
 
 export function SyncSettings() {
@@ -275,7 +277,7 @@ export function SyncSettings() {
                 offered the move in Settings, Sync and backup, with a tap. Once everyone’s here, stop.
               </p>
               <p className="text-sm text-on-surface-variant">
-                {status.bridge.error ?? (status.bridge.syncedAt ? `Last kept in step ${new Date(status.bridge.syncedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : 'Not kept in step yet')}
+                {status.bridge.error ?? (status.bridge.syncedAt ? `Last kept in step ${dateTimeLabel(status.bridge.syncedAt)}` : 'Not kept in step yet')}
               </p>
               <button type="button" disabled={busy} onClick={() => void stopBridge()} className={quiet}>
                 Stop keeping Google Drive in step

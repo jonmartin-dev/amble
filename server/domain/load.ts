@@ -3,7 +3,7 @@ import { loadLevel as sharedLoadLevel, type LoadLevel } from '../../shared/load.
 import type { Db } from '../db/index.ts';
 import { activity, dayRecords, tasks, type DayRecord, type Member } from '../db/schema.ts';
 import { addDays, dateOf, dateRange, daysBetween, planningDate, planningDayStart, weekday } from '../lib/dates.ts';
-import { busyByDay, usualBusy, WAKING_MINUTES } from './events.ts';
+import { busyByDay, usualFromBusy, WAKING_MINUTES } from './events.ts';
 import { DomainError } from './household.ts';
 import { listTasks } from './tasks.ts';
 
@@ -106,24 +106,15 @@ function percentile(values: number[], p: number) {
   return sorted[lo]! + (sorted[Math.ceil(i)]! - sorted[lo]!) * (i - lo);
 }
 
-/**
- * Capacity per weekday learned from what this member actually finished over recent weeks. A
- * day counts once they used Amble at all; its sample is the minutes they finished (estimates,
- * or 30 for unestimated tasks). A good day's worth, the 75th percentile, is the target, blended
- * with the default until there are enough samples to trust it.
- */
-export function learnedCapacity(db: Db, member: Member, today = planningDate(member)): LearnedDay[] {
+function learnedWithUsual(db: Db, member: Member, today: string): { learned: LearnedDay[]; usual: Map<number, number> } {
   const start = addDays(today, -LEARN_WEEKS * 7);
+  const yesterday = addDays(today, -1);
   // A day with more on the calendar than usual left less room for tasks, so what got done counts
   // as if it had been an ordinary day (scaled up, at most double); a lighter one, the other way.
-  const busy = busyByDay(db, member, start, addDays(today, -1));
-  const usual = usualBusy(db, member, today);
-  const scale = (day: string) => {
-    const share = freeShare(busy.get(day)?.minutes ?? 0, usual.get(Temporal.PlainDate.from(day).dayOfWeek) ?? 0);
-    return Math.min(Math.max(share > 0 ? 1 / share : 2, 0.5), 2);
-  };
+  const busy = busyByDay(db, member, start, yesterday);
+  const usual = usualFromBusy(busy, today);
   // A day they said was rough or lighter than usual says nothing about an ordinary one.
-  const unusual = outlooks(db, member.id, start, addDays(today, -1));
+  const unusual = outlooks(db, member.id, start, yesterday);
   const from = planningDayStart(member, start);
   const until = planningDayStart(member, today);
   const active = new Set(
@@ -144,10 +135,18 @@ export function learnedCapacity(db: Db, member: Member, today = planningDate(mem
     active.add(day);
     finished.set(day, (finished.get(day) ?? 0) + (t.minutes ?? DEFAULT_ESTIMATE_MINUTES));
   }
-  return [1, 2, 3, 4, 5, 6, 7].map((dow) => {
-    const samples = [...active]
-      .filter((d) => Temporal.PlainDate.from(d).dayOfWeek === dow && !unusual.has(d))
-      .map((d) => (finished.get(d) ?? 0) * scale(d));
+  const byDow = new Map<number, number[]>();
+  for (const day of active) {
+    if (unusual.has(day)) continue;
+    const dow = Temporal.PlainDate.from(day).dayOfWeek;
+    const share = freeShare(busy.get(day)?.minutes ?? 0, usual.get(dow) ?? 0);
+    const scale = Math.min(Math.max(share > 0 ? 1 / share : 2, 0.5), 2);
+    let list = byDow.get(dow);
+    if (!list) byDow.set(dow, (list = []));
+    list.push((finished.get(day) ?? 0) * scale);
+  }
+  const learned = [1, 2, 3, 4, 5, 6, 7].map((dow) => {
+    const samples = byDow.get(dow) ?? [];
     const base = defaultCapacity(dow, member);
     if (samples.length === 0) return { weekday: dow, minutes: base, samples: 0, confidence: 0 };
     const confidence = Math.min(samples.length / FULL_WEIGHT_SAMPLES, 1);
@@ -156,6 +155,17 @@ export function learnedCapacity(db: Db, member: Member, today = planningDate(mem
     const minutes = Math.min(Math.round(blended / 15) * 15, MAX_CAPACITY_MINUTES);
     return { weekday: dow, minutes, samples: samples.length, confidence: Math.round(confidence * 100) / 100 };
   });
+  return { learned, usual };
+}
+
+/**
+ * Capacity per weekday learned from what this member actually finished over recent weeks. A
+ * day counts once they used Amble at all; its sample is the minutes they finished (estimates,
+ * or 30 for unestimated tasks). A good day's worth, the 75th percentile, is the target, blended
+ * with the default until there are enough samples to trust it.
+ */
+export function learnedCapacity(db: Db, member: Member, today = planningDate(member)): LearnedDay[] {
+  return learnedWithUsual(db, member, today).learned;
 }
 
 /**
@@ -195,26 +205,42 @@ export function getLoad(db: Db, me: Member, forMember: Member, start: string, en
     plannedTo: end,
     assignee: { memberId: forMember.id, includeShared: true },
   });
-  const learned = learnedCapacity(db, forMember);
+  const byDate = new Map<string, typeof planned>();
+  for (const t of planned) {
+    if (!t.plannedDate) continue;
+    let list = byDate.get(t.plannedDate);
+    if (!list) byDate.set(t.plannedDate, (list = []));
+    list.push(t);
+  }
+  const { learned, usual } = learnedWithUsual(db, forMember, planningDate(forMember));
+  const learnedByDow = new Map(learned.map((d) => [d.weekday, d.minutes]));
   const busy = busyByDay(db, forMember, start, end);
-  const usual = usualBusy(db, forMember, planningDate(forMember));
   // Everyone sees how a day they said was rough or lighter changes its room, never what they said.
   const said = outlooks(db, forMember.id, start, end);
   const fullAt = DAY_FILL[forMember.dayFill].full;
   return dateRange(start, end).map((date) => {
-    const day = planned.filter((t) => t.plannedDate === date);
-    const minutes = day.reduce((sum, t) => sum + (t.estimateMinutes ?? DEFAULT_ESTIMATE_MINUTES), 0);
-    const base = capacityFor(date, forMember, learned);
+    const day = byDate.get(date) ?? [];
+    let minutes = 0;
+    let mustDo = 0;
+    let guessed = 0;
+    for (const t of day) {
+      minutes += t.estimateMinutes ?? DEFAULT_ESTIMATE_MINUTES;
+      if (t.mustDo) mustDo++;
+      if (t.estimateMinutes == null) guessed++;
+    }
+    const dow = Temporal.PlainDate.from(date).dayOfWeek;
+    const pinned = forMember.capacity?.[String(dow)];
+    const base = pinned ?? learnedByDow.get(dow) ?? defaultCapacity(dow, forMember);
     const cal = busy.get(date) ?? { minutes: 0, events: 0 };
-    const usualMinutes = usual.get(Temporal.PlainDate.from(date).dayOfWeek) ?? 0;
+    const usualMinutes = usual.get(dow) ?? 0;
     const capacity = roomAfterEvents(base, cal.minutes, usualMinutes, said.get(date));
     return {
       date,
       weekday: weekday(date),
       tasks: day.length,
-      mustDo: day.filter((t) => t.mustDo).length,
+      mustDo,
       plannedMinutes: minutes,
-      guessed: day.filter((t) => t.estimateMinutes == null).length,
+      guessed,
       capacityMinutes: capacity,
       baseCapacityMinutes: base,
       eventMinutes: cal.minutes,

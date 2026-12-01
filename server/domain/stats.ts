@@ -1,7 +1,7 @@
-import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/index.ts';
 import { groups, tasks, type Member } from '../db/schema.ts';
-import { addDays, daysBetween, dateOf, planningDate, type Clock } from '../lib/dates.ts';
+import { addDays, daysBetween, dateOf, planningDate, planningDayStart, type Clock } from '../lib/dates.ts';
 import { listMembers } from './household.ts';
 
 export type TimeOfDayBucket = 'morning' | 'afternoon' | 'evening' | 'night';
@@ -68,11 +68,14 @@ export function getStats(db: Db, me: Member, opts: { weeks?: number; weekStart?:
   const clocks = new Map<string, Clock>(household.map((m) => [m.id, m]));
   const clockOf = (id: string | null) => (id && clocks.get(id)) || me;
 
+  // When records are off, only tasks finished inside the charted window (with a 1-day buffer for
+  // timezone and cutoff differences across members) are needed.
+  const doneSince = me.showStreaks ? undefined : planningDayStart(me, addDays(windowStart, -1));
   const done = db
     .select({ id: tasks.id, title: tasks.title, completedAt: tasks.completedAt, completedById: tasks.completedById, createdAt: tasks.createdAt })
     .from(tasks)
     .leftJoin(groups, eq(tasks.groupId, groups.id))
-    .where(and(eq(tasks.status, 'done'), isNotNull(tasks.completedAt), visibleTo(me.id)))
+    .where(and(eq(tasks.status, 'done'), isNotNull(tasks.completedAt), doneSince ? gte(tasks.completedAt, doneSince) : undefined, visibleTo(me.id)))
     .all()
     .map((t) => ({ ...t, day: dateOf(clockOf(t.completedById), t.completedAt!) }));
 
@@ -121,8 +124,9 @@ function estimates(db: Db, me: Member, today: string): Stats['estimates'] {
   const mid = ratios.length ? (ratios.length % 2 ? ratios[(ratios.length - 1) / 2]! : (ratios[ratios.length / 2 - 1]! + ratios[ratios.length / 2]!) / 2) : null;
   const thisMonth = Temporal.PlainDate.from(today).toPlainYearMonth();
   const months = Array.from({ length: 6 }, (_, i) => ({ month: thisMonth.subtract({ months: 5 - i }).toString(), made: 0, kept: 0 }));
+  const byMonth = new Map(months.map((m) => [m.month, m]));
   for (const r of judged) {
-    const m = months.find((x) => x.month === dateOf(me, r.createdAt).slice(0, 7));
+    const m = byMonth.get(dateOf(me, r.createdAt).slice(0, 7));
     if (!m) continue;
     m.made++;
     if (r.minutes === r.ai) m.kept++;

@@ -6,7 +6,7 @@ import { listSections, listTemplate, LIST_TEMPLATES } from '../../shared/templat
 import { config } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { attachments, groups, listItems, sessions, tasks, type Group, type ListItem, type Member } from '../db/schema.ts';
-import type { FileStore } from '../domain/files.ts';
+import { sniffImage, type FileStore } from '../domain/files.ts';
 import { createFileStore } from '../lib/disk-files.ts';
 import {
   createGroup,
@@ -757,13 +757,6 @@ How it fits together:
 /** A moment as the person's local date and time: "2026-10-16T18:00". */
 const localDateTime = (at: Date, timeZone: string) =>
   Temporal.Instant.fromEpochMilliseconds(at.getTime()).toZonedDateTimeISO(timeZone).toPlainDateTime().toString({ smallestUnit: 'minute' });
-
-/** What kind of image some bytes are: the app's smaller copies are WebP, or JPEG from Safari. */
-function sniffImage(data: Buffer) {
-  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  if (data[0] === 0x89 && data.toString('ascii', 1, 4) === 'PNG') return 'image/png';
-  return 'image/jpeg';
-}
 
 /** Drops null, undefined and empty values so results stay short. */
 function compact<T extends Record<string, unknown>>(obj: T): Partial<T> {

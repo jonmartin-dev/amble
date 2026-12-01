@@ -416,10 +416,12 @@ export function toProposals(output: Output, refs: Refs, me: Member, today: strin
  * an answer still being written. Whatever comes before the JSON (thinking, a code fence) is passed
  * over; nothing is read while a model is still thinking aloud.
  */
-export function itemsSoFar(text: string): unknown[] {
-  const s = text.replace(/<think>[\s\S]*?<\/think>/g, '');
-  if (s.includes('<think>')) return [];
-  const items: unknown[] = [];
+/** Incremental parser for completed entries inside the top-level `"items": [...]` array of streamed JSON. */
+function createItemScanner() {
+  let raw = '';
+  let scanned = 0;
+  let started = false;
+  let inThink = false;
   let depth = 0;
   let inString = false;
   let escaped = false;
@@ -429,36 +431,75 @@ export function itemsSoFar(text: string): unknown[] {
   // Depth 1 is the answer, 2 the items list, 3 one item.
   let inItems = false;
   let itemStart = -1;
-  for (let i = Math.max(0, s.indexOf('{')); i < s.length; i++) {
-    const ch = s[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') {
-        inString = false;
-        lastString = s.slice(stringStart + 1, i);
-      }
-    } else if (ch === '"') {
-      inString = true;
-      stringStart = i;
-    } else if (ch === ':' && depth === 1) key = lastString;
-    else if (ch === '{' || ch === '[') {
-      depth++;
-      if (depth === 2 && ch === '[' && key === 'items') inItems = true;
-      else if (depth === 3 && inItems && ch === '{') itemStart = i;
-    } else if (ch === '}' || ch === ']') {
-      if (depth === 3 && itemStart >= 0) {
-        try {
-          items.push(JSON.parse(s.slice(itemStart, i + 1)));
-        } catch {
-          // Not an item after all; the full answer is checked at the end anyway.
+
+  return (piece: string): unknown[] => {
+    raw += piece;
+    const found: unknown[] = [];
+    while (scanned < raw.length) {
+      if (inThink) {
+        const end = raw.indexOf('</think>', scanned);
+        if (end < 0) {
+          // Keep the last 7 chars in case "</think>" is split across chunks.
+          scanned = Math.max(scanned, raw.length - 7);
+          break;
         }
-        itemStart = -1;
-      } else if (depth === 2) inItems = false;
-      depth--;
+        scanned = end + '</think>'.length;
+        inThink = false;
+        continue;
+      }
+      if (!inString && raw[scanned] === '<') {
+        if (raw.startsWith('<think>', scanned)) {
+          inThink = true;
+          scanned += '<think>'.length;
+          continue;
+        }
+        // Wait if a partial "<think>" prefix sits at the end of the chunk.
+        const tail = raw.slice(scanned);
+        if (tail.length < '<think>'.length && '<think>'.startsWith(tail)) break;
+      }
+      const ch = raw[scanned]!;
+      if (!started) {
+        if (ch === '{') started = true;
+        else {
+          scanned++;
+          continue;
+        }
+      }
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') {
+          inString = false;
+          lastString = raw.slice(stringStart + 1, scanned);
+        }
+      } else if (ch === '"') {
+        inString = true;
+        stringStart = scanned;
+      } else if (ch === ':' && depth === 1) key = lastString;
+      else if (ch === '{' || ch === '[') {
+        depth++;
+        if (depth === 2 && ch === '[' && key === 'items') inItems = true;
+        else if (depth === 3 && inItems && ch === '{') itemStart = scanned;
+      } else if (ch === '}' || ch === ']') {
+        if (depth === 3 && itemStart >= 0) {
+          try {
+            found.push(JSON.parse(raw.slice(itemStart, scanned + 1)));
+          } catch {
+            // Not an item after all; the full answer is checked at the end anyway.
+          }
+          itemStart = -1;
+        } else if (depth === 2) inItems = false;
+        depth--;
+      }
+      scanned++;
     }
-  }
-  return items;
+    return found;
+  };
+}
+
+/** Parses every completed item from a partial JSON answer (skips any <think>...</think> blocks). */
+export function itemsSoFar(text: string): unknown[] {
+  return createItemScanner()(text);
 }
 
 /**
@@ -466,18 +507,16 @@ export function itemsSoFar(text: string): unknown[] {
  * written it: the same proposals, in the same order, that the whole answer makes at the end.
  */
 function proposalsAsWritten(refs: Refs, me: Member, today: string, onProposal: (p: Proposal) => void) {
-  let text = '';
-  let sent = 0;
+  const scan = createItemScanner();
   return (piece: string) => {
-    text += piece;
-    // An item can only have ended where a brace or bracket closes.
-    if (!/[}\]]/.test(piece)) return;
-    const items = itemsSoFar(text).flatMap((i) => {
+    const rawItems = scan(piece);
+    if (rawItems.length === 0) return;
+    const items = rawItems.flatMap((i) => {
       const parsed = Item.safeParse(i);
       return parsed.success ? [parsed.data] : [];
     });
-    const proposals = toProposals({ items, unclear: '' }, refs, me, today);
-    for (; sent < proposals.length; sent++) onProposal(proposals[sent]!);
+    if (items.length === 0) return;
+    for (const proposal of toProposals({ items, unclear: '' }, refs, me, today)) onProposal(proposal);
   };
 }
 

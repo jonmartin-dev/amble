@@ -124,6 +124,14 @@ export function shortDate(iso: string) {
   return format(parse(iso), { month: 'short', day: 'numeric' });
 }
 
+export function shortDateOf(at: string | Date) {
+  return format(at instanceof Date ? at : new Date(at), { month: 'short', day: 'numeric' });
+}
+
+export function dateTimeLabel(at: string | Date) {
+  return format(at instanceof Date ? at : new Date(at), { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 export function fullDate(iso: string) {
   return format(parse(iso), { weekday: 'long', month: 'long', day: 'numeric' });
 }

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { qrPath } from '../../../shared/qr.ts';
 import { api, ApiError } from '../lib/api.ts';
+import { timeLabel } from '../lib/dates.ts';
 
 interface Made {
   code: string;
@@ -43,7 +44,7 @@ export function JoinCode({ url, admin }: { url: string; admin: boolean }) {
     }
   };
 
-  const until = made ? new Date(made.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+  const until = made ? timeLabel(made.expiresAt) : '';
   const primary = 'rounded-full bg-primary px-5 py-2.5 text-sm font-medium text-on-primary disabled:opacity-40';
   const tonal = 'rounded-full bg-secondary-container px-5 py-2.5 text-sm font-medium text-on-secondary-container disabled:opacity-40';
 
