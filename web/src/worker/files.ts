@@ -86,6 +86,11 @@ export async function createOpfsFiles(folder = 'files'): Promise<FileStore> {
       return { size: file.size, stream: () => file.stream(), bytes: async () => new Uint8Array(await file.arrayBuffer()) };
     },
 
+    async remove(sha256) {
+      if (!/^[0-9a-f]{64}$/.test(sha256)) return;
+      await dir.removeEntry(sha256).catch(() => {});
+    },
+
     async sweep(used, strayAfterMs, now) {
       let deleted = 0;
       for await (const [name, entry] of (dir as unknown as AsyncIterable<[string, FileSystemHandle]>)) {

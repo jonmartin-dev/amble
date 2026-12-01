@@ -140,8 +140,37 @@ export async function resolveClient(db: Db, config: Config, clientId: string, fe
       headers: { accept: 'application/json' },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    if (text.length > METADATA_MAX_BYTES) throw new Error('document too large');
+    if (Number(res.headers.get('content-length')) > METADATA_MAX_BYTES) throw new Error('document too large');
+    let text: string;
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > METADATA_MAX_BYTES) {
+            await reader.cancel();
+            throw new Error('document too large');
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const combined = new Uint8Array(total);
+      let at = 0;
+      for (const c of chunks) {
+        combined.set(c, at);
+        at += c.byteLength;
+      }
+      text = new TextDecoder().decode(combined);
+    } else {
+      text = await res.text();
+      if (text.length > METADATA_MAX_BYTES) throw new Error('document too large');
+    }
     doc = JSON.parse(text) as MetadataDocument;
   } catch (err) {
     if (cached) return cached;

@@ -10,6 +10,7 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { aiModel, aiModelName, aiProvider, type AiEffort, type AiProviderId } from '../../shared/ai.ts';
+import { isAllowedEndpointUrl } from '../../shared/links.ts';
 import { isLines, readLines } from '../../shared/lines.ts';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
@@ -185,9 +186,12 @@ export function createAi(
   // The household's, as the last round of sync left it: read every time, since a round can change it.
   const household = (): AiSetup | null => {
     const saved = db?.select().from(householdSettings).where(eq(householdSettings.key, 'ai')).get()?.value as AiSettings | undefined;
-    // From another device's Amble, so only a shape this one knows.
-    if (!saved || !aiProvider(saved.provider) || !saved.model) return null;
-    return { ...saved, source: 'household' };
+    // From another device's Amble, so only a shape and endpoint this one trusts.
+    const preset = saved ? aiProvider(saved.provider) : undefined;
+    if (!saved || !preset || !saved.model) return null;
+    const baseUrl = saved.provider === 'custom' ? saved.baseUrl.replace(/\/+$/, '') : preset.baseUrl;
+    if (saved.provider === 'custom' && !isAllowedEndpointUrl(baseUrl)) return null;
+    return { ...saved, baseUrl, source: 'household' };
   };
 
   const ai: Ai = {
@@ -246,7 +250,7 @@ export function createAi(
 export function adoptHouseholdAi(ai: Ai) {
   const household = ai.household();
   if (!household) return false;
-  if (!ai.own()) {
+  if (!ai.own() && (household.provider !== 'custom' || isAllowedEndpointUrl(household.baseUrl))) {
     const { source: _, ...settings } = household;
     ai.save(settings);
   }

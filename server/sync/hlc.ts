@@ -5,6 +5,15 @@
 const MS_WIDTH = 9;
 const COUNTER_WIDTH = 4;
 export const SITE_LENGTH = 8;
+/** Largest millisecond value that fits in MS_WIDTH base-36 digits without breaking string order. */
+export const MAX_MS = 36 ** MS_WIDTH - 1;
+/** Incoming readings further ahead of wall time than this are refused so a bad clock can't poison sync. */
+export const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
+export const HLC_RE = /^[0-9a-z]{9}\.[0-9a-z]{4}\.[0-9a-z]{8}$/;
+
+export function isValidHlc(hlc: string): boolean {
+  return HLC_RE.test(hlc);
+}
 
 export function newSite(): string {
   let site = '';
@@ -34,9 +43,14 @@ export class Clock {
     this.now = now;
   }
 
+  /** Furthest future timestamp accepted from another device, relative to this clock's wall time. */
+  maxAcceptableMs(): number {
+    return Math.min(MAX_MS, Math.max(this.ms, this.now()) + MAX_FUTURE_SKEW_MS);
+  }
+
   /** A new reading, later than every one before it. */
   tick(): string {
-    const wall = this.now();
+    const wall = Math.min(MAX_MS, Math.max(0, this.now()));
     if (wall > this.ms) {
       this.ms = wall;
       this.counter = 0;
@@ -44,10 +58,11 @@ export class Clock {
     return format(this.ms, this.counter, this.site);
   }
 
-  /** Moves the clock past a reading from another device. */
+  /** Moves the clock past a reading from another device, ignoring malformed or far-future ones. */
   see(hlc: string | null | undefined) {
-    if (!hlc) return;
+    if (!hlc || !isValidHlc(hlc)) return;
     const { ms, counter } = parse(hlc);
+    if (!Number.isFinite(ms) || !Number.isFinite(counter) || ms > this.maxAcceptableMs()) return;
     if (ms > this.ms || (ms === this.ms && counter > this.counter)) {
       this.ms = ms;
       this.counter = counter;

@@ -197,9 +197,9 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
         sync.saveGrant(identity);
       } catch (err) {
         if (!(err instanceof SyncSetupError)) throw err;
-        return c.redirect(appUrl(`/server?error=${encodeURIComponent(err.message)}`));
+        return c.redirect(appUrl(`/server?error=${err.message.includes('lasting') ? 'drive-grant' : 'drive-scope'}`));
       }
-      return c.redirect(appUrl(`/server?done=${encodeURIComponent('Connected Google Drive. Now join the household’s file.')}`));
+      return c.redirect(appUrl('/server?done=drive-connected'));
     }
     if (!isAllowed(db, config, identity.email)) {
       console.warn(`Sign-in refused for ${identity.email}: not on the allowlist`);
@@ -265,8 +265,8 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
     return (c.req.header('content-type') ?? '').includes('form') ? c.redirect(appUrl('/auth/signin')) : c.body(null, 204);
   });
 
-  // Devices syncing straight with this server, and signing them in.
-  registerSyncHub(app, { db, config, service: sync.service, schema: SCHEMA, ai, files });
+  // Devices syncing straight with this server, and signing them in. Shares the code rate limiter above.
+  registerSyncHub(app, { db, config, service: sync.service, schema: SCHEMA, ai, files, guesses });
 
   // OAuth, discovery, consent and /mcp for the assistant connector.
   const connector = registerConnector(app, { db, config, fetchImpl });

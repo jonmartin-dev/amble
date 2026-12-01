@@ -166,6 +166,59 @@ describe('getting into a server with a code', () => {
     expect((await phone(home).pair(old.code, 'Kai')).json.error).toMatch(/doesn't work/);
     expect(home.db.select().from(pairCodes).all()).toHaveLength(1);
   });
+
+  it('refuses account takeover or admin escalation through member invites and shares rate limits across endpoints', async () => {
+    const home = server();
+    const jos = phone(home);
+    await jos.call('POST', '/device/start', { name: 'Jo' });
+    await jos.pair(adminCode(home));
+    const jo = await jos.me();
+
+    // A single-use "someone new" invite never logs into an existing admin or member.
+    const single = await jos.code('someone');
+    const hijack = await home.app.request(`${HOME}/sync/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: single.code, person: { id: jo.id, name: 'Mallory', email: jo.email } }),
+    });
+    expect(hijack.status).toBe(200);
+    const created = (await hijack.json()) as { member: { id: string; email: string } };
+    expect(created.member.id).not.toBe(jo.id);
+    expect(home.db.select().from(members).where(eq(members.id, created.member.id)).get()?.role).toBe('member');
+
+    // A multi-use household migration invite refuses any attempt to claim an admin row.
+    const household = makeCode(home.db, { kind: 'invite', role: 'member', by: jo.id, household: true });
+    const escalate = await home.app.request(`${HOME}/sync/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: household.code, person: { id: jo.id, name: 'Jo', email: jo.email } }),
+    });
+    expect(escalate.status).toBe(400);
+
+    // Wrong guesses on /auth/code and /sync/pair share one 10-guess bucket per address.
+    const ip = '100.64.9.9';
+    for (let i = 0; i < 6; i++) {
+      await home.app.request(`${HOME}/auth/code`, {
+        method: 'POST',
+        headers: { origin: HOME, 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': ip },
+        body: new URLSearchParams({ code: 'WRNG-CODE' }),
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      const r = await home.app.request(`${HOME}/sync/pair`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+        body: JSON.stringify({ code: 'WRNG-CODE', name: 'X' }),
+      });
+      expect(r.status).toBe(400);
+    }
+    const blocked = await home.app.request(`${HOME}/sync/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      body: JSON.stringify({ code: 'WRNG-CODE', name: 'X' }),
+    });
+    expect(blocked.status).toBe(429);
+  });
 });
 
 describe('a household moving from Google Drive to its own server', () => {

@@ -259,4 +259,15 @@ describe('AI budget', () => {
     expect(monthSpendUsd(db, 'America/Chicago')).toBeCloseTo(0.011, 5);
     expect(() => requireAi(ai, db, 'America/Chicago')).toThrow(/budget/);
   });
+
+  it("excludes other members' private tasks from ownEstimates context", () => {
+    const priv = createGroup(db, { member: jon, via: 'app' }, { name: 'Surprise', private: true });
+    createTasks(db, { member: jon, via: 'app' }, [{ title: 'Buy secret ring', groupId: priv.id, estimateMinutes: 45 }]);
+    createTasks(db, { member: jon, via: 'app' }, [{ title: 'Shared chore', estimateMinutes: 20 }]);
+    const alexContext = buildContext(db, alex).text;
+    expect(alexContext).toContain('Shared chore: 20 min');
+    expect(alexContext).not.toContain('Buy secret ring');
+    const jonContext = buildContext(db, jon).text;
+    expect(jonContext).toContain('Buy secret ring: 45 min');
+  });
 });

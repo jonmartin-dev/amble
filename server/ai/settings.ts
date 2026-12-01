@@ -2,6 +2,7 @@
 // on the household's server for everyone (server/settings.ts), through the same few calls.
 import { z } from 'zod';
 import { AI_PROVIDERS, aiModel, aiProvider, type AiProviderId } from '../../shared/ai.ts';
+import { isAllowedEndpointUrl } from '../../shared/links.ts';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { DomainError } from '../domain/household.ts';
@@ -96,7 +97,10 @@ export async function saveAiSettings(
 ): Promise<{ ok: true; ms: number | null } | { ok: false; error: string }> {
   const preset = aiProvider(input.provider)!;
   const baseUrl = input.provider === 'custom' ? input.baseUrl.replace(/\/+$/, '') : preset.baseUrl;
-  if (input.provider === 'custom' && !/^https?:\/\/[^\s/]+/i.test(baseUrl)) throw new DomainError('Add the address of its API, like http://localhost:11434/v1.');
+  if (input.provider === 'custom') {
+    if (!/^https?:\/\/[^\s/]+/i.test(baseUrl) || !URL.canParse(baseUrl)) throw new DomainError('Add the address of its API, like http://localhost:11434/v1.');
+    if (!isAllowedEndpointUrl(baseUrl)) throw new DomainError('Use https:// for addresses outside your home network.');
+  }
   const current = whose === 'own' ? ai.own() : ai.household();
   // Keep the key already saved when it's for the same provider and none was typed.
   const apiKey = input.apiKey || (current?.provider === input.provider ? current.apiKey : '');

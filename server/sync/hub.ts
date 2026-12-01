@@ -7,8 +7,9 @@
 // the whole household. Files on tasks come and go here too, since Drive can't share them.
 // Everything is a bearer token, never a cookie, so any address the app is served from may call it.
 import { createHash, randomBytes } from 'node:crypto';
-import { eq, or } from 'drizzle-orm';
+import { and, eq, isNull, or } from 'drizzle-orm';
 import { adoptHouseholdAi, AiUnavailable, ask, effortFor, type Ai } from '../ai/client.ts';
+import { isLocalHost } from '../../shared/links.ts';
 import { linesResponse } from '../../shared/lines.ts';
 import type { Context, Hono } from 'hono';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -19,17 +20,18 @@ import { guessLimit, NeedsName, redeemCode } from '../auth/pairing.ts';
 import { createSession, deleteSession, resolveSession } from '../auth/sessions.ts';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
-import { attachments, members, type Member } from '../db/schema.ts';
+import { attachments, groups, members, tasks, type Member } from '../db/schema.ts';
 import { FileTooBig, tooBigMessage, type FileStore } from '../domain/files.ts';
 import type { Env } from '../env.ts';
 import { html, page } from '../pages.ts';
 import { pack, unpack } from './drive.ts';
 import type { SyncService } from './service.ts';
-import { exportState, mergeState, NewerSchema, type SyncState } from './state.ts';
+import { exportState, InvalidSyncState, mergeState, NewerSchema, normalizeSyncState, type SyncState } from './state.ts';
 
 /** Where the Android app asks to be sent back to after signing in. */
 export const APP_RETURN = 'dev.jonmartin.amble://signed-in';
 const CODE_TTL_MS = 5 * 60 * 1000;
+const MAX_PENDING_CODES = 2_000;
 // The whole household, gzipped, is far smaller than this.
 const MAX_STATE_BYTES = 64 * 1024 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -43,20 +45,28 @@ interface Pending {
 
 const s256 = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 
+/** Whether a socket peer is a local or private reverse proxy whose X-Forwarded-For can be trusted. */
+function isTrustedProxy(remote: string) {
+  return isLocalHost(remote.replace(/^::ffff:/i, ''));
+}
+
 /**
  * Where a request came from, for turning away a run of wrong codes: the address the proxy in front
- * saw, which it adds last to X-Forwarded-For (anything before it is what the caller claimed, so a
- * caller could make up a new one for every guess), or the connection's own without a proxy.
+ * saw (trusted only when the socket peer is a local/private proxy, or in socketless unit tests),
+ * otherwise the connection's own address.
  */
 export function requestFrom(c: Context<Env>) {
-  const forwarded = c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim() || c.req.header('x-real-ip');
-  if (forwarded) return forwarded;
+  let remote: string | undefined;
+  let hasSocket = false;
   try {
-    return getConnInfo(c).remote.address ?? 'direct';
+    remote = getConnInfo(c).remote.address;
+    hasSocket = remote != null;
   } catch {
     // Not from a socket (the tests ask the app directly).
-    return 'direct';
   }
+  const forwarded = c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim() || c.req.header('x-real-ip');
+  if (forwarded && (!hasSocket || isTrustedProxy(remote!))) return forwarded;
+  return remote ?? 'direct';
 }
 
 /** Wrong codes from one place, and from everywhere together, before they're turned away for a while. */
@@ -72,29 +82,54 @@ export function codeGuesses() {
   };
 }
 
+export type CodeGuesses = ReturnType<typeof codeGuesses>;
+
 type Person = { pk: string; id: string; role: Member['role']; email: string };
 const people = (db: Db) => db.$client.prepare(`SELECT json_array(id) AS pk, id, role, email FROM members`).all() as Person[];
 
 /**
- * Takes out of a round from someone else's device what it may not do to the household's people:
- * remove someone the server has, fold them into someone else, or change their email, the address
- * they sign in with. Returns who was here, and the fields to put right on that device afterwards.
+ * Takes out of a round from someone else's device what it may not do to the household's people or
+ * admin-only household settings: remove someone the server has, fold them into someone else, change
+ * their email or role, or modify household_settings. Returns who was here, and the fields to put
+ * right on that device afterwards. Expects `remote` to have been normalized first.
  */
 function sparePeople(db: Db, remote: SyncState) {
   const before = new Map(people(db).map((p) => [p.pk, p]));
-  const redo: [pk: string, col: string][] = [];
+  const redo: [tbl: string, pk: string, col: string][] = [];
   // Two rows that really are one person (the same email) still fold, from the rows themselves.
-  remote.aliases = remote.aliases?.filter(([tbl, from]) => tbl !== 'members' || !before.has(from));
+  remote.aliases = remote.aliases?.filter(([tbl, from]) => tbl !== 'household_settings' && (tbl !== 'members' || !before.has(from)));
+  // Non-admins may not change household_settings (such as shared AI endpoints or keys).
+  if (remote.tables.household_settings) {
+    const existing = new Set(
+      (db.$client.prepare(`SELECT json_array(key) AS pk FROM household_settings`).all() as { pk: string }[]).map((r) => r.pk),
+    );
+    for (const [pk] of remote.tables.household_settings.rows) if (existing.has(pk)) redo.push(['household_settings', pk, 'value']);
+    for (const [pk] of remote.tables.household_settings.dead) if (existing.has(pk)) redo.push(['household_settings', pk, 'key']);
+    delete remote.tables.household_settings;
+  }
   const t = remote.tables.members;
   if (!t) return { before, redo };
-  for (const [pk] of t.dead) if (before.has(pk)) redo.push([pk, 'id']);
+  for (const [pk] of t.dead) if (before.has(pk)) redo.push(['members', pk, 'id']);
   t.dead = t.dead.filter(([pk]) => !before.has(pk));
-  const at = t.cols.indexOf('email');
+  const emailAt = t.cols.indexOf('email');
+  const roleAt = t.cols.indexOf('role');
   for (const [pk, values] of t.rows) {
     const was = before.get(pk);
-    if (!was || at < 0 || values[at] === was.email) continue;
-    values[at] = was.email;
-    redo.push([pk, 'email']);
+    if (!was) {
+      if (roleAt >= 0 && values[roleAt] === 'admin') {
+        values[roleAt] = 'member';
+        redo.push(['members', pk, 'role']);
+      }
+      continue;
+    }
+    if (emailAt >= 0 && values[emailAt] !== was.email) {
+      values[emailAt] = was.email;
+      redo.push(['members', pk, 'email']);
+    }
+    if (roleAt >= 0 && values[roleAt] !== was.role) {
+      values[roleAt] = was.role;
+      redo.push(['members', pk, 'role']);
+    }
   }
   return { before, redo };
 }
@@ -113,8 +148,8 @@ function keepPeople(db: Db, { before, redo }: ReturnType<typeof sparePeople>) {
     if (p.role !== role) db.update(members).set({ role }).where(eq(members.id, p.id)).run();
   }
   const here = new Set(now.map((p) => p.pk));
-  const retime = db.$client.prepare(`INSERT INTO sync_cells (tbl, pk, col, hlc) VALUES ('members', ?, ?, NULL) ON CONFLICT(tbl, pk, col) DO UPDATE SET hlc = NULL`);
-  for (const [pk, col] of redo) if (here.has(pk)) retime.run(pk, col);
+  const retime = db.$client.prepare(`INSERT INTO sync_cells (tbl, pk, col, hlc) VALUES (?, ?, ?, NULL) ON CONFLICT(tbl, pk, col) DO UPDATE SET hlc = NULL`);
+  for (const [tbl, pk, col] of redo) if (tbl !== 'members' || here.has(pk)) retime.run(tbl, pk, col);
 }
 
 export const WRONG_CODE = "That code doesn't work. Codes work once and last 10 minutes, so make a new one and try again.";
@@ -123,7 +158,7 @@ const bearer = (c: Context<Env>) => /^Bearer (.+)$/i.exec(c.req.header('authoriz
 
 export function registerSyncHub(
   app: Hono<Env>,
-  { db, config, service, schema, ai, files }: { db: Db; config: Config; service: SyncService; schema: string; ai: Ai; files: FileStore },
+  { db, config, service, schema, ai, files, guesses = codeGuesses() }: { db: Db; config: Config; service: SyncService; schema: string; ai: Ai; files: FileStore; guesses?: CodeGuesses },
 ) {
   const base = config.basePath;
   const codes = new Map<string, Pending>();
@@ -188,7 +223,6 @@ export function registerSyncHub(
 
   // A device getting in with a code: as the person it's for, or for an invite, as the device's own
   // person (the household's row for them if it has one) or someone new by the name they gave.
-  const guesses = codeGuesses();
   app.post('/sync/pair', async (c) => {
     const from = requestFrom(c);
     if (guesses.blocked(from)) return c.json({ error: TOO_MANY_CODES }, 429);
@@ -233,22 +267,24 @@ export function registerSyncHub(
     if (!member) return c.json({ error: 'Sign in again.' }, 401);
     let remote: SyncState;
     try {
-      remote = await unpack<SyncState>(new Uint8Array(await c.req.arrayBuffer()));
+      const raw = await unpack<unknown>(new Uint8Array(await c.req.arrayBuffer()));
+      remote = normalizeSyncState(raw, service.clock.maxAcceptableMs());
     } catch {
       return c.json({ error: "That isn't Amble's sync data." }, 400);
     }
     // Anyone in the household may change what it shares, but only an admin's device who's in it,
-    // who's an admin, and how each person signs in.
+    // who's an admin, how each person signs in, and household_settings.
     const spared = member.role === 'admin' ? null : sparePeople(db, remote);
     try {
       mergeState(db, service.clock, remote, schema);
     } catch (err) {
       if (err instanceof NewerSchema) return c.json({ error: 'Your server runs an older Amble than this device. Update the server to keep syncing.' }, 409);
+      if (err instanceof InvalidSyncState) return c.json({ error: "That isn't Amble's sync data." }, 400);
       throw err;
     }
     if (spared) keepPeople(db, spared);
-    // A model the household set while it was on Google Drive becomes the server's own.
-    if (adoptHouseholdAi(ai)) service.stamp();
+    // A model the household set while it was on Google Drive becomes the server's own (admins only).
+    if (member.role === 'admin' && adoptHouseholdAi(ai)) service.stamp();
     const { state, etag } = current();
     return answer(c, state, etag);
   });
@@ -257,37 +293,55 @@ export function registerSyncHub(
   // Drive can't share them (drive.file only opens what Amble made or someone picked), so a household
   // with a server keeps them here. A device sends the bytes of files added on it, named by their
   // SHA-256, and fetches the ones it lacks when someone opens them. Only bytes a file on a task
-  // points at are taken or given out, so this never becomes storage for anything else.
+  // visible to this member points at are taken or given out, so private-group files stay private.
 
-  const onATask = (sha256: string) =>
+  const onATask = (sha256: string, memberId: string) =>
+    SHA256.test(sha256) &&
+    db
+      .select({ id: attachments.id })
+      .from(attachments)
+      .innerJoin(tasks, eq(attachments.taskId, tasks.id))
+      .leftJoin(groups, eq(tasks.groupId, groups.id))
+      .where(
+        and(
+          or(eq(attachments.sha256, sha256), eq(attachments.previewSha256, sha256)),
+          or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, memberId)),
+        ),
+      )
+      .get() != null;
+
+  const anyTaskUses = (sha256: string) =>
     SHA256.test(sha256) &&
     db.select({ id: attachments.id }).from(attachments).where(or(eq(attachments.sha256, sha256), eq(attachments.previewSha256, sha256))).get() != null;
 
   // Which of the files a device has the server needs, and which it has already.
   app.post('/sync/files/check', async (c) => {
-    if (!deviceMember(c)) return c.json({ error: 'Sign in again.' }, 401);
+    const member = deviceMember(c);
+    if (!member) return c.json({ error: 'Sign in again.' }, 401);
     const parsed = z.object({ have: z.array(z.string().regex(SHA256)).max(10_000) }).safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "That request doesn't look right." }, 400);
     const need: string[] = [];
     const stored: string[] = [];
     for (const sha256 of new Set(parsed.data.have)) {
-      if (!onATask(sha256)) continue;
+      if (!onATask(sha256, member.id)) continue;
       ((await files.get(sha256)) ? stored : need).push(sha256);
     }
     return c.json({ need, stored });
   });
 
   app.put('/sync/files/:sha256', async (c) => {
-    if (!deviceMember(c)) return c.json({ error: 'Sign in again.' }, 401);
+    const member = deviceMember(c);
+    if (!member) return c.json({ error: 'Sign in again.' }, 401);
     const sha256 = c.req.param('sha256');
-    if (!onATask(sha256)) return c.json({ error: 'No file on a task has those bytes.' }, 404);
+    if (!onATask(sha256, member.id)) return c.json({ error: 'No file on a task has those bytes.' }, 404);
     if (await files.get(sha256)) return c.body(null, 204);
     if (Number(c.req.header('content-length')) > config.maxFileBytes) return c.json({ error: tooBigMessage(config.maxFileBytes) }, 413);
     try {
-      // Bytes that turn out to be something else are kept under their own hash, which no file points
-      // at, so the daily sweep takes them away.
       const saved = await files.save(c.req.raw.body, config.maxFileBytes);
-      if (saved.sha256 !== sha256) return c.json({ error: "Those bytes aren't the file they were sent as." }, 400);
+      if (saved.sha256 !== sha256) {
+        if (!anyTaskUses(saved.sha256)) await files.remove?.(saved.sha256);
+        return c.json({ error: "Those bytes aren't the file they were sent as." }, 400);
+      }
     } catch (err) {
       if (err instanceof FileTooBig) return c.json({ error: tooBigMessage(config.maxFileBytes) }, 413);
       throw err;
@@ -296,9 +350,10 @@ export function registerSyncHub(
   });
 
   app.get('/sync/files/:sha256', async (c) => {
-    if (!deviceMember(c)) return c.json({ error: 'Sign in again.' }, 401);
+    const member = deviceMember(c);
+    if (!member) return c.json({ error: 'Sign in again.' }, 401);
     const sha256 = c.req.param('sha256');
-    const file = onATask(sha256) ? await files.get(sha256) : null;
+    const file = onATask(sha256, member.id) ? await files.get(sha256) : null;
     if (!file) return c.json({ error: "The server doesn't have that file." }, 404);
     return c.body(file.stream(), 200, {
       'Content-Type': 'application/octet-stream',
@@ -434,6 +489,11 @@ export function registerSyncHub(
     }
     const now = Date.now();
     for (const [k, v] of codes) if (v.expires < now) codes.delete(k);
+    while (codes.size >= MAX_PENDING_CODES) {
+      const oldest = codes.keys().next().value;
+      if (oldest === undefined) break;
+      codes.delete(oldest);
+    }
     const code = randomBytes(24).toString('base64url');
     codes.set(code, { memberId: member.id, challenge, redirectUri, expires: now + CODE_TTL_MS });
     back.searchParams.set('code', code);

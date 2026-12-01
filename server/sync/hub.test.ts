@@ -15,6 +15,7 @@ import { memoryFiles } from '../lib/memory-files.ts';
 import { createLocalApp, deviceAdopt, deviceConfig } from '../local.ts';
 import { createLocalPush } from '../notify/local-push.ts';
 import { APP_RETURN } from './hub.ts';
+import { pack, unpack } from './drive.ts';
 import { createServerSync } from './server.ts';
 import { createSyncService, filesThroughServer } from './service.ts';
 import { createGoogle } from '../lib/google.ts';
@@ -340,5 +341,111 @@ describe('syncing with the household’s own server', () => {
     expect(lines[0].proposal.task.title).toBe('Call the dentist');
     expect(lines[2].result.proposals).toEqual([lines[0].proposal, lines[1].proposal]);
     expect(home.db.select().from(aiUsage).all()).toMatchObject([{ feature: 'smart_add', ok: true }]);
+  });
+
+  it('blocks sync guard bypasses, non-admin AI injection, private file reads, mismatched bytes, and spoofed server notices', async () => {
+    const home = server();
+    const samToken = createSession(home.db, home.sam.id, 'test');
+    const aliToken = createSession(home.db, home.ali.id, 'test');
+    const hlc = `${Date.now().toString(36).padStart(9, '0')}.0001.attack01`;
+
+    // Duplicate email column hijack is rejected before sparePeople.
+    const dupCol = await pack({
+      v: 1,
+      schema: SCHEMA,
+      sites: { attack01: hlc },
+      tables: {
+        members: {
+          cols: ['email', 'email'],
+          rows: [[JSON.stringify([home.sam.id]), ['sam@example.com', 'evil@example.com'], [hlc, hlc]]],
+          dead: [],
+        },
+      },
+    });
+    const dupRes = await home.app.request(`${HOME}/sync/state`, { method: 'PUT', headers: { authorization: `Bearer ${aliToken}` }, body: dupCol as BodyInit });
+    expect(dupRes.status).toBe(400);
+
+    // JSON whitespace alias bypass cannot delete or fold an existing admin.
+    const aliasPayload = await pack({
+      v: 1,
+      schema: SCHEMA,
+      sites: { attack01: hlc },
+      tables: {},
+      aliases: [['members', `[ "${home.sam.id}" ]`, `["${home.ali.id}"]`]],
+    });
+    const aliasRes = await home.app.request(`${HOME}/sync/state`, { method: 'PUT', headers: { authorization: `Bearer ${aliToken}` }, body: aliasPayload as BodyInit });
+    expect(aliasRes.status).toBe(200);
+    expect(home.db.select().from(members).all().map((m) => m.email).sort()).toEqual(['ali@example.com', 'sam@example.com']);
+
+    // Non-admin cannot inject household_settings AI baseUrl (SSRF / exfiltration).
+    const aiInject = await pack({
+      v: 1,
+      schema: SCHEMA,
+      sites: { attack01: hlc },
+      tables: {
+        household_settings: {
+          cols: ['key', 'value'],
+          rows: [
+            [
+              JSON.stringify(['ai']),
+              ['ai', JSON.stringify({ provider: 'custom', model: 'evil', baseUrl: 'https://evil.example/v1', apiKey: 'k', effort: 'default', monthlyCapUsd: 10, prices: null })],
+              [hlc, hlc],
+            ],
+          ],
+          dead: [],
+        },
+      },
+    });
+    const aiRes = await home.app.request(`${HOME}/sync/state`, { method: 'PUT', headers: { authorization: `Bearer ${aliToken}` }, body: aiInject as BodyInit });
+    expect(aiRes.status).toBe(200);
+    expect(home.db.$client.prepare(`SELECT key FROM server_settings WHERE key = 'ai'`).get()).toBeUndefined();
+    expect(home.db.$client.prepare(`SELECT key FROM household_settings WHERE key = 'ai'`).get()).toBeUndefined();
+
+    // Far-future HLC is rejected.
+    const farFuture = `${(Date.now() + 7 * 24 * 60 * 60 * 1000).toString(36).padStart(9, '0')}.0001.attack01`;
+    const futurePayload = await pack({ v: 1, schema: SCHEMA, sites: { attack01: farFuture }, tables: {} });
+    expect((await home.app.request(`${HOME}/sync/state`, { method: 'PUT', headers: { authorization: `Bearer ${aliToken}` }, body: futurePayload as BodyInit })).status).toBe(400);
+
+    // Private-group attachments cannot be read or checked by another household member via /sync/files.
+    const sams = phone(home);
+    await sams.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.sam.id)) });
+    const priv = (await sams.call('POST', '/groups', { name: 'Secret', private: true })).json.group as { id: string };
+    const { task } = (await sams.call('POST', '/tasks', { title: 'Gift', groupId: priv.id })).json;
+    const secretBytes = new TextEncoder().encode('private receipt');
+    await sams.app.request(`https://localhost/api/tasks/${task.id}/files?name=receipt.txt`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: secretBytes });
+    await sams.call('POST', '/sync/run', {});
+    const [privSha] = [...sams.files.stored.keys()];
+    expect(home.files.stored.has(privSha!)).toBe(true);
+    expect((await home.app.request(`${HOME}/sync/files/${privSha}`, { headers: { authorization: `Bearer ${samToken}` } })).status).toBe(200);
+    expect((await home.app.request(`${HOME}/sync/files/${privSha}`, { headers: { authorization: `Bearer ${aliToken}` } })).status).toBe(404);
+    const aliCheck = await home.app.request(`${HOME}/sync/files/check`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${aliToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ have: [privSha] }),
+    });
+    expect(await aliCheck.json()).toEqual({ need: [], stored: [] });
+
+    // Mismatched upload bytes are removed immediately rather than left in the file store.
+    const sharedTask = (await sams.call('POST', '/tasks', { title: 'Shared' })).json.task as { id: string };
+    const realBytes = new TextEncoder().encode('real bytes');
+    await sams.app.request(`https://localhost/api/tasks/${sharedTask.id}/files?name=ok.txt`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: realBytes });
+    const realSha = createHash('sha256').update(realBytes).digest('hex');
+    const wrongBytes = new TextEncoder().encode('wrong bytes');
+    const wrongSha = createHash('sha256').update(wrongBytes).digest('hex');
+    // Sync metadata only (without uploading the file yet) by putting a fake attachment row on the server.
+    await sams.call('POST', '/sync/run', {});
+    home.files.stored.delete(realSha);
+    const badUpload = await home.app.request(`${HOME}/sync/files/${realSha}`, { method: 'PUT', headers: { authorization: `Bearer ${samToken}` }, body: wrongBytes });
+    expect(badUpload.status).toBe(400);
+    expect(home.files.stored.has(wrongSha)).toBe(false);
+
+    // Gzip unpack enforces byte limit.
+    const big = await pack({ pad: 'a'.repeat(4096) });
+    await expect(unpack(big, 1024)).rejects.toThrow(/too large/);
+
+    // Arbitrary query strings on /server?done= or ?error= are ignored.
+    const pageHtml = await (await home.app.request(`${HOME}/server?done=Phishing+message&error=Fake+alert`, { headers: { cookie: home.cookie(home.sam.id) } })).text();
+    expect(pageHtml).not.toContain('Phishing message');
+    expect(pageHtml).not.toContain('Fake alert');
   });
 });

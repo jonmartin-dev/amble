@@ -36,6 +36,23 @@ const SIGN_IN_ERRORS: Record<string, string> = {
   'too-many': TOO_MANY_CODES,
 };
 
+const SERVER_NOTICES: Record<string, string> = {
+  'drive-connected': 'Connected Google Drive. Now join the household’s file.',
+  disconnected: 'Disconnected.',
+  'drive-joined': 'Joined the household. Devices still on Drive are offered a move here in Settings, Sync and backup.',
+  synced: 'Synced.',
+  'drive-stopped': 'Stopped syncing with Google Drive.',
+};
+
+const SERVER_ERRORS: Record<string, string> = {
+  ...SIGN_IN_ERRORS,
+  'admin-add': 'Only an admin can add someone new.',
+  gone: 'That connection is already gone.',
+  'admin-sync': 'Only an admin can change sync.',
+  'drive-scope': "Google didn't share Drive access. Try again and leave it ticked.",
+  'drive-grant': "Google didn't give lasting access. Try connecting again.",
+};
+
 /** Only same-app relative paths as places to come back to. */
 export function safeReturnTo(value: string | undefined) {
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return '/server';
@@ -83,14 +100,16 @@ ${dev.length ? html`<div class="actions">${dev.map((email) => html`<a class="but
 
   const signedIn = (c: Context<Env>) => c.get('member');
 
-  /** Back to the server's page, saying how it went. */
-  const done = (c: Context<Env>, message: string, error = false) => c.redirect(url(`/server?${error ? 'error' : 'done'}=${encodeURIComponent(message)}`));
+  /** Back to the server's page, with a known status code (never arbitrary text from the URL). */
+  const done = (c: Context<Env>, code: string, error = false) => c.redirect(url(`/server?${error ? 'error' : 'done'}=${encodeURIComponent(code)}`));
 
   /** The server's page, with a code just made for another phone or computer if there is one. */
-  async function serverPage(c: Context<Env>, me: Member, made?: { code: string; forMe: boolean }) {
+  async function serverPage(c: Context<Env>, me: Member, made?: { code: string; forMe: boolean }, directError?: string) {
     const admin = me.role === 'admin';
-    const notice = c.req.query('done');
-    const problem = c.req.query('error');
+    const doneCode = c.req.query('done');
+    const errorCode = c.req.query('error');
+    const notice = doneCode ? SERVER_NOTICES[doneCode] : undefined;
+    const problem = directError ?? (errorCode ? SERVER_ERRORS[errorCode] : undefined);
     const connections = connector.connections(me.id);
 
     // Google Drive: a household that started there, brought over to this server. While the server
@@ -137,7 +156,7 @@ ${households.length === 0 ? html`<p class="muted">No household files ${google.em
 <div class="row"><p class="muted">Signed in as ${me.name}${isDeviceEmail(me.email) ? '' : ` (${me.email})`}</p>
 <form method="post" action="${url('/auth/logout')}"><button class="quiet">Sign out</button></form></div>
 ${notice ? html`<p class="card" role="status">${notice}</p>` : ''}
-${problem ? html`<p class="warn" role="alert">${SIGN_IN_ERRORS[problem] ?? problem}</p>` : ''}
+${problem ? html`<p class="warn" role="alert">${problem}</p>` : ''}
 
 <h2>Amble</h2>
 <p>Amble runs on each phone and computer, and keeps in step with this server, photos and files on tasks included.</p>
@@ -193,7 +212,7 @@ ${
     const me = signedIn(c);
     if (!me) return c.redirect(url('/auth/signin'));
     const forMe = (await c.req.parseBody()).for !== 'someone';
-    if (!forMe && me.role !== 'admin') return done(c, 'Only an admin can add someone new.', true);
+    if (!forMe && me.role !== 'admin') return done(c, 'admin-add', true);
     const { code } = makeCode(db, forMe ? { kind: 'person', memberId: me.id } : { kind: 'invite', role: 'member', by: me.id });
     return serverPage(c, me, { code, forMe });
   });
@@ -201,19 +220,19 @@ ${
   app.post('/server/connections/:id/remove', (c) => {
     const me = signedIn(c);
     if (!me) return c.redirect(url('/auth/signin'));
-    return connector.disconnect(c.req.param('id'), me.id) ? done(c, 'Disconnected.') : done(c, 'That connection is already gone.', true);
+    return connector.disconnect(c.req.param('id'), me.id) ? done(c, 'disconnected') : done(c, 'gone', true);
   });
 
   // An admin's Google Drive sync, from the page above.
   const drive = (fn: (form: Record<string, string>, me: Member) => Promise<string>) => async (c: Context<Env>) => {
     const me = signedIn(c);
     if (!me) return c.redirect(url('/auth/signin'));
-    if (me.role !== 'admin') return done(c, 'Only an admin can change sync.', true);
+    if (me.role !== 'admin') return done(c, 'admin-sync', true);
     try {
       const form = Object.fromEntries(Object.entries(await c.req.parseBody()).map(([k, v]) => [k, String(v)]));
       return done(c, await fn(form, me));
     } catch (err) {
-      if (err instanceof SyncSetupError) return done(c, err.message, true);
+      if (err instanceof SyncSetupError) return serverPage(c, me, undefined, err.message);
       throw err;
     }
   };
@@ -222,7 +241,7 @@ ${
     '/server/drive/join',
     drive(async (form) => {
       await sync.connect({ mode: 'join', fileId: form.fileId ?? '' });
-      return 'Joined the household. Devices still on Drive are offered a move here in Settings, Sync and backup.';
+      return 'drive-joined';
     }),
   );
   app.post(
@@ -230,14 +249,14 @@ ${
     drive(async () => {
       const result = await sync.run();
       if (result.error) throw new SyncSetupError(result.error);
-      return 'Synced.';
+      return 'synced';
     }),
   );
   app.post(
     '/server/drive/stop',
     drive(async () => {
       await sync.off();
-      return 'Stopped syncing with Google Drive.';
+      return 'drive-stopped';
     }),
   );
 }

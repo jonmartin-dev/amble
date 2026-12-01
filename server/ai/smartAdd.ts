@@ -1,11 +1,11 @@
 // Smart add: the model reads what someone typed into quick add, with the household's context, and
 // proposes tasks, list items and changes. The person reviews them; nothing is saved here.
-import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AddHints, Proposal, ProposedTask, TaskChanges } from '../../shared/proposals.ts';
 import { listSections, listTemplate } from '../../shared/templates.ts';
 import type { Db } from '../db/index.ts';
-import { listItems, tasks, type Member } from '../db/schema.ts';
+import { groups, listItems, tasks, type Member } from '../db/schema.ts';
 import { firstName, listMembers, visibleGroups } from '../domain/household.ts';
 import { getLoad } from '../domain/load.ts';
 import { parseReminderTime } from '../domain/reminders.ts';
@@ -139,12 +139,17 @@ function line(...parts: (string | null | undefined | false)[]) {
   return parts.filter(Boolean).join(' · ');
 }
 
-/** Sizes people set themselves, most recent first, one per title: examples of how long things take here. */
-export function ownEstimates(db: Db, limit: number) {
+/**
+ * Sizes people set themselves, most recent first, one per title: examples of how long things take
+ * here. Excludes other members' private groups (and all private groups when no member is given).
+ */
+export function ownEstimates(db: Db, limit: number, memberId?: string | null) {
+  const visible = memberId ? or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, memberId)) : or(isNull(tasks.groupId), isNull(groups.privateTo));
   const sized = db
     .select({ title: tasks.title, minutes: tasks.estimateMinutes })
     .from(tasks)
-    .where(eq(tasks.estimateSource, 'user'))
+    .leftJoin(groups, eq(tasks.groupId, groups.id))
+    .where(and(eq(tasks.estimateSource, 'user'), visible))
     .orderBy(desc(tasks.updatedAt))
     .limit(limit * 3)
     .all();
@@ -254,7 +259,7 @@ export function buildContext(db: Db, me: Member, hints: AddHints = {}) {
     );
   });
 
-  const sizes = ownEstimates(db, SIZE_EXAMPLES);
+  const sizes = ownEstimates(db, SIZE_EXAMPLES, me.id);
   if (sizes.length) out.push('', 'How long things take here (their own estimates):', sizes.map((s) => `${s.title}: ${s.minutes} min`).join('; '));
 
   const explicit = new Set(hints.explicit ?? []);

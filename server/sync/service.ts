@@ -9,6 +9,7 @@
 // added there, and fetches the rest when someone opens them.
 import { eq } from 'drizzle-orm';
 import type { AiEffort, AiProviderId } from '../../shared/ai.ts';
+import { isAllowedEndpointUrl } from '../../shared/links.ts';
 import type { RemoteAi } from '../ai/client.ts';
 import type { Db } from '../db/open.ts';
 import { attachments, groups, listItems, members, NEW_MEMBER, serverSettings, tasks } from '../db/schema.ts';
@@ -118,7 +119,7 @@ export class NeedsNameError extends SyncSetupError {}
 /** The household's server turned this device's sign-in down (it signed out there, or was removed). */
 export class ServerAuthError extends Error {}
 
-/** An address someone typed, as Amble keeps it: no trailing slash, and https unless they said http. */
+/** An address someone typed, as Amble keeps it: no trailing slash, and https unless they said http on a local network. */
 export function serverAddress(input: string): string {
   const raw = input.trim().replace(/\/+$/, '');
   let url: URL;
@@ -128,6 +129,7 @@ export function serverAddress(input: string): string {
     throw new SyncSetupError("That doesn't look like an address. It's like https://amble.example.com.");
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new SyncSetupError('The address starts with https:// or http://.');
+  if (!isAllowedEndpointUrl(url.href)) throw new SyncSetupError('Use https:// for addresses outside your home network.');
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 

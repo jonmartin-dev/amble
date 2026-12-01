@@ -31,6 +31,7 @@ export type Finished =
   | ({ kind: 'drive' } & GoogleGrant);
 
 const FLOW_TTL_MS = 10 * 60 * 1000;
+const MAX_PENDING_FLOWS = 2_000;
 const GOOGLE = 'https://accounts.google.com';
 
 /** A sign-in the provider finished but Amble can't accept; `code` picks the message the sign-in page shows. */
@@ -100,6 +101,11 @@ export function createOidc(config: Config) {
   async function start(flow: Omit<PendingLogin, 'verifier' | 'nonce' | 'expires'>, params: Record<string, string>) {
     const now = Date.now();
     sweep(now);
+    while (pending.size >= MAX_PENDING_FLOWS) {
+      const oldest = pending.keys().next().value;
+      if (oldest === undefined) break;
+      pending.delete(oldest);
+    }
     const verifier = client.randomPKCECodeVerifier();
     const state = client.randomState();
     const nonce = client.randomNonce();

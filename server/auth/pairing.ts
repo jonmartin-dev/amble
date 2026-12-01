@@ -83,9 +83,10 @@ export class NeedsName extends Error {
 }
 
 /**
- * Uses a code: the member it signs in as, or for an invite, the member the newcomer is here (the
- * same id, or the same real email) or becomes. Null when the code doesn't work. Throws NeedsName,
- * leaving the code unused, when an invite brings in someone new with no name to go by.
+ * Uses a code: the member it signs in as, or for an invite, the member the newcomer is here (only
+ * on an admin bootstrap code or a household migration invite, and never matching an admin through
+ * a member invite) or becomes. Null when the code doesn't work. Throws NeedsName, leaving the code
+ * unused, when an invite brings in someone new with no name to go by.
  */
 export function redeemCode(db: Db, config: Config, code: string, who: Newcomer = {}, now = Date.now()): Member | null {
   const row = find(db, code, now);
@@ -96,7 +97,15 @@ export function redeemCode(db: Db, config: Config, code: string, who: Newcomer =
       member = row.memberId ? db.select().from(members).where(eq(members.id, row.memberId)).get() : undefined;
       if (!member) return null;
     } else {
-      member = known(db, who);
+      // Single-use member invites ("for someone new") always create a new member, never claiming an
+      // existing row. Admin bootstrap codes and multi-use household migration invites can match an
+      // existing row, though a household migration invite may never claim an admin.
+      const mayMatchExisting = row.role === 'admin' || row.usesLeft == null;
+      if (mayMatchExisting) {
+        const matched = knownMatches(db, who);
+        if (row.role !== 'admin' && matched.some((m) => m.role === 'admin')) return null;
+        member = matched[0];
+      }
       if (!member) {
         const name = who.name?.trim();
         if (!name) throw new NeedsName();
@@ -111,20 +120,25 @@ export function redeemCode(db: Db, config: Config, code: string, who: Newcomer =
   });
 }
 
-/** The household's row for a newcomer it already has: the same id, or the same real email. */
-function known(db: Db, who: Newcomer): Member | undefined {
+/** Any existing household rows matching a newcomer's id or real email (byId first). */
+function knownMatches(db: Db, who: Newcomer): Member[] {
+  const out: Member[] = [];
   if (who.id) {
     const byId = db.select().from(members).where(eq(members.id, who.id)).get();
-    if (byId) return byId;
+    if (byId) out.push(byId);
   }
   const email = who.email?.trim().toLowerCase();
-  if (email && !isDeviceEmail(email)) return db.select().from(members).where(eq(members.email, email)).get();
-  return undefined;
+  if (email && !isDeviceEmail(email)) {
+    const byEmail = db.select().from(members).where(eq(members.email, email)).get();
+    if (byEmail && !out.some((m) => m.id === byEmail.id)) out.push(byEmail);
+  }
+  return out;
 }
 
-/** Someone new, keeping the id their device made for them, so nothing they made there has to move. */
+/** Someone new, keeping the id their device made for them when unused, so nothing they made there has to move. */
 function newMember(db: Db, config: Config, who: Newcomer & { name: string }, role: 'admin' | 'member'): Member {
-  const id = who.id ?? crypto.randomUUID();
+  const idTaken = who.id ? db.select({ id: members.id }).from(members).where(eq(members.id, who.id)).get() : undefined;
+  const id = who.id && !idTaken ? who.id : crypto.randomUUID();
   const email = who.email?.trim().toLowerCase();
   const taken = email ? db.select({ id: members.id }).from(members).where(eq(members.email, email)).get() : undefined;
   const [row] = db.select({ n: count() }).from(members).all();

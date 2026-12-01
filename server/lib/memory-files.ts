@@ -18,6 +18,9 @@ export function memoryFiles(): FileStore & { stored: Map<string, Uint8Array> } {
       if (!bytes) return null;
       return { size: bytes.length, stream: () => new Blob([bytes as BlobPart]).stream(), bytes: async () => bytes };
     },
+    async remove(sha256) {
+      stored.delete(sha256);
+    },
     async sweep(used) {
       let n = 0;
       for (const sha of stored.keys()) if (!used.has(sha) && stored.delete(sha)) n++;

@@ -63,6 +63,11 @@ export function createFileStore(dataDir: string) {
       };
     },
 
+    async remove(sha256) {
+      if (!/^[0-9a-f]{64}$/.test(sha256)) return;
+      fs.rmSync(pathOf(sha256), { force: true });
+    },
+
     async sweep(used, strayAfterMs, now) {
       let deleted = 0;
       if (!fs.existsSync(root)) return deleted;

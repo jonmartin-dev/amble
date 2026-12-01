@@ -279,7 +279,7 @@ describe('connecting Claude', () => {
     const issued = (await tokens(await connect())).body;
     const [id] = (await connections()).ids;
     const removed = await signedIn(`/server/connections/${id}/remove`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: '' });
-    expect(removed.headers.get('location')).toBe('/amble/server?done=Disconnected.');
+    expect(removed.headers.get('location')).toBe('/amble/server?done=disconnected');
     expect((await connections()).ids).toEqual([]);
     const res = await request('/mcp', { method: 'POST', headers: { authorization: `Bearer ${issued.access_token}`, 'content-type': 'application/json' }, body: '{}' });
     expect(res.status).toBe(401);

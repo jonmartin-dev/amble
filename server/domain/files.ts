@@ -101,6 +101,8 @@ export interface FileStore {
   save(body: ReadableStream<Uint8Array> | null, limit: number): Promise<{ sha256: string; size: number }>;
   /** The bytes stored for a hash, or null when they're missing. */
   get(sha256: string): Promise<StoredFile | null>;
+  /** Immediately removes stored bytes for one hash (e.g. a mismatched upload). */
+  remove?(sha256: string): Promise<void>;
   /** Deletes stored bytes not in `used` (and unfinished uploads) once older than `strayAfterMs`; returns how many. */
   sweep(used: Set<string>, strayAfterMs: number, now: number): Promise<number>;
 }

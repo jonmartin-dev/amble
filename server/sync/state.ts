@@ -4,7 +4,7 @@
 // whatever order they arrive. A row is gone if its removal is later than every change to it.
 import type { Db } from '../db/open.ts';
 import { pkExpr, quote, setRecording, stamp, syncedColumns } from './capture.ts';
-import { SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
+import { isValidHlc, parse as parseHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
 import { SYNCED, type SyncedTable } from './tables.ts';
 
 type Client = Db['$client'];
@@ -30,6 +30,82 @@ export interface SyncState {
 }
 
 export class NewerSchema extends Error {}
+export class InvalidSyncState extends Error {}
+
+const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isValue = (v: unknown): v is Value => v === null || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
+
+/** Canonical JSON-array primary key matching SQLite's json_array(...), rejecting whitespace tricks. */
+function canonicalPk(raw: unknown): string {
+  if (typeof raw !== 'string') throw new InvalidSyncState('Invalid primary key.');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new InvalidSyncState('Invalid primary key.');
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every(isValue)) throw new InvalidSyncState('Invalid primary key.');
+  return JSON.stringify(parsed);
+}
+
+function checkHlc(raw: unknown, allowEmpty: boolean, maxMs?: number): string {
+  if (typeof raw !== 'string') throw new InvalidSyncState('Invalid timestamp.');
+  if (raw === '' && allowEmpty) return '';
+  if (!isValidHlc(raw)) throw new InvalidSyncState('Invalid timestamp.');
+  if (maxMs != null && parseHlc(raw).ms > maxMs) throw new InvalidSyncState('Timestamp is too far in the future.');
+  return raw;
+}
+
+/**
+ * Validates an incoming sync payload and puts every primary key and alias into SQLite's canonical
+ * json_array() form, rejecting duplicate columns and malformed or far-future HLCs before any guard
+ * or merge looks at it.
+ */
+export function normalizeSyncState(raw: unknown, maxMs?: number): SyncState {
+  if (!isPlain(raw) || raw.v !== 1 || typeof raw.schema !== 'string' || raw.schema.length > 100 || !isPlain(raw.sites) || !isPlain(raw.tables)) {
+    throw new InvalidSyncState("That isn't Amble's sync data.");
+  }
+  const sites: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw.sites)) {
+    if (typeof k !== 'string' || k.length > 32) throw new InvalidSyncState('Invalid site map.');
+    sites[k] = checkHlc(v, false, maxMs);
+  }
+  const tables: Record<string, TableState> = {};
+  for (const [name, entry] of Object.entries(raw.tables)) {
+    if (!isPlain(entry) || !Array.isArray(entry.cols) || !Array.isArray(entry.rows) || !Array.isArray(entry.dead)) {
+      throw new InvalidSyncState(`Invalid table ${name}.`);
+    }
+    const cols: string[] = [];
+    const seenCols = new Set<string>();
+    for (const c of entry.cols) {
+      if (typeof c !== 'string' || seenCols.has(c)) throw new InvalidSyncState(`Duplicate or invalid column in ${name}.`);
+      seenCols.add(c);
+      cols.push(c);
+    }
+    const rows: TableState['rows'] = [];
+    for (const r of entry.rows) {
+      if (!Array.isArray(r) || r.length !== 3 || !Array.isArray(r[1]) || !Array.isArray(r[2])) throw new InvalidSyncState(`Invalid row in ${name}.`);
+      if (r[1].length !== cols.length || r[2].length !== cols.length || !r[1].every(isValue)) throw new InvalidSyncState(`Invalid row values in ${name}.`);
+      rows.push([canonicalPk(r[0]), [...(r[1] as Value[])], r[2].map((h) => checkHlc(h, true, maxMs))]);
+    }
+    const dead: TableState['dead'] = [];
+    for (const d of entry.dead) {
+      if (!Array.isArray(d) || d.length !== 2) throw new InvalidSyncState(`Invalid tombstone in ${name}.`);
+      dead.push([canonicalPk(d[0]), checkHlc(d[1], true, maxMs)]);
+    }
+    tables[name] = { cols, rows, dead };
+  }
+  let aliases: [string, string, string][] | undefined;
+  if (raw.aliases !== undefined) {
+    if (!Array.isArray(raw.aliases)) throw new InvalidSyncState('Invalid aliases.');
+    aliases = [];
+    for (const a of raw.aliases) {
+      if (!Array.isArray(a) || a.length !== 3 || typeof a[0] !== 'string') throw new InvalidSyncState('Invalid alias.');
+      aliases.push([a[0], canonicalPk(a[1]), canonicalPk(a[2])]);
+    }
+  }
+  return { v: 1, schema: raw.schema, sites, tables, ...(aliases ? { aliases } : {}) };
+}
 
 const max = (a: string | undefined, b: string | undefined) => ((a ?? '') > (b ?? '') ? (a ?? '') : (b ?? ''));
 
@@ -132,7 +208,8 @@ export interface MergeResult {
  * place, or are settled the way the schema says (cleared, or removed with them), and the few rules
  * that span rows are put right again.
  */
-export function mergeState(db: Db, clock: Clock, remote: SyncState, schema: string): MergeResult {
+export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string): MergeResult {
+  const remote = normalizeSyncState(raw, clock.maxAcceptableMs());
   if (remote.schema > schema) throw new NewerSchema(`That copy was written by a newer Amble (${remote.schema}).`);
   // Local changes get their times first, so they can be weighed against the incoming ones.
   stamp(db, clock);

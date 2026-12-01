@@ -132,13 +132,38 @@ export function createDrive(token: string, fetchImpl: typeof fetch = fetch) {
 
 export type Drive = ReturnType<typeof createDrive>;
 
+/** Maximum expanded JSON size accepted when unpacking sync state, to stop gzip bombs. */
+export const MAX_UNPACK_BYTES = 128 * 1024 * 1024;
+
 /** A state file's bytes: JSON, gzipped. */
 export async function pack(value: unknown): Promise<Uint8Array> {
   const stream = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-export async function unpack<T>(bytes: Uint8Array): Promise<T> {
-  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return JSON.parse(await new Response(stream).text()) as T;
+export async function unpack<T>(bytes: Uint8Array, maxBytes = MAX_UNPACK_BYTES): Promise<T> {
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error('Sync data is too large.');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    combined.set(c, at);
+    at += c.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(combined)) as T;
 }
