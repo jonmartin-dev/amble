@@ -1,4 +1,4 @@
-import { Link, useRouter, useRouterState } from '@tanstack/react-router';
+import { Link, useCanGoBack, useRouter, useRouterState } from '@tanstack/react-router';
 import { AnimatePresence, motion, useDragControls, usePresence, type DragControls, type PanInfo } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import ArrowBack from '~icons/material-symbols/arrow-back-rounded';
@@ -7,6 +7,7 @@ import ChevronRight from '~icons/material-symbols/chevron-right-rounded';
 import Close from '~icons/material-symbols/close-rounded';
 import ExpandMore from '~icons/material-symbols/expand-more-rounded';
 import OpenInNew from '~icons/material-symbols/open-in-new-rounded';
+import { segment } from '../../../shared/format.ts';
 import type { DayLoad } from '../lib/api.ts';
 import { EXPANDED, isDetail, useInPane, useMedia } from '../lib/layout.ts';
 import { EMPHASIZED, type Origin } from '../lib/morph.ts';
@@ -68,19 +69,14 @@ export function ListLink({ groupId, className, children }: { groupId: string; cl
   );
 }
 
-/** Back to wherever the person came from, or a fallback when they landed here directly. */
+/** Back to wherever the person came from inside Amble, or a fallback when they landed here directly. */
 export function useBack(fallback = '/') {
   const router = useRouter();
-  return () => (window.history.length > 1 ? router.history.back() : void router.navigate({ to: fallback }));
+  const canGoBack = useCanGoBack();
+  return () => (canGoBack ? router.history.back() : void router.navigate({ to: fallback }));
 }
 
-/** Corners for one item in an M3 Expressive grouped list: round at the ends, tight between. */
-export function segment(i: number, n: number) {
-  if (n === 1) return 'rounded-3xl';
-  if (i === 0) return 'rounded-t-3xl rounded-b-md';
-  if (i === n - 1) return 'rounded-t-md rounded-b-3xl';
-  return 'rounded-md';
-}
+export { segment };
 
 export interface RowProps {
   icon?: ReactNode;
@@ -308,12 +304,6 @@ export function Sheet({
     at.current = pathname;
     if (open && matchMedia(EXPANDED).matches) onClose();
   }, [pathname, open, onClose]);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
 
   const onDragEnd = (_: unknown, info: PanInfo) => {
     if (info.offset.y > 120 || info.velocity.y > 600) onClose();
@@ -368,6 +358,7 @@ export function Sheet({
               maxHeight={maxHeight}
               controls={controls}
               onDragEnd={onDragEnd}
+              onClose={onClose}
               origin={origin}
               typing={opensTyping}
               card={card}
@@ -412,6 +403,7 @@ function SheetPanel({
   maxHeight,
   controls,
   onDragEnd,
+  onClose,
   origin,
   typing,
   card,
@@ -422,6 +414,7 @@ function SheetPanel({
   maxHeight: number;
   controls: DragControls;
   onDragEnd: (e: unknown, info: PanInfo) => void;
+  onClose: () => void;
   origin?: Origin | null;
   typing: boolean;
   card: boolean;
@@ -509,7 +502,7 @@ function SheetPanel({
     out.finished.then(() => remove.current?.(), () => {});
   }, [isPresent]);
 
-  useDialogFocus(ref);
+  useDialogFocus(ref, onClose);
 
   return (
     <motion.div
@@ -539,11 +532,13 @@ function SheetPanel({
 
 /**
  * Keyboard focus in a sheet or another dialog: it moves in as it opens (unless something in it took
- * it, like a box to type in), Tab goes round inside the topmost one, and it goes back to the button
- * that opened it once it's gone. Only when that button had a keyboard's focus ring, so a tap on a
- * phone doesn't leave one on it.
+ * it, like a box to type in), Tab goes round inside the topmost one, Escape closes only the topmost
+ * one, and focus goes back to the button that opened it once it's gone. Only when that button had a
+ * keyboard's focus ring, so a tap on a phone doesn't leave one on it.
  */
-export function useDialogFocus(ref: React.RefObject<HTMLDivElement | null>) {
+export function useDialogFocus(ref: React.RefObject<HTMLDivElement | null>, onClose?: () => void) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -551,7 +546,13 @@ export function useDialogFocus(ref: React.RefObject<HTMLDivElement | null>) {
     if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       const sheets = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
-      if (e.key !== 'Tab' || sheets[sheets.length - 1] !== el) return;
+      if (sheets[sheets.length - 1] !== el) return;
+      if (e.key === 'Escape' && closeRef.current) {
+        e.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
       const stops = [...el.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')];
       const at = document.activeElement;
       const first = stops[0];
@@ -568,6 +569,53 @@ export function useDialogFocus(ref: React.RefObject<HTMLDivElement | null>) {
       if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus({ preventScroll: true });
     };
   }, [ref]);
+}
+
+/** Calm M3 confirmation bottom sheet replacing browser-native confirm() dialogs. */
+export function ConfirmSheet({
+  open,
+  title,
+  body,
+  confirmLabel,
+  destructive = false,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  body: string;
+  confirmLabel: string;
+  destructive?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      label={title}
+      header={<p className="display pb-1 text-2xl font-medium">{title}</p>}
+      footer={
+        <div className="flex gap-2">
+          <button type="button" onClick={onClose} className="press h-12 flex-1 rounded-full bg-surface-high font-medium text-on-surface">
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onConfirm();
+            }}
+            className={`press h-12 flex-1 rounded-full font-medium ${destructive ? 'bg-surface-high text-error' : 'bg-primary text-on-primary'}`}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      }
+    >
+      <p className="text-on-surface-variant">{body}</p>
+    </Sheet>
+  );
 }
 
 /** Measures how tall a sheet's parts want to be, so the sheet can animate to fit them. */

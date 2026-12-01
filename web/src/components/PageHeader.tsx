@@ -18,8 +18,15 @@ export function PageHeader({ eyebrow, title }: { eyebrow?: ReactNode; title: Rea
     const close = (e: PointerEvent) => {
       if (!menuRef.current?.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     window.addEventListener('pointerdown', close);
-    return () => window.removeEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   return (
@@ -64,7 +71,7 @@ export function PageHeader({ eyebrow, title }: { eyebrow?: ReactNode; title: Rea
                   Settings
                 </Link>
                 <Link
-                  to="/activity"
+                  to="/settings/activity"
                   onClick={() => setOpen(false)}
                   className="flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left hover:bg-surface-highest"
                 >

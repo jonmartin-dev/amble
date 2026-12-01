@@ -1,6 +1,10 @@
 // Repeat rules for tasks, shared by the server (which schedules the next one) and the app (which
 // describes and edits them). Dates are YYYY-MM-DD. Weekdays are ISO: 1 is Monday, 7 is Sunday.
 
+import { joinWords, ordinal } from './format.ts';
+
+export { ordinal };
+
 export type RepeatUnit = 'day' | 'week' | 'month' | 'year';
 
 export interface Repeat {
@@ -53,17 +57,6 @@ export function weekdayName(day: number, style: 'long' | 'short' = 'long', local
 
 export function monthName(month: number, style: 'long' | 'short' = 'short', locale?: string) {
   return cachedFormatter(locale, `m:${style}`, { month: style, timeZone: 'UTC' }).format(new Date(Date.UTC(2024, month - 1, 15)));
-}
-
-export function ordinal(n: number) {
-  if (n === -1) return 'last';
-  const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
-  return `${n}${s}`;
-}
-
-function joinWords(words: string[]) {
-  if (words.length <= 1) return words.join('');
-  return `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
 }
 
 /** "Apr to Oct" for a run of months (wrapping past December), otherwise a list. */

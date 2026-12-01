@@ -707,7 +707,7 @@ export function recordUsage(
 /** Throws AiUnavailable when no model is set up or this month's spending has reached the cap. */
 export function requireAi(ai: Ai, db: Db, timezone: string): AiSetup {
   const setup = ai.setup();
-  if (!setup) throw new AiUnavailable('No AI model is set up on the server.');
+  if (!setup) throw new AiUnavailable('No AI model is set up yet.');
   if (spentAgainst(setup, db, timezone) >= setup.monthlyCapUsd) {
     throw new AiUnavailable(`This month's AI budget ($${setup.monthlyCapUsd}) is used up.`);
   }

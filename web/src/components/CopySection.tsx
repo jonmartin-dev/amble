@@ -5,15 +5,15 @@ import Download from '~icons/material-symbols/download-rounded';
 import Restore from '~icons/material-symbols/settings-backup-restore-rounded';
 import { restoreCopy, saveCopy } from '../lib/copies.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
-import { ListGroup, SectionTitle } from './ui.tsx';
+import { ConfirmSheet, ListGroup, SectionTitle } from './ui.tsx';
 
 /** Asks before putting a copy in place of what's here, and says why when it can't. */
 export function useRestoreCopy() {
   const snack = useSnackbar();
   const [restoring, setRestoring] = useState(false);
+  const [pending, setPending] = useState<File | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const restore = async (file: File) => {
-    if (!confirm(`Put the copy in ${file.name} in place of everything on this device? What's here now is replaced.`)) return;
     setRestoring(true);
     try {
       // Amble starts again on the copy once it's in place.
@@ -24,16 +24,29 @@ export function useRestoreCopy() {
     }
   };
   const input = (
-    <input
-      ref={picker}
-      type="file"
-      hidden
-      onChange={(e) => {
-        const file = e.target.files?.[0];
-        e.target.value = '';
-        if (file) void restore(file);
-      }}
-    />
+    <>
+      <input
+        ref={picker}
+        type="file"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) setPending(file);
+        }}
+      />
+      <ConfirmSheet
+        open={pending != null}
+        title="Restore this copy?"
+        body={pending ? `Put the copy in ${pending.name} in place of everything on this device? What's here now is replaced.` : ''}
+        confirmLabel="Restore"
+        destructive
+        onClose={() => setPending(null)}
+        onConfirm={() => {
+          if (pending) void restore(pending);
+        }}
+      />
+    </>
   );
   return { pick: () => picker.current?.click(), restoring, input };
 }

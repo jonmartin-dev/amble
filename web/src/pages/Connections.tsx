@@ -8,6 +8,7 @@ import { servedBy } from '../lib/api.ts';
 import { useDriveSync } from '../lib/drive-sync.ts';
 import { Link } from '@tanstack/react-router';
 import { expressive } from '../lib/motion.ts';
+import { useSnackbar } from '../lib/snackbar.tsx';
 
 type Assistant = 'claude' | 'chatgpt';
 
@@ -18,12 +19,17 @@ const ASSISTANTS: { value: Assistant; label: string }[] = [
 
 /** The connector's address with a copy button. Shown whole, since people sometimes type it. */
 function Address({ url }: { url: string | undefined }) {
+  const snack = useSnackbar();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     if (!url) return;
-    await navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      snack({ message: "Couldn't copy automatically — select the address and copy it." });
+    }
   };
   return (
     <div className="mt-2 -ml-5 flex items-center gap-2 rounded-2xl bg-surface-lowest p-2 pl-4 text-on-surface">

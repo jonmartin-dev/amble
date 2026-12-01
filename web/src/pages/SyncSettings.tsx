@@ -10,7 +10,7 @@ import Groups from '~icons/material-symbols/groups-outline-rounded';
 import PersonAdd from '~icons/material-symbols/person-add-outline-rounded';
 import Warning from '~icons/material-symbols/warning-outline-rounded';
 import { CopySection } from '../components/CopySection.tsx';
-import { ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
+import { ConfirmSheet, ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { isAllowedEndpointUrl } from '../../../shared/links.ts';
 import { api, ApiError, displayEmail, servedBy } from '../lib/api.ts';
 import { dateTimeLabel } from '../lib/dates.ts';
@@ -57,6 +57,7 @@ export function SyncSettings() {
   const [server, setServer] = useState(false);
   // On a server that turned this device's sign-in down: getting back in.
   const [again, setAgain] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
 
   useEffect(() => {
     void refreshStatus().catch(() => {});
@@ -141,8 +142,6 @@ export function SyncSettings() {
 
   const onServer = status?.target?.kind === 'server';
   const stop = () => {
-    const where = onServer ? 'on your server' : 'in Google Drive';
-    if (!confirm(`Stop syncing on this device? What’s here stays here, and the copy ${where} stays for your other devices.`)) return;
     void run('Stopping', async () => {
       await api('/sync', { method: 'DELETE' });
       forgetToken();
@@ -424,13 +423,22 @@ export function SyncSettings() {
           )}
 
           <SectionTitle>Stop</SectionTitle>
-          <button type="button" disabled={busy} onClick={stop} className={quiet}>
+          <button type="button" disabled={busy} onClick={() => setConfirmStop(true)} className={quiet}>
             Stop syncing on this device
           </button>
         </>
       )}
 
       <CopySection syncing={!!status?.on} />
+      <ConfirmSheet
+        open={confirmStop}
+        title="Stop syncing on this device?"
+        body={`What's here stays here, and the copy ${onServer ? 'on your server' : 'in Google Drive'} stays for your other devices.`}
+        confirmLabel="Stop"
+        destructive
+        onClose={() => setConfirmStop(false)}
+        onConfirm={stop}
+      />
     </>
   );
 }

@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import CalendarMonth from '~icons/material-symbols/calendar-month-outline-rounded';
 import Warning from '~icons/material-symbols/warning-outline-rounded';
-import { ListGroup, SectionTitle, SubpageHeader, Switch } from '../components/ui.tsx';
+import { ConfirmSheet, ListGroup, SectionTitle, SubpageHeader, Switch } from '../components/ui.tsx';
 import { api, type Calendars } from '../lib/api.ts';
 import { allowCalendar, calendarAllowed, readPhoneCalendars } from '../lib/calendar.ts';
 import { native } from '../lib/native.ts';
@@ -20,6 +20,7 @@ export function CalendarsPage() {
   const snack = useSnackbar();
   const { data } = useCalendars();
   const [busy, setBusy] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
   // Android can take the permission back from its own settings.
   const [allowed, setAllowed] = useState<boolean | null>(null);
   useEffect(() => {
@@ -61,7 +62,6 @@ export function CalendarsPage() {
   };
 
   const stop = async () => {
-    if (!confirm("Stop using this phone's calendars? Their events leave Amble, and days count as free again.")) return;
     setBusy(true);
     try {
       await api('/calendars/phone', { method: 'DELETE' });
@@ -137,11 +137,20 @@ export function CalendarsPage() {
           {data.calendars.length === 0 && <p className="mt-6 px-1 text-on-surface-variant">This phone has no calendars yet.</p>}
           <p className="mt-3 px-1 text-sm text-on-surface-variant">Amble reads them again whenever it opens.</p>
           <SectionTitle>Stop</SectionTitle>
-          <button type="button" disabled={busy} onClick={() => void stop()} className={quiet}>
+          <button type="button" disabled={busy} onClick={() => setConfirmStop(true)} className={quiet}>
             Stop using this phone's calendars
           </button>
         </>
       )}
+      <ConfirmSheet
+        open={confirmStop}
+        title="Stop using calendars?"
+        body="Their events leave Amble, and days count as free again."
+        confirmLabel="Stop"
+        destructive
+        onClose={() => setConfirmStop(false)}
+        onConfirm={() => void stop()}
+      />
     </>
   );
 }

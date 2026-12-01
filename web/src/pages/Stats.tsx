@@ -7,7 +7,8 @@ import type { Stats as StatsData, TimeOfDayBucket } from '../lib/api.ts';
 import { firstName, monthShort, shortDate, weekdayName } from '../lib/dates.ts';
 import { useStats } from '../lib/queries.ts';
 
-const PALETTE = ['green', 'blue', 'orange', 'violet', 'rose', 'teal', 'lime'];
+// Alternate primary-side and tertiary-side slots so neighboring household members contrast well in dark mode.
+const PALETTE = ['green', 'orange', 'blue', 'rose', 'violet', 'lime', 'teal'];
 
 /** One chart color per person, from their own color unless someone already has it. */
 function seriesColors(members: StatsData['members']) {
@@ -42,7 +43,7 @@ function Weekly({ data, colors }: { data: StatsData; colors: Map<string, string>
         {data.weeks.map((w, i) => (
           <div key={w.start} className="flex h-full flex-1 flex-col justify-end" title={`Week of ${shortDate(w.start)}: ${w.total}`}>
             <div
-              className="grow-up flex flex-col-reverse overflow-hidden rounded-lg"
+              className="grow-up flex flex-col-reverse gap-px overflow-hidden rounded-lg"
               style={{ height: `${(w.total / max) * 100}%`, animationDelay: `${i * 20}ms` }}
             >
               {order.map((id) =>

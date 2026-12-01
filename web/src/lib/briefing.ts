@@ -14,9 +14,10 @@ export function briefingShown(date: string) {
   }
 }
 
-/** Whether the briefing opens by itself: today's, not seen on any device, and not shown here yet. */
+/** Whether the briefing opens by itself: today's, not seen, not shown yet, and there is something to brief on. */
 export function briefingDue(b: BriefingData | undefined) {
-  return !!b && !b.seen && !briefingShown(b.date);
+  if (!b || b.seen || briefingShown(b.date)) return false;
+  return b.load.tasks > 0 || b.carriedOver.length > 0 || b.handedOver.length > 0 || b.suggestions.length > 0 || b.events.length > 0;
 }
 
 export function rememberShown(date: string) {

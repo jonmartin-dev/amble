@@ -7,7 +7,9 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  redirect,
   RouterProvider,
+  useCanGoBack,
   useNavigate,
   useParams,
   useRouterState,
@@ -200,6 +202,7 @@ function Root() {
   // until the new one is ready; keying on the location would build the old page again in between.
   const shown = useRouterState({ select: (s) => s.matches.at(-1)?.pathname ?? s.location.pathname });
   const navigate = useNavigate();
+  const canGoBack = useCanGoBack();
   const [adding, setAdding] = useState(false);
   const [addLoaded, setAddLoaded] = useState(false);
   useEffect(() => {
@@ -426,7 +429,7 @@ function Root() {
               path={stage.path}
               onBack={(closed) => {
                 shrunk.current = closed ? stage.path : null;
-                if (window.history.length > 1) window.history.back();
+                if (canGoBack) router.history.back();
                 else void navigate({ to: lastTab as '/' });
               }}
               backGesture={motion.back}
@@ -475,10 +478,11 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/backlog', component: Backlog }),
   createRoute({ getParentRoute: () => rootRoute, path: '/calendar', component: Calendar }),
   createRoute({ getParentRoute: () => rootRoute, path: '/stats', component: Stats }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/appearance', component: Appearance }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/connections', component: ConnectionsPage }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/household', component: Household }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings', component: Settings }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/settings/appearance', component: Appearance }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/settings/connections', component: ConnectionsPage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/settings/household', component: Household }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/settings/activity', component: Activity }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/groups', component: GroupsSettings }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/capacity', component: Capacity }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/ai', component: AiSettings }),
@@ -488,8 +492,12 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/notifications', component: Notifications }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/sync', component: SyncSettings }),
   createRoute({ getParentRoute: () => rootRoute, path: '/settings/server', component: ServerSettingsPage }),
+  // Legacy root settings URLs kept as redirects so existing links and bookmarks keep working.
+  createRoute({ getParentRoute: () => rootRoute, path: '/appearance', beforeLoad: () => { throw redirect({ to: '/settings/appearance', replace: true }); } }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/connections', beforeLoad: () => { throw redirect({ to: '/settings/connections', replace: true }); } }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/household', beforeLoad: () => { throw redirect({ to: '/settings/household', replace: true }); } }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/activity', beforeLoad: () => { throw redirect({ to: '/settings/activity', replace: true }); } }),
   createRoute({ getParentRoute: () => rootRoute, path: '/briefing', component: Briefing }),
-  createRoute({ getParentRoute: () => rootRoute, path: '/activity', component: Activity }),
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/task/$taskId',

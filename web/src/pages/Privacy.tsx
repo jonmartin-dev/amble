@@ -1,4 +1,5 @@
-import { appUrl, servedBy } from '../lib/api.ts';
+import { Link } from '@tanstack/react-router';
+import { servedBy } from '../lib/api.ts';
 import { tokenEndpointHost } from '../lib/google.ts';
 import { native } from '../lib/native.ts';
 import { useSession } from '../lib/queries.ts';
@@ -22,9 +23,9 @@ export function Privacy() {
   const server = servedBy;
   return (
     <main className="mx-auto max-w-xl px-6 py-12 leading-relaxed">
-      <a href={appUrl('/')} className="tap -mx-3 inline-flex h-10 items-center rounded-full px-3 text-sm font-medium text-primary">
+      <Link to="/" className="tap -mx-3 inline-flex h-10 items-center rounded-full px-3 text-sm font-medium text-primary">
         Amble
-      </a>
+      </Link>
       <h1 className="display mt-4 text-4xl font-medium">Privacy</h1>
       <p className="mt-2 text-on-surface-variant">Last updated November 29, 2026</p>
 
@@ -65,7 +66,7 @@ export function Privacy() {
         <h2>Reminders</h2>
         <p>
           {native
-            ? 'A reminder you set is handed to your phone, which shows it at its time. With sync on, the phone also checks your household’s file in Drive about every 15 minutes for reminders you set elsewhere. Nothing goes through a push service.'
+            ? 'A reminder you set is handed to your phone, which shows it at its time. With sync on, the phone also checks your household’s server or file in Drive about every 15 minutes for reminders you set elsewhere. Nothing goes through a push service.'
             : 'A reminder you set shows as a notification from this browser while Amble is open. Nothing goes through a push service.'}
         </p>
         <h2>Calendars</h2>
@@ -119,7 +120,7 @@ export function Privacy() {
           With a server, you can connect Claude or ChatGPT to Amble. Then it can read and change your tasks, lists and plans when you
           ask it to, acting as you, and look at photos and text files the server has. What it reads becomes part of that conversation
           and is handled under your Anthropic or OpenAI account's privacy settings. Changes it makes show in Activity as made through
-          it. You can disconnect it any time on the server's page.
+          it. You can disconnect it any time in Settings, Your server, or on the server's page.
         </p>
         <h2>Sharing</h2>
         <p>Amble never sells your data or shares it with anyone besides the services named above. There are no ads or trackers.</p>

@@ -71,7 +71,7 @@ export function Settings() {
       <SectionTitle>You</SectionTitle>
       <ListGroup
         rows={[
-          { icon: <Palette className="size-6" />, title: 'Appearance', subtitle: 'Palette, contrast, light and dark', to: '/appearance' },
+          { icon: <Palette className="size-6" />, title: 'Appearance', subtitle: 'Palette, contrast, light and dark', to: '/settings/appearance' },
           { icon: <AnimationIcon className="size-6" />, title: 'Motion', subtitle: 'How pages and rows move', to: '/settings/motion' },
           { icon: <TouchIcon className="size-6" />, title: 'Touch', subtitle: 'Haptics, ripples and gestures', to: '/settings/touch' },
           { icon: <Timer className="size-6" />, title: 'Daily capacity', subtitle: capacitySummary(me), to: '/settings/capacity' },
@@ -107,7 +107,7 @@ export function Settings() {
             icon: <Group className="size-6" />,
             title: 'People',
             subtitle: household ? `${household.members.length} ${household.members.length === 1 ? 'person' : 'people'}` : undefined,
-            to: '/household',
+            to: '/settings/household',
           },
           {
             icon: <Folder className="size-6" />,
@@ -115,7 +115,7 @@ export function Settings() {
             subtitle: groups ? `${taskGroups} ${taskGroups === 1 ? 'group' : 'groups'}, ${lists} ${lists === 1 ? 'list' : 'lists'}` : undefined,
             to: '/settings/groups',
           },
-          { icon: <History className="size-6" />, title: 'Activity', subtitle: 'What changed, and who changed it', to: '/activity' },
+          { icon: <History className="size-6" />, title: 'Activity', subtitle: 'What changed, and who changed it', to: '/settings/activity' },
         ]}
       />
 
@@ -147,7 +147,7 @@ export function Settings() {
             icon: <Forum className="size-6" />,
             title: 'Connect an assistant',
             subtitle: 'Plan from Claude or ChatGPT, with your own Amble server',
-            to: '/connections',
+            to: '/settings/connections',
           },
         ]}
       />

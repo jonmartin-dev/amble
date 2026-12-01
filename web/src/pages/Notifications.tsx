@@ -2,17 +2,15 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useState } from 'react';
 import Alarm from '~icons/material-symbols/alarm-outline-rounded';
-import Close from '~icons/material-symbols/close-rounded';
-import Devices from '~icons/material-symbols/devices-outline-rounded';
 import Bell from '~icons/material-symbols/notifications-active-outline-rounded';
 import Phone from '~icons/material-symbols/phone-android-outline-rounded';
 import { pushHint } from '../components/ReminderSheet.tsx';
 import { ListGroup, SectionTitle, segment, SubpageHeader, Switch } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
 import { allowExactReminders, exactReminders, native } from '../lib/native.ts';
-import { reminderLabel, shortDate, isoDate } from '../lib/dates.ts';
+import { reminderLabel } from '../lib/dates.ts';
 import { disablePush, enablePush, usePushState, type PushState } from '../lib/push.ts';
-import { usePushDevices, useReminders } from '../lib/queries.ts';
+import { useReminders } from '../lib/queries.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
 
 export function notificationSummary(state: PushState | null) {
@@ -32,15 +30,13 @@ export function notificationSummary(state: PushState | null) {
   }
 }
 
-/** Settings → Notifications: reminders on this device, your other devices, and what's coming up. */
+/** Settings → Notifications: reminders on this device and what's coming up. */
 export function Notifications() {
   const qc = useQueryClient();
   const snack = useSnackbar();
   const push = usePushState();
-  const { data } = usePushDevices();
   const { data: upcoming } = useReminders();
   const [busy, setBusy] = useState(false);
-  const others = data?.devices.filter((d) => d.endpoint !== push.endpoint) ?? [];
   // In the Android app: whether reminders can show on the minute, checked again on coming back from Android's settings.
   const [exact, setExact] = useState<boolean | null>(null);
   const checkExact = useCallback(() => (native ? void exactReminders().then(setExact, () => setExact(null)) : undefined), []);
@@ -76,15 +72,6 @@ export function Notifications() {
     try {
       const result = await api<{ sent: number; devices: number }>('/push/test', { method: 'POST', body: '{}' });
       snack({ message: result.sent ? `Sent to ${result.sent === 1 ? 'one device' : `${result.sent} devices`}.` : "It didn't reach any device. Turn notifications off and on again here." });
-    } catch (e) {
-      snack({ message: (e as Error).message });
-    }
-    void qc.invalidateQueries({ queryKey: ['push'] });
-  };
-
-  const forget = async (id: string) => {
-    try {
-      await api(`/push/devices/${id}`, { method: 'DELETE' });
     } catch (e) {
       snack({ message: (e as Error).message });
     }
@@ -150,26 +137,8 @@ export function Notifications() {
       <p className="mt-2 px-1 text-sm text-on-surface-variant">
         {native
           ? 'Your phone shows each reminder at its time, even with Amble closed.'
-          : 'In a browser, a reminder shows while Amble is open. Keep it open in a tab, or install it, to be reminded.'}
+          : 'In a browser, reminders show while Amble is open. To get reminders while Amble is closed, use the Android app.'}
       </p>
-
-      {others.length > 0 && (
-        <>
-          <SectionTitle>Your other devices</SectionTitle>
-          <ListGroup
-            rows={others.map((d) => ({
-              icon: <Devices className="size-6" />,
-              title: d.device ?? 'A device',
-              subtitle: d.lastSentAt ? `Last reminded ${shortDate(isoDate(new Date(d.lastSentAt)))}` : `Added ${shortDate(isoDate(new Date(d.createdAt)))}`,
-              trailing: (
-                <button type="button" onClick={() => void forget(d.id)} aria-label={`Stop reminders on ${d.device ?? 'this device'}`} className="grid size-10 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high">
-                  <Close className="size-5" aria-hidden />
-                </button>
-              ),
-            }))}
-          />
-        </>
-      )}
 
       <SectionTitle>Coming up</SectionTitle>
       {upcoming?.length ? (

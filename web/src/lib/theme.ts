@@ -147,8 +147,8 @@ const groupSlots: Record<string, ['primary' | 'tertiary', number]> = {
   orange: ['tertiary', 0],
   lime: ['tertiary', 1],
 };
-// Degrees of hue between neighboring slots: enough to tell groups apart, close enough to stay in the theme.
-const SLOT_STEP = 24;
+// Degrees of hue between neighboring slots: enough to tell groups and people apart in both light and dark mode, close enough to stay in the theme.
+const SLOT_STEP = 32;
 
 // Amber for busy days, harmonized like the group colors.
 const WARM = '#c98a12';

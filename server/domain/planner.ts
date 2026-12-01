@@ -2,6 +2,7 @@
 // fit, with plain reasons. The model can reword the reasons (server/ai/plan.ts), but the choices stay
 // here, so they're explainable and testable.
 import { and, eq, gt, ne } from 'drizzle-orm';
+import { joinWords, ordinal } from '../../shared/format.ts';
 import type { Db } from '../db/index.ts';
 import { activity, dayRecords, members, tasks, type DayRecord, type Member, type StoredSuggestion } from '../db/schema.ts';
 import { addDays, daysBetween, planningDate, planningDayStart, weekday } from '../lib/dates.ts';
@@ -66,16 +67,6 @@ function dayName(date: string, today: string) {
   return Math.abs(d) < 7 ? name : `${name} the ${ordinal(day.day)}`;
 }
 
-function ordinal(n: number) {
-  const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
-  return `${n}${s}`;
-}
-
-function listOf(words: string[]) {
-  if (words.length <= 1) return words.join('');
-  return `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
-}
-
 function waited(createdOn: string, today: string) {
   const days = daysBetween(createdOn, today);
   if (days >= 14) return `It's been waiting ${Math.floor(days / 7)} weeks`;
@@ -91,7 +82,7 @@ function reasonFor(t: TaskDetail, today: string, createdOn: string, ahead: DayLo
   else if (t.dueDate && daysBetween(today, t.dueDate) <= 14) {
     const before = ahead.filter((d) => d.date <= t.dueDate!);
     const heavy = before.filter((d) => d.level === 'full' || d.level === 'over');
-    if (heavy.length) parts.push(`Due ${dayName(t.dueDate, today)}, and ${listOf(heavy.map((d) => dayName(d.date, today)))} ${heavy.length === 1 ? 'looks' : 'look'} full.`);
+    if (heavy.length) parts.push(`Due ${dayName(t.dueDate, today)}, and ${joinWords(heavy.map((d) => dayName(d.date, today)))} ${heavy.length === 1 ? 'looks' : 'look'} full.`);
     else parts.push(`Due ${dayName(t.dueDate, today)}.`);
   } else if (t.mustDo) parts.push('Marked must-do.');
   const wait = waited(createdOn, today);

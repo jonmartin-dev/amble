@@ -2,6 +2,7 @@
 // privacy policy. They're built from the app's own parts (its styles, theme engine and icons), so
 // the site looks and moves like Amble does.
 import type { ComponentType, CSSProperties, ReactNode, SVGProps } from 'react';
+import { segment } from '../shared/format.ts';
 import Android from '~icons/material-symbols/android';
 import ArrowBack from '~icons/material-symbols/arrow-back-rounded';
 import Attach from '~icons/material-symbols/attach-file-rounded';
@@ -169,14 +170,6 @@ function Badge({ icon: I, className = 'bg-secondary-container text-on-secondary-
       <I className="size-6" aria-hidden />
     </span>
   );
-}
-
-/** The rows of a grouped list: round at the ends of the group, nearly square between (segment() in the app). */
-function segment(i: number, n: number) {
-  if (n === 1) return 'rounded-3xl';
-  if (i === 0) return 'rounded-t-3xl rounded-b-md';
-  if (i === n - 1) return 'rounded-t-md rounded-b-3xl';
-  return 'rounded-md';
 }
 
 const shots = [

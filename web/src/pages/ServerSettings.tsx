@@ -3,12 +3,13 @@
 // model, and bringing a household over from Google Drive. Connecting Drive needs Google in a
 // browser, so that one step opens the server's page.
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import Dns from '~icons/material-symbols/dns-outline';
 import Forum from '~icons/material-symbols/forum-outline-rounded';
 import Neurology from '~icons/material-symbols/neurology-outline-rounded';
 import OpenInNew from '~icons/material-symbols/open-in-new-rounded';
 import { JoinCode } from '../components/JoinCode.tsx';
-import { ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
+import { ConfirmSheet, ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { api, ApiError, displayEmail, type ServerSettings as Settings } from '../lib/api.ts';
 import { dateTimeLabel } from '../lib/dates.ts';
 import { useDriveSync } from '../lib/drive-sync.ts';
@@ -32,6 +33,7 @@ export function ServerSettingsPage() {
       </>
     );
   }
+
   return (
     <>
       <SubpageHeader title="Your server" />
@@ -72,6 +74,8 @@ function Loaded({ data }: { data: Settings }) {
     onError: failed,
   });
 
+  const [confirmStopDrive, setConfirmStopDrive] = useState(false);
+
   return (
     <>
       <section className="rounded-[2rem] bg-secondary-container p-5 text-on-secondary-container">
@@ -98,7 +102,7 @@ function Loaded({ data }: { data: Settings }) {
       <SectionTitle>Claude and ChatGPT</SectionTitle>
       <ListGroup
         rows={[
-          { icon: <Forum className="size-6" />, title: 'Connect one', subtitle: 'Plan from Claude or ChatGPT, as you', to: '/connections' },
+          { icon: <Forum className="size-6" />, title: 'Connect one', subtitle: 'Plan from Claude or ChatGPT, as you', to: '/settings/connections' },
           ...data.connections.map((g) => ({
             title: g.clientName,
             subtitle: `Connected ${when(g.createdAt)} · last used ${when(g.lastUsedAt)}`,
@@ -148,9 +152,7 @@ function Loaded({ data }: { data: Settings }) {
               <button
                 type="button"
                 disabled={drive.isPending}
-                onClick={() => {
-                  if (confirm('Stop syncing your server with Google Drive? Its data stays, and so does the file in Drive.')) drive.mutate('stop');
-                }}
+                onClick={() => setConfirmStopDrive(true)}
                 className={`mt-2 ${quiet}`}
               >
                 Stop syncing with Drive
@@ -170,6 +172,15 @@ function Loaded({ data }: { data: Settings }) {
           )}
         </>
       )}
+      <ConfirmSheet
+        open={confirmStopDrive}
+        title="Stop syncing with Drive?"
+        body="Your server's data stays, and so does the file in Google Drive."
+        confirmLabel="Stop"
+        destructive
+        onClose={() => setConfirmStopDrive(false)}
+        onConfirm={() => drive.mutate('stop')}
+      />
     </>
   );
 }

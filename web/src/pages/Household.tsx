@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 import PersonAdd from '~icons/material-symbols/person-add-outline-rounded';
 import { Avatar } from '../components/Avatar.tsx';
-import { SectionTitle, SubpageHeader } from '../components/ui.tsx';
+import { ConfirmSheet, SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { Link } from '@tanstack/react-router';
 import { api, displayEmail, type HouseholdMember } from '../lib/api.ts';
 import { useDriveSync } from '../lib/drive-sync.ts';
@@ -18,6 +18,7 @@ export function Household() {
   const { data } = useMembers();
   const [adding, setAdding] = useState<{ email: string; name: string } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState<HouseholdMember | null>(null);
   const admin = me?.role === 'admin';
   // With the household's own server, people get in with a code; adding them here first lets them be handed tasks.
   const onServer = useDriveSync().status?.target?.kind === 'server';
@@ -106,7 +107,7 @@ export function Household() {
                   {admin && m.role !== 'admin' && (
                     <button
                       type="button"
-                      onClick={() => confirm(`Remove ${m.name} from the household? Their tasks stay, unassigned.`) && remove.mutate(m)}
+                      onClick={() => setRemoving(m)}
                       className="mt-2 rounded-full px-3 py-2 text-sm font-medium text-error hover:bg-surface-high"
                     >
                       Remove from household
@@ -188,7 +189,7 @@ export function Household() {
                 <input
                   value={adding.email}
                   onChange={(e) => setAdding({ ...adding, email: e.target.value })}
-                  placeholder="Their Google email"
+                  placeholder="Their email"
                   aria-label="Email"
                   type="email"
                   className="rounded-2xl bg-surface-high px-4 py-3 outline-none placeholder:text-on-surface-variant"
@@ -207,6 +208,17 @@ export function Household() {
           </AnimatePresence>
         </>
       )}
+      <ConfirmSheet
+        open={removing != null}
+        title={removing ? `Remove ${removing.name}?` : 'Remove person?'}
+        body={removing ? `Remove ${removing.name} from the household? Their tasks stay, unassigned.` : ''}
+        confirmLabel="Remove"
+        destructive
+        onClose={() => setRemoving(null)}
+        onConfirm={() => {
+          if (removing) remove.mutate(removing);
+        }}
+      />
     </>
   );
 }
