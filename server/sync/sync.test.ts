@@ -1,15 +1,15 @@
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { openDatabase, type Db } from '../db/index.ts';
-import { groups, listItems, members, reminders, subtasks, tasks, type Member } from '../db/schema.ts';
+import { activity, busyDays, groups, listItems, members, reminders, subtasks, tasks, type Member } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import type { Actor } from '../domain/household.ts';
 import { addListItems } from '../domain/lists.ts';
 import { setReminder } from '../domain/reminders.ts';
 import { completeTasks, createTasks, getTask, updateTask } from '../domain/tasks.ts';
 import { startCapture, stamp } from './capture.ts';
-import { Clock } from './hlc.ts';
-import { exportState, mergeState, missingMine, type SyncState } from './state.ts';
+import { Clock, formatHlc } from './hlc.ts';
+import { exportState, mergeState, missingMine, pruneHistory, type SyncState } from './state.ts';
 import { SYNCED } from './tables.ts';
 
 const SCHEMA = '0010_sync';
@@ -294,5 +294,39 @@ describe('sync', () => {
     mergeState(server, serverClock, a.state(), SCHEMA);
     expect(server.select().from(tasks).get()?.title).toBe('Old task, renamed');
     expect(stamp(server, serverClock)).toBe(0);
+  });
+
+  it('prunes old busy_days (>90d) without creating tombstones, prunes old tombstones (>180d), and keeps activity forever', () => {
+    const now = Date.UTC(2026, 6, 1, 12); // 2026-07-01
+    const a = device('aaaa');
+    a.member = a.db.insert(members).values({ email: 'jon@example.com', name: 'Jon', timezone: 'America/Chicago', role: 'admin' }).returning().get();
+    // 100d old vs 30d old busy_days
+    a.db.insert(busyDays).values([
+      { memberId: a.member.id, date: '2026-03-01', minutes: 90, events: 2 },
+      { memberId: a.member.id, date: '2026-06-01', minutes: 60, events: 1 },
+    ]).run();
+    // Old activity (>200d) must never be deleted
+    a.db.insert(activity).values({ memberId: a.member.id, via: 'app', action: 'task.created', createdAt: new Date(now - 365 * 86_400_000) }).run();
+    stamp(a.db, a.clock);
+    // Insert an old tombstone (200d ago) and a recent tombstone (30d ago)
+    const oldHlc = formatHlc(now - 200 * 86_400_000, 0, 'aaaa0000');
+    const newHlc = formatHlc(now - 30 * 86_400_000, 0, 'aaaa0000');
+    a.db.$client.prepare(`INSERT INTO sync_tombstones (tbl, pk, hlc) VALUES ('tasks', '["old"]', ?), ('tasks', '["new"]', ?)`).run(oldHlc, newHlc);
+
+    const pruned = pruneHistory(a.db, now);
+    expect(pruned).toEqual({ busyDays: 1, tombstones: 1 });
+    expect(a.db.select().from(busyDays).all().map((b) => b.date)).toEqual(['2026-06-01']);
+    // No tombstone created for the pruned busy_day, and its sync_cells are cleaned up.
+    expect(a.db.$client.prepare(`SELECT tbl, pk FROM sync_tombstones`).all()).toEqual([{ tbl: 'tasks', pk: '["new"]' }]);
+    expect(a.db.$client.prepare(`SELECT pk FROM sync_cells WHERE tbl = 'busy_days'`).all()).toEqual([
+      { pk: JSON.stringify([a.member.id, '2026-06-01']) },
+      { pk: JSON.stringify([a.member.id, '2026-06-01']) },
+      { pk: JSON.stringify([a.member.id, '2026-06-01']) },
+      { pk: JSON.stringify([a.member.id, '2026-06-01']) },
+    ]);
+    // Activity is kept forever.
+    expect(a.db.select().from(activity).all()).toHaveLength(1);
+    // Sync capture recording is still enabled afterwards.
+    expect((a.db.$client.prepare(`SELECT "on" FROM sync_capture WHERE id = 1`).get() as { on: number }).on).toBe(1);
   });
 });

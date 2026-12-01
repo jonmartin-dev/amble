@@ -22,11 +22,13 @@ import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { attachments, groups, members, tasks, type Member } from '../db/schema.ts';
 import { FileTooBig, tooBigMessage, type FileStore } from '../domain/files.ts';
+import { openReminderTimes, upcomingReminders } from '../domain/reminders.ts';
+import { richReminder } from '../notify/reminders.ts';
 import type { Env } from '../env.ts';
 import { html, page } from '../pages.ts';
 import { pack, unpack } from './drive.ts';
 import type { SyncService } from './service.ts';
-import { exportState, InvalidSyncState, mergeState, NewerSchema, normalizeSyncState, type SyncState } from './state.ts';
+import { exportState, InvalidSyncState, mergeState, NewerSchema, normalizeSyncState, stateFingerprint, type SyncState } from './state.ts';
 
 /** Where the Android app asks to be sent back to after signing in. */
 export const APP_RETURN = 'dev.jonmartin.amble://signed-in';
@@ -183,12 +185,8 @@ export function registerSyncHub(
     return token ? resolveSession(db, token) : null;
   };
 
-  // The household as it is here, and its version: devices ask with the version they have.
-  function current() {
-    const state = exportState(db, service.clock, schema);
-    const json = JSON.stringify(state);
-    return { state, etag: `"${createHash('sha256').update(json).digest('base64url').slice(0, 32)}"` };
-  }
+  // The household's version from indexed sync metadata: 304 polls skip exportState and gzip.
+  const etagOf = () => `"${createHash('sha256').update(stateFingerprint(db, service.clock, schema)).digest('base64url').slice(0, 32)}"`;
 
   // Which model the server has, so a device with none of its own can use it: on every answer, so a
   // change here reaches devices with their next round.
@@ -253,13 +251,35 @@ export function registerSyncHub(
 
   app.get('/sync/state', async (c) => {
     if (!deviceMember(c)) return c.json({ error: 'Sign in again.' }, 401);
-    const { state, etag } = current();
+    const etag = etagOf();
     if (c.req.header('if-none-match') === etag) {
       c.header('Amble-AI', aiHeader());
       c.header('ETag', etag);
       return c.body(null, 304);
     }
-    return answer(c, state, etag);
+    return answer(c, exportState(db, service.clock, schema), etag);
+  });
+
+  // Lightweight reminder check for Android's background worker: only this member's coming reminders
+  // and open reminder times, avoiding downloading the full household SyncState every 15 minutes.
+  app.get('/sync/reminders', (c) => {
+    const member = deviceMember(c);
+    if (!member) return c.json({ error: 'Sign in again.' }, 401);
+    const now = Date.now();
+    const coming: Record<string, ReturnType<typeof richReminder>> = {};
+    for (const r of upcomingReminders(db, member)) {
+      if (r.at.getTime() <= now) continue;
+      coming[r.id] = richReminder(r.id, r.task, r.context, member, r.at);
+      if (Object.keys(coming).length >= 100) break;
+    }
+    const open = openReminderTimes(db, member);
+    const body = JSON.stringify({ coming, open });
+    const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 32)}"`;
+    c.header('ETag', etag);
+    c.header('Cache-Control', 'no-store');
+    if (c.req.header('if-none-match') === etag) return c.body(null, 304);
+    c.header('Content-Type', 'application/json; charset=utf-8');
+    return c.body(body, 200);
   });
 
   app.put('/sync/state', bodyLimit({ maxSize: MAX_STATE_BYTES, onError: (c) => c.json({ error: 'That is too much to sync at once.' }, 413) }), async (c) => {
@@ -285,8 +305,8 @@ export function registerSyncHub(
     if (spared) keepPeople(db, spared);
     // A model the household set while it was on Google Drive becomes the server's own (admins only).
     if (member.role === 'admin' && adoptHouseholdAi(ai)) service.stamp();
-    const { state, etag } = current();
-    return answer(c, state, etag);
+    const state = exportState(db, service.clock, schema);
+    return answer(c, state, etagOf());
   });
 
   // ---- files on tasks ------------------------------------------------------------------------

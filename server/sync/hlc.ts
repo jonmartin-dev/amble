@@ -22,8 +22,10 @@ export function newSite(): string {
   return site;
 }
 
-const format = (ms: number, counter: number, site: string) =>
+export const formatHlc = (ms: number, counter = 0, site = '00000000') =>
   `${ms.toString(36).padStart(MS_WIDTH, '0')}.${counter.toString(36).padStart(COUNTER_WIDTH, '0')}.${site}`;
+
+const format = formatHlc;
 
 export function parse(hlc: string) {
   const [ms, counter, site] = hlc.split('.');

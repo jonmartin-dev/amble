@@ -448,4 +448,35 @@ describe('syncing with the household’s own server', () => {
     expect(pageHtml).not.toContain('Phishing message');
     expect(pageHtml).not.toContain('Fake alert');
   });
+
+  it('serves lightweight /sync/reminders with ETag 304 and private-group isolation', async () => {
+    const home = server();
+    const samToken = createSession(home.db, home.sam.id, 'sam-phone');
+    const aliToken = createSession(home.db, home.ali.id, 'ali-phone');
+    const sams = phone(home);
+    await sams.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.sam.id)) });
+    const later = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const shared = (await sams.call('POST', '/tasks', { title: 'Call vet', remindAt: later })).json.task as { id: string; reminder: { id: string } };
+    const priv = (await sams.call('POST', '/groups', { name: 'Private', private: true })).json.group as { id: string };
+    await sams.call('POST', '/tasks', { title: 'Secret gift', groupId: priv.id, remindAt: later });
+    await sams.call('POST', '/sync/run', {});
+
+    expect((await home.app.request(`${HOME}/sync/reminders`)).status).toBe(401);
+
+    const res = await home.app.request(`${HOME}/sync/reminders`, { headers: { authorization: `Bearer ${samToken}` } });
+    expect(res.status).toBe(200);
+    const etag = res.headers.get('etag');
+    expect(etag).toBeTruthy();
+    const body = (await res.json()) as { coming: Record<string, { title: string; isPrivate: boolean }>; open: Record<string, number> };
+    expect(Object.values(body.coming).map((r) => r.title).sort()).toEqual(['Call vet', 'Secret gift']);
+    expect(Object.keys(body.open)).toHaveLength(2);
+    expect(body.coming[shared.reminder.id]?.isPrivate).toBe(false);
+
+    const unchanged = await home.app.request(`${HOME}/sync/reminders`, { headers: { authorization: `Bearer ${samToken}`, 'if-none-match': etag! } });
+    expect(unchanged.status).toBe(304);
+
+    // Ali has no reminders and sees none of Sam's.
+    const aliRes = await home.app.request(`${HOME}/sync/reminders`, { headers: { authorization: `Bearer ${aliToken}` } });
+    expect(await aliRes.json()).toEqual({ coming: {}, open: {} });
+  });
 });

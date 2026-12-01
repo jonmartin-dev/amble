@@ -4,7 +4,7 @@
 // whatever order they arrive. A row is gone if its removal is later than every change to it.
 import type { Db } from '../db/open.ts';
 import { pkExpr, quote, setRecording, stamp, syncedColumns } from './capture.ts';
-import { isValidHlc, parse as parseHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
+import { formatHlc, isValidHlc, parse as parseHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
 import { SYNCED, type SyncedTable } from './tables.ts';
 
 type Client = Db['$client'];
@@ -130,6 +130,67 @@ function rowsOf(client: Client, t: SyncedTable, cols: string[]) {
   const sql = `SELECT ${pkExpr(t)} AS __pk, ${cols.map(quote).join(', ')} FROM ${quote(t.name)}`;
   for (const r of client.prepare(sql).raw().all() as Value[][]) out.set(r[0] as string, r.slice(1));
   return out;
+}
+
+/**
+ * Compact fingerprint of the current synced state, computed from indexed sync metadata without
+ * exporting or serializing every table. Changes whenever any synced cell, tombstone, or alias changes.
+ */
+export function stateFingerprint(db: Db, clock: Clock, schema: string): string {
+  stamp(db, clock);
+  const client = db.$client;
+  const sites = client
+    .prepare(
+      `SELECT site, max(h) AS h, count(*) AS n FROM (
+         SELECT substr(hlc, -${SITE_LENGTH}) AS site, hlc AS h FROM sync_cells WHERE hlc IS NOT NULL
+         UNION ALL
+         SELECT substr(hlc, -${SITE_LENGTH}) AS site, hlc AS h FROM sync_tombstones WHERE hlc IS NOT NULL
+       ) GROUP BY site ORDER BY site`,
+    )
+    .all() as { site: string; h: string; n: number }[];
+  const counts = client
+    .prepare(
+      `SELECT
+         (SELECT count(*) FROM sync_cells) AS cells,
+         (SELECT count(*) FROM sync_tombstones) AS dead,
+         (SELECT count(*) FROM sync_aliases) AS aliases,
+         (SELECT count(*) FROM members) AS members,
+         (SELECT count(*) FROM tasks) AS tasks,
+         (SELECT count(*) FROM groups) AS groups,
+         (SELECT count(*) FROM reminders) AS reminders`,
+    )
+    .get() as Record<string, number>;
+  return JSON.stringify([schema, counts, sites]);
+}
+
+const BUSY_DAYS_RETENTION_DAYS = 90;
+const TOMBSTONE_RETENTION_DAYS = 180;
+
+/**
+ * Removes old busy_days (>90d) and old sync_tombstones (>180d) so sync payloads and SQLite stay
+ * bounded over years of use. Activity history is kept forever. Runs with sync recording paused so
+ * pruning busy_days does not create tombstones.
+ */
+export function pruneHistory(db: Db, now = Date.now()): { busyDays: number; tombstones: number } {
+  const client = db.$client;
+  const busyCutoff = Temporal.Instant.fromEpochMilliseconds(now - BUSY_DAYS_RETENTION_DAYS * 86_400_000)
+    .toZonedDateTimeISO('UTC')
+    .toPlainDate()
+    .toString();
+  const tombstoneCutoff = formatHlc(Math.max(0, now - TOMBSTONE_RETENTION_DAYS * 86_400_000));
+  return db.transaction(() => {
+    const cap = client.prepare(`SELECT "on" FROM sync_capture WHERE id = 1`).get() as { on: number } | undefined;
+    const wasOn = cap?.on === 1;
+    if (wasOn) setRecording(db, false);
+    try {
+      const busyRes = client.prepare(`DELETE FROM busy_days WHERE date < ?`).run(busyCutoff);
+      client.prepare(`DELETE FROM sync_cells WHERE tbl = 'busy_days' AND json_extract(pk, '$[1]') < ?`).run(busyCutoff);
+      const deadRes = client.prepare(`DELETE FROM sync_tombstones WHERE hlc IS NOT NULL AND hlc < ?`).run(tombstoneCutoff);
+      return { busyDays: busyRes.changes, tombstones: deadRes.changes };
+    } finally {
+      if (wasOn) setRecording(db, true);
+    }
+  });
 }
 
 /** Everything this copy has, for writing out. Stamps changes still waiting for a time first. */

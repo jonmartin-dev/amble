@@ -12,6 +12,7 @@ import { sweepFiles } from './domain/files.ts';
 import { createFileStore } from './lib/disk-files.ts';
 import { every, startJobs } from './jobs.ts';
 import { createServerSync } from './sync/server.ts';
+import { pruneHistory } from './sync/state.ts';
 
 const db = openDatabase();
 seedStarterGroups(db);
@@ -30,7 +31,13 @@ startJobs([
   { name: 'estimates', run: () => estimator.run() },
   // After the estimates, so the morning's suggestions see them.
   { name: 'briefings', run: () => briefings.run() },
-  { name: 'file cleanup', run: every(24 * 60 * 60 * 1000, () => sweepFiles(db, files)) },
+  {
+    name: 'cleanup',
+    run: every(24 * 60 * 60 * 1000, async () => {
+      await sweepFiles(db, files);
+      pruneHistory(db);
+    }),
+  },
   // Last, so what the jobs above changed goes out in the same round.
   { name: 'drive sync', run: () => sync.run() },
 ]);

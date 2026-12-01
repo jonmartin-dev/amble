@@ -16,6 +16,7 @@ import { createLocalPush } from '../../../server/notify/local-push.ts';
 import { createReminderSender } from '../../../server/notify/reminders.ts';
 import type { PushMessage } from '../../../server/notify/devices.ts';
 import { createSyncService, filesThroughServer } from '../../../server/sync/service.ts';
+import { pruneHistory } from '../../../server/sync/state.ts';
 import journal from '../../../drizzle/meta/_journal.json';
 import { createOpfsFiles } from './files.ts';
 import type { FromWorker, ToWorker } from './protocol.ts';
@@ -135,7 +136,15 @@ async function start() {
     { name: 'reminders', run: timed(() => reminders.run()) },
     { name: 'estimates', run: timed(async () => changed(await estimator.run())) },
     { name: 'briefings', run: timed(async () => changed(await briefings.run())) },
-    { name: 'file cleanup', run: timed(every(24 * 60 * 60 * 1000, () => sweepFiles(db, files))) },
+    {
+      name: 'cleanup',
+      run: timed(
+        every(24 * 60 * 60 * 1000, async () => {
+          await sweepFiles(db, files);
+          pruneHistory(db);
+        }),
+      ),
+    },
   ]);
   return { app, origin: self.location.origin, basePath, userAgent };
 }
