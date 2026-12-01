@@ -25,7 +25,7 @@ import { readCalendarsWhileOpen } from './lib/calendar.ts';
 import { EXPANDED, InPane, isDetail, MEDIUM, useMedia } from './lib/layout.ts';
 import { findRow, morph, peekOrigin } from './lib/morph.ts';
 import { useMotion } from './lib/motion-settings.ts';
-import { refreshViews } from './lib/mutations.ts';
+import { refreshViews, viewsFor } from './lib/mutations.ts';
 import { CACHE_MAX_AGE_MS, CACHE_VERSION, claimDevice, idbPersister, prefetchForOffline, shouldSave } from './lib/persist.ts';
 import { syncPhoneReminders } from './lib/push.ts';
 import { applyUpdate, registerServiceWorker, useUpdateReady } from './lib/pwa.ts';
@@ -102,11 +102,12 @@ function SyncBridge() {
   useEffect(
     () =>
       startSync({
-        onSent: () => {
-          refreshViews(qc);
+        onSent: (ops) => {
+          const { keys, phone } = viewsFor(ops);
+          refreshViews(qc, keys);
           // On a device, a change here goes out to Google Drive soon after.
           syncSoon();
-          phoneChanged();
+          if (phone) phoneChanged();
         },
         onFailed: (failures) => {
           const [first] = failures;

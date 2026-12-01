@@ -337,13 +337,20 @@ export function Calendar() {
       // Not remembering the choice is fine.
     }
   };
-  // The week or month either side, read ahead so it's all there as it slides in.
+  // Read the next week or month ahead once idle so stepping forward feels instant without flooding
+  // the worker during initial tab mount.
   const qc = useQueryClient();
   useEffect(() => {
-    for (const n of [-1, 1]) {
-      const near = datesAround(view === 'week' ? addDays(anchor, 7 * n) : addMonths(anchor, n));
+    const warm = () => {
+      const near = datesAround(view === 'week' ? addDays(anchor, 7) : addMonths(anchor, 1));
       prefetchDays(qc, near[0]!, near.at(-1)!, who);
+    };
+    if ('requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(warm, { timeout: 1000 });
+      return () => window.cancelIdleCallback(id);
     }
+    const t = setTimeout(warm, 400);
+    return () => clearTimeout(t);
     // datesAround is made fresh each render from these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qc, view, anchor, who, weekStart]);

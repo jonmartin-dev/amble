@@ -86,7 +86,7 @@ async function openDb(sqlite3: Sqlite3Static) {
 }
 
 async function start() {
-  const { basePath, userAgent } = await initialized;
+  const { basePath, userAgent, native = false } = await initialized;
   // The server's dates run on Temporal, which Safari doesn't have yet.
   if (!('Temporal' in globalThis)) await import('temporal-polyfill/global');
   await holdLock();
@@ -123,17 +123,20 @@ async function start() {
   const changed = (n: unknown) => {
     if (typeof n === 'number' && n > 0) post({ type: 'changed' });
   };
-  // What a background job changes gets its time for sync, like a request's changes.
+  const totalChanges = db.$client.prepare('SELECT total_changes() AS n');
+  // What a background job changes gets its time for sync, like a request's changes; skip stamp() when idle.
   const timed = (run: () => Promise<unknown>) => async () => {
     if (restoring) return;
+    const before = (totalChanges.get() as { n: number }).n;
     try {
       return await run();
     } finally {
-      if (!restoring) sync.stamp();
+      if (!restoring && (totalChanges.get() as { n: number }).n !== before) sync.stamp();
     }
   };
   stopJobs = startJobs([
-    { name: 'reminders', run: timed(() => reminders.run()) },
+    // On native Android, AlarmManager + ReminderCheck handle reminders without a 60s worker poll.
+    ...(!native ? [{ name: 'reminders', run: timed(() => reminders.run()) }] : []),
     { name: 'estimates', run: timed(async () => changed(await estimator.run())) },
     { name: 'briefings', run: timed(async () => changed(await briefings.run())) },
     {

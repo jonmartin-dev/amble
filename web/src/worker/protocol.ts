@@ -2,7 +2,7 @@
 import type { PushMessage } from '../../../server/notify/devices.ts';
 
 export type ToWorker =
-  | { type: 'init'; basePath: string; userAgent: string }
+  | { type: 'init'; basePath: string; userAgent: string; native?: boolean }
   | { type: 'request'; id: number; method: string; path: string; headers: [string, string][]; body: string | Blob | ArrayBuffer | null }
   /** Whether a notification the worker asked for was shown. */
   | { type: 'notified'; id: number; ok: boolean };

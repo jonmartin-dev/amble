@@ -45,8 +45,10 @@ interface Ripple {
   cancel(): void;
 }
 
-// How many ripples each control has going, and whether it was made relative to hold them.
-const holding = new WeakMap<HTMLElement, { count: number; madeRelative: boolean }>();
+// How many ripples each control has going, whether it was made relative, and whether its color was transparent.
+const holding = new WeakMap<HTMLElement, { count: number; madeRelative: boolean; transparentColor: boolean }>();
+// Cache whether a static element has an absolute-positioned descendant so repeated taps skip subtree scans.
+const staticSafe = new WeakMap<HTMLElement, boolean>();
 
 function pressed(target: EventTarget | null): HTMLElement | null {
   let el = target instanceof Element ? target.closest<HTMLElement>(CONTROLS) : null;
@@ -61,14 +63,27 @@ function hold(el: HTMLElement) {
     h.count++;
     return true;
   }
+  const style = getComputedStyle(el);
+  const transparentColor = style.color === 'rgba(0, 0, 0, 0)';
   let madeRelative = false;
-  if (getComputedStyle(el).position === 'static') {
-    // Something placed inside it against an outer box would move: that one keeps the flat tint.
-    for (const child of el.querySelectorAll('*')) if (getComputedStyle(child).position === 'absolute') return false;
-    el.style.position = 'relative';
+  if (style.position === 'static') {
+    let ok = staticSafe.get(el);
+    if (ok === undefined) {
+      ok = true;
+      // Something placed inside it against an outer box would move: that one keeps the flat tint.
+      for (const child of el.querySelectorAll('*')) {
+        if (getComputedStyle(child).position === 'absolute') {
+          ok = false;
+          break;
+        }
+      }
+      staticSafe.set(el, ok);
+    }
+    if (!ok) return false;
     madeRelative = true;
   }
-  holding.set(el, { count: 1, madeRelative });
+  holding.set(el, { count: 1, madeRelative, transparentColor });
+  if (madeRelative) el.style.position = 'relative';
   el.dataset.ripple = '';
   return true;
 }
@@ -96,7 +111,7 @@ function spread(el: HTMLElement, x: number, y: number): Ripple | null {
   wrap.className = 'ripple';
   wrap.setAttribute('aria-hidden', 'true');
   // An empty checkbox's own color is transparent; its ripple is the text's color.
-  if (getComputedStyle(el).color === 'rgba(0, 0, 0, 0)') wrap.style.color = 'var(--md-on-surface)';
+  if (holding.get(el)?.transparentColor) wrap.style.color = 'var(--md-on-surface)';
   const dot = document.createElement('span');
   dot.style.width = dot.style.height = `${radius * 2}px`;
   wrap.append(dot);

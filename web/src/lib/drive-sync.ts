@@ -156,8 +156,10 @@ export function startDriveSync(merged: () => void) {
   const timer = setInterval(() => {
     if (document.visibilityState === 'visible') void syncNow().catch(() => {});
   }, EVERY_MS);
-  // Coming back gets a round; so does leaving, to send what changed before the tab is put away.
-  const onVisible = () => void syncNow().catch(() => {});
+  // Coming back gets a round; leaving only syncs when local changes are actually waiting to go out.
+  const onVisible = () => {
+    if (document.visibilityState === 'visible' || state.status?.waiting) void syncNow().catch(() => {});
+  };
   const touched = () => (touchedAt = Date.now());
   document.addEventListener('visibilitychange', onVisible);
   for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(type, touched, { passive: true, capture: true });

@@ -67,6 +67,8 @@ public class ReminderCheck extends Worker {
     static final String SERVER_TOKEN = "serverToken";
     /** The file's checksum (or the server's version) when it was last read, so an unchanged household isn't downloaded again. */
     static final String MD5 = "md5";
+    /** The server's ETag for the lightweight /sync/reminders endpoint. */
+    static final String REMINDERS_ETAG = "remindersEtag";
     /** { reminder id: time } the app scheduled itself, as JSON. */
     static final String HANDED = "handed";
     /** { reminder id: { at, taskId, title, body } } this check found, as JSON; alarms are set from it. */
@@ -120,6 +122,7 @@ public class ReminderCheck extends Worker {
         prefs
             .edit()
             .remove(MD5)
+            .remove(REMINDERS_ETAG)
             .remove(HANDED)
             .remove(SERVER_TOKEN)
             .remove(SERVER)
@@ -141,11 +144,22 @@ public class ReminderCheck extends Worker {
         JSONObject found = read(prefs, FOUND);
         try {
             if (server != null) {
-                JSONObject state = fromServer(server, prefs.getString(SERVER_TOKEN, ""), prefs);
-                if (state != null) {
-                    found = coming(state, memberId);
-                    ReminderNotification.cleanupDelivered(context, openTimes(state, memberId));
-                    Log.i(TAG, "Read the household from its server: " + found.length() + " coming reminders");
+                String token = prefs.getString(SERVER_TOKEN, "");
+                ServerReminders light = fromServerReminders(server, token, prefs);
+                if (light != null) {
+                    if (light.changed) {
+                        found = light.coming;
+                        ReminderNotification.cleanupDelivered(context, light.open);
+                        Log.i(TAG, "Read reminders from server: " + found.length() + " coming");
+                    }
+                } else {
+                    // Older server without /sync/reminders: fall back to full sync state.
+                    JSONObject state = fromServer(server, token, prefs);
+                    if (state != null) {
+                        found = coming(state, memberId);
+                        ReminderNotification.cleanupDelivered(context, openTimes(state, memberId));
+                        Log.i(TAG, "Read the household from its server: " + found.length() + " coming reminders");
+                    }
                 }
                 arm(context, prefs, found);
                 return Result.success();
@@ -179,6 +193,45 @@ public class ReminderCheck extends Worker {
         if (email != null) request.setAccount(new Account(email, "com.google"));
         AuthorizationResult result = Tasks.await(Identity.getAuthorizationClient(context).authorize(request.build()), 30, TimeUnit.SECONDS);
         return result.hasResolution() ? null : result.getAccessToken();
+    }
+
+    private static final class ServerReminders {
+        final boolean changed;
+        final JSONObject coming;
+        final JSONObject open;
+
+        ServerReminders(boolean changed, JSONObject coming, JSONObject open) {
+            this.changed = changed;
+            this.coming = coming;
+            this.open = open;
+        }
+    }
+
+    /**
+     * Lightweight reminder check against GET /sync/reminders. Returns null only on 404 (older
+     * server without the endpoint), so the caller can fall back to /sync/state.
+     */
+    private static ServerReminders fromServerReminders(String server, String token, SharedPreferences prefs) throws IOException, JSONException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(server + "/sync/reminders").openConnection();
+        try {
+            connection.setConnectTimeout(TIMEOUT_MS);
+            connection.setReadTimeout(TIMEOUT_MS);
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            String known = prefs.getString(REMINDERS_ETAG, null);
+            if (known != null) connection.setRequestProperty("If-None-Match", known);
+            int status = connection.getResponseCode();
+            if (status == 404) return null;
+            if (status == 304) return new ServerReminders(false, null, null);
+            if (status != 200) throw new IOException("The server said " + status);
+            JSONObject body = new JSONObject(text(connection.getInputStream()));
+            String etag = connection.getHeaderField("ETag");
+            if (etag != null) prefs.edit().putString(REMINDERS_ETAG, etag).apply();
+            JSONObject coming = body.optJSONObject("coming");
+            JSONObject open = body.optJSONObject("open");
+            return new ServerReminders(true, coming != null ? coming : new JSONObject(), open != null ? open : new JSONObject());
+        } finally {
+            connection.disconnect();
+        }
     }
 
     /** The household from its own server, or null when it hasn't changed since the last check. */

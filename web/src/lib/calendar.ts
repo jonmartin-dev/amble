@@ -29,7 +29,22 @@ const AT_MOST_EVERY_MS = 2 * 60 * 1000;
 const DAY_VIEWS = ['load', 'events', 'today', 'briefing', 'gaps', 'calendars', 'capacity'];
 
 let last = 0;
+let lastDigest: string | null = null;
 let reading: Promise<boolean> | null = null;
+
+/** Fast non-cryptographic digest so unchanged calendar polls skip DB rewrites and query invalidations. */
+function digestOf(input: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${input.length}:${(h2 >>> 0).toString(36)}:${(h1 >>> 0).toString(36)}`;
+}
 
 /** Whether Amble may read this phone's calendars. */
 export async function calendarAllowed() {
@@ -61,7 +76,11 @@ export function readPhoneCalendars(qc: QueryClient, { force = false, start = fal
         body: JSON.stringify({ calendars }),
       });
       const { events } = counting.length ? await PhoneCalendar.events({ ...window, calendars: counting }) : { events: [] };
-      await api('/calendars/phone/events', { method: 'PUT', body: JSON.stringify({ events }) });
+      const body = JSON.stringify({ events });
+      const digest = digestOf(`${JSON.stringify(calendars)}|${counting.join(',')}|${body}`);
+      if (!force && !start && digest === lastDigest) return false;
+      await api('/calendars/phone/events', { method: 'PUT', body });
+      lastDigest = digest;
       for (const key of DAY_VIEWS) void qc.invalidateQueries({ queryKey: [key] });
       return true;
     } catch (err) {

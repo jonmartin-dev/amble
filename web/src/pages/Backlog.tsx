@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Add from '~icons/material-symbols/add-rounded';
 import ChevronRight from '~icons/material-symbols/chevron-right-rounded';
 import ExpandMore from '~icons/material-symbols/expand-more-rounded';
@@ -72,6 +72,16 @@ export function Backlog() {
   const me = useMe();
   const { data: groups } = useGroups();
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setDebouncedQuery('');
+      return;
+    }
+    const t = setTimeout(() => setDebouncedQuery(trimmed), 150);
+    return () => clearTimeout(t);
+  }, [query]);
   const [mine, setMine] = useState(false);
   const [unplanned, setUnplanned] = useState(false);
   const [moving, setMoving] = useState<Task | null>(null);
@@ -80,7 +90,7 @@ export function Backlog() {
   const { data: ai } = useAi();
   const { online } = useSyncState();
   const params: Record<string, string> = {};
-  if (query.trim()) params.q = query.trim();
+  if (debouncedQuery) params.q = debouncedQuery;
   if (mine && me) params.assignee = me.id;
   if (unplanned) params.unplanned = '1';
   const { data: tasks } = useTasks(params);

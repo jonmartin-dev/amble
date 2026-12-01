@@ -17,9 +17,15 @@ export interface SyncState {
   online: boolean;
 }
 
+export interface SentOp {
+  method: 'POST' | 'PATCH' | 'DELETE';
+  path: string;
+  body?: unknown;
+}
+
 export interface SyncHandlers {
   /** Changes were written: refresh what's on screen, and pass them on. */
-  onSent(): void;
+  onSent(ops: SentOp[]): void;
   /** A change was turned down (it no longer made sense, like editing a task someone removed). */
   onFailed(failures: Failure[]): void;
 }
@@ -30,7 +36,7 @@ let handlers: SyncHandlers | null = null;
 let idleWaiters: (() => void)[] = [];
 // Each write starts after the one before it, so they land in the order they were made.
 let chain: Promise<void> = Promise.resolve();
-let wrote = false;
+let sentBatch: SentOp[] = [];
 // Turned down before the app was listening.
 let early: Failure[] = [];
 
@@ -80,7 +86,7 @@ export function queue(op: { method: 'POST' | 'PATCH' | 'DELETE'; path: string; b
         headers: { 'Content-Type': 'application/json' },
         body: op.body === undefined ? undefined : JSON.stringify(op.body),
       });
-      if (res.ok) wrote = true;
+      if (res.ok) sentBatch.push({ method: op.method, path: op.path, body: op.body });
       else {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         failed([{ label: op.label, message: body?.error ?? `It didn't save (${res.status}).`, at: Date.now() }]);
@@ -90,9 +96,10 @@ export function queue(op: { method: 'POST' | 'PATCH' | 'DELETE'; path: string; b
     } finally {
       const pending = state.pending - 1;
       set({ pending, syncing: pending > 0 });
-      if (pending === 0 && wrote) {
-        wrote = false;
-        handlers?.onSent();
+      if (pending === 0 && sentBatch.length > 0) {
+        const done = sentBatch;
+        sentBatch = [];
+        handlers?.onSent(done);
       }
     }
   });
@@ -111,7 +118,7 @@ async function openMailbox() {
   const result = await flush(send).catch(() => null);
   const failures = await takeFailures().catch(() => []);
   if (failures.length) failed(failures);
-  if (result?.sent.length) handlers?.onSent();
+  if (result?.sent.length) handlers?.onSent(result.sent.map((o) => ({ method: o.method, path: o.path, body: o.body })));
 }
 
 /** Starts listening for this app session: written changes, the reminder mailbox, and the connection. */

@@ -3,7 +3,7 @@ import { api, ApiError, type Member, type Repeat, type Session, type Task, type 
 import { dayLabel, reminderPhrase, todayIso } from './dates.ts';
 import { editTask, findTask, groupName, memberName, newTask, putTask } from './local.ts';
 import { useSnackbar } from './snackbar.tsx';
-import { queue } from './sync.ts';
+import { queue, type SentOp } from './sync.ts';
 
 export interface NewTask {
   title: string;
@@ -37,8 +37,43 @@ export type TaskPatch = Partial<Omit<NewTask, 'assigneeId' | 'listId'>> & {
 
 const post = <T,>(path: string, data: unknown) => api<T>(path, { method: 'POST', body: JSON.stringify(data) });
 
-/** Every view a task change can touch, refreshed from the server once it has the change. */
+/** Every view a broad refresh (remote sync, background worker) can touch. */
 export const TASK_VIEWS = ['today', 'tasks', 'task', 'load', 'groups', 'activity', 'stats', 'list', 'session', 'capacity', 'ai', 'briefing', 'gaps', 'reminders'];
+
+/** Only the query keys affected by a batch of local writes, keeping unchanged tabs from refetching. */
+export function viewsFor(ops: SentOp[]): { keys: string[]; phone: boolean } {
+  const keys = new Set<string>();
+  let phone = false;
+  for (const op of ops) {
+    if (op.path.startsWith('/lists/')) {
+      for (const k of ['list', 'groups', 'activity']) keys.add(k);
+    } else if (op.path === '/briefing/seen' || op.path === '/briefing/later') {
+      keys.add('briefing');
+    } else if (op.path === '/briefing/outlook') {
+      for (const k of ['briefing', 'today', 'load', 'gaps']) keys.add(k);
+      phone = true;
+    } else if (op.path === '/me') {
+      keys.add('session');
+      const body = op.body && typeof op.body === 'object' ? (op.body as Record<string, unknown>) : null;
+      if (body && ('capacity' in body || 'startMinutes' in body || 'dayFill' in body)) {
+        for (const k of ['capacity', 'today', 'load', 'briefing', 'gaps']) keys.add(k);
+        phone = true;
+      }
+      if (body && 'showStreaks' in body) keys.add('stats');
+    } else if (op.path.startsWith('/files/')) {
+      for (const k of ['task', 'tasks', 'today', 'activity', 'reminders']) keys.add(k);
+      phone = true;
+    } else if (op.path.startsWith('/tasks')) {
+      for (const k of ['today', 'tasks', 'task', 'load', 'groups', 'activity', 'stats', 'briefing', 'gaps', 'reminders']) keys.add(k);
+      if (op.path.endsWith('/complete')) keys.add('capacity');
+      phone = true;
+    } else {
+      for (const k of TASK_VIEWS) keys.add(k);
+      phone = true;
+    }
+  }
+  return { keys: [...keys], phone };
+}
 
 export function refreshViews(qc: QueryClient, keys = TASK_VIEWS) {
   for (const key of keys) void qc.invalidateQueries({ queryKey: [key] });
