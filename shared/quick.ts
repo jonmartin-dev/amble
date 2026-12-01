@@ -94,7 +94,7 @@ function findDates(text: string, today: string): Found[] {
   each(/\b(?:on |for )?today\b/gi, (m) => add(m, today));
   each(/\btonight\b/gi, (m) => add(m, today, { evening: true }));
   each(/\b(?:on |for )?(?:the )?day after tomorrow\b/gi, (m) => add(m, addDaysIso(today, 2)));
-  each(/\b(?:on |for )?(?:tomorrow|tmrw|tmr)\b(?! after)/gi, (m) => add(m, addDaysIso(today, 1)));
+  each(/\b(?:on |for )?(?:tomorrow|tmrw|tmr)\b/gi, (m) => add(m, addDaysIso(today, 1)));
   each(/\b(?:this |on the )?weekend\b/gi, (m) => add(m, onWeekday(today, 6, false)));
   each(/\bnext weekend\b/gi, (m) => add(m, onWeekday(today, 6, true)));
   each(/\bnext week\b/gi, (m) => add(m, onWeekday(today, 1, true)));

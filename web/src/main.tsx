@@ -48,7 +48,8 @@ import { startTouch } from './lib/touch.ts';
 import { Today } from './pages/Today.tsx';
 
 // Secondary pages and non-default tabs load on demand so cold start only parses the shell and Today.
-const AddSheet = lazy(() => import('./components/AddSheet.tsx').then((m) => ({ default: m.AddSheet })));
+const loadAddSheet = () => import('./components/AddSheet.tsx');
+const AddSheet = lazy(() => loadAddSheet().then((m) => ({ default: m.AddSheet })));
 const Backlog = lazy(() => import('./pages/Backlog.tsx').then((m) => ({ default: m.Backlog })));
 const Calendar = lazy(() => import('./pages/Calendar.tsx').then((m) => ({ default: m.Calendar })));
 const Stats = lazy(() => import('./pages/Stats.tsx').then((m) => ({ default: m.Stats })));
@@ -169,10 +170,9 @@ function SyncBridge() {
   return null;
 }
 
-// The four tabs stay built once they've been opened, and are built ahead in the background soon
-// after the app starts, so switching tabs only shows a page instead of building it. A hidden page
-// keeps its state (a search, the week being looked at) while its effects stop. Memoized, so the
-// shell re-rendering on each navigation doesn't render every kept page again.
+// The four tabs stay built once they've been opened, so switching back only shows a page instead of
+// building it again. A hidden page keeps its state (a search, the week being looked at) while its
+// effects stop. Memoized, so the shell re-rendering on each navigation doesn't render every kept page again.
 const TABS: Record<string, ComponentType> = { '/': memo(Today), '/backlog': memo(Backlog), '/calendar': memo(Calendar), '/stats': memo(Stats) };
 // Settings, the pages that open from it, and Activity: each has its own back arrow, so the phone's
 // toolbar steps aside there.
@@ -320,10 +320,11 @@ function Root() {
   useEffect(() => {
     if (listed && !kept.has(listed)) setKept(new Set(kept).add(listed));
   }, [listed, kept]);
-  // Prefetch the task and list route chunks once idle so row-to-page morphs don't wait on a chunk fetch.
+  // Prefetch quick-add and the task/list route chunks once idle so + opens with the keyboard and row morphs don't wait on a chunk fetch.
   useEffect(() => {
     if (!memberId) return;
     const warm = () => {
+      void loadAddSheet();
       void loadTaskDetail();
       void loadListPage();
     };
