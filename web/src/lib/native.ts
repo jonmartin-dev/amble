@@ -85,7 +85,10 @@ export async function scanCode(): Promise<string | null> {
 
 const SaveFile = registerPlugin<{
   pick(options: { name: string; mime: string }): Promise<{ uri: string | null }>;
-  write(options: { uri: string; data: string }): Promise<void>;
+  write(options: { uri: string; data: string; append?: boolean }): Promise<void>;
+  beginOpen(options: { name: string }): Promise<{ id: string }>;
+  writeOpen(options: { id: string; data: string }): Promise<void>;
+  finishOpen(options: { id: string; mime: string }): Promise<void>;
 }>('SaveFile');
 
 interface BackEvent {
@@ -124,18 +127,46 @@ export function haptic(kind: Feel) {
   else if (kind === 'hold' || kind === 'line') navigator.vibrate?.(10);
 }
 
+// Chunk size for native file transfers: a multiple of 3 bytes so base64 chunks stay small (~680 KB).
+const FILE_CHUNK_BYTES = 512 * 1023;
+
 /**
  * Saves a file where the person picks, on Android's own save screen (SaveFilePlugin.java): Downloads,
- * Google Drive or anywhere else it offers. False when they back out. Where first, then the bytes:
- * they're too big to wait with the save screen.
+ * Google Drive or anywhere else it offers. False when they back out. Writes in chunks so large
+ * backups and attachments don't spike memory across the bridge.
  */
 export async function saveFile(name: string, mime: string, bytes: Uint8Array): Promise<boolean> {
   const { uri } = await SaveFile.pick({ name, mime });
   if (!uri) return false;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  await SaveFile.write({ uri, data: btoa(binary) });
+  if (bytes.length === 0) {
+    await SaveFile.write({ uri, data: '', append: false });
+    return true;
+  }
+  for (let offset = 0; offset < bytes.length; offset += FILE_CHUNK_BYTES) {
+    const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + FILE_CHUNK_BYTES));
+    await SaveFile.write({ uri, data: bytesToBase64(chunk), append: offset > 0 });
+  }
   return true;
+}
+
+/** Writes a task attachment to cache and hands it to Android's native viewer via FileProvider. */
+export async function openFile(name: string, mime: string, bytes: Uint8Array): Promise<void> {
+  const { id } = await SaveFile.beginOpen({ name });
+  for (let offset = 0; offset < bytes.length; offset += FILE_CHUNK_BYTES) {
+    const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + FILE_CHUNK_BYTES));
+    await SaveFile.writeOpen({ id, data: bytesToBase64(chunk) });
+  }
+  await SaveFile.finishOpen({ id, mime: mime || 'application/octet-stream' });
+}
+
+/** Cancels scheduled native alarms and clears handed-over tracking before restoring a backup copy. */
+export async function clearPhoneBeforeRestore(): Promise<void> {
+  try {
+    localStorage.removeItem(HANDED_KEY);
+  } catch {}
+  if (!native) return;
+  await Reminders.cancelAll().catch(() => {});
+  await ReminderCheck.stop().catch(() => {});
 }
 
 /** Reads the phone's Material You colors again (they change with the wallpaper); true if they did. */

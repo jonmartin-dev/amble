@@ -136,7 +136,6 @@ public class ReminderActionReceiver extends BroadcastReceiver {
     }
 
     private static void enqueueAction(Context context, String id, String op, String taskId, String reminderId, long fireAt, long prevAt) {
-        JSONArray actions = ReminderNotification.readPendingActions(context);
         JSONObject entry = new JSONObject();
         try {
             entry.put("id", id);
@@ -146,25 +145,12 @@ public class ReminderActionReceiver extends BroadcastReceiver {
             if (fireAt > 0) entry.put("fireAt", fireAt);
             if (prevAt > 0) entry.put("prevAt", prevAt);
             entry.put("at", System.currentTimeMillis());
-            actions.put(entry);
         } catch (JSONException ignored) {}
-        ReminderNotification.writePendingActions(context, actions);
+        ReminderNotification.enqueuePendingAction(context, entry);
     }
 
     private static boolean removePendingAction(Context context, String id) {
-        JSONArray before = ReminderNotification.readPendingActions(context);
-        JSONArray after = new JSONArray();
-        boolean found = false;
-        for (int i = 0; i < before.length(); i++) {
-            JSONObject item = before.optJSONObject(i);
-            if (item != null && id.equals(item.optString("id"))) {
-                found = true;
-            } else if (item != null) {
-                after.put(item);
-            }
-        }
-        if (found) ReminderNotification.writePendingActions(context, after);
-        return found;
+        return ReminderNotification.removePendingAction(context, id);
     }
 
     private static void saveUndo(Context context, String token, String op, JSONObject reminder, long snoozedTo) {

@@ -63,12 +63,14 @@ public final class ReminderNotification {
     static final String EXTRA_IS_UNDO = "amble.isUndo";
     static final String EXTRA_IS_TEST = "amble.isTest";
 
+    private static final Object ACTIONS_LOCK = new Object();
+
     private ReminderNotification() {}
 
-    /** Stable positive 32-bit notification id for a reminder id. */
+    /** Stable positive notification id bounded so `id * 5 + 5` never overflows signed 32-bit int. */
     static int notificationId(String reminderId) {
-        int id = reminderId.hashCode() & 0x7fffffff;
-        return id == 0 || id == SUMMARY_ID ? id + 1 : id;
+        int id = (reminderId.hashCode() & 0x7fffffff) % 400_000_000;
+        return id == 0 ? 1 : id;
     }
 
     static void ensureChannel(Context context) {
@@ -635,15 +637,47 @@ public final class ReminderNotification {
     }
 
     static JSONArray readPendingActions(Context context) {
-        try {
-            return new JSONArray(ReminderCheck.prefs(context).getString(PENDING_ACTIONS, "[]"));
-        } catch (JSONException e) {
-            return new JSONArray();
+        synchronized (ACTIONS_LOCK) {
+            try {
+                return new JSONArray(ReminderCheck.prefs(context).getString(PENDING_ACTIONS, "[]"));
+            } catch (JSONException e) {
+                return new JSONArray();
+            }
         }
     }
 
-    static void writePendingActions(Context context, JSONArray actions) {
-        ReminderCheck.prefs(context).edit().putString(PENDING_ACTIONS, actions.toString()).apply();
+    static void enqueuePendingAction(Context context, JSONObject entry) {
+        synchronized (ACTIONS_LOCK) {
+            JSONArray actions = readPendingActions(context);
+            actions.put(entry);
+            ReminderCheck.prefs(context).edit().putString(PENDING_ACTIONS, actions.toString()).commit();
+        }
+    }
+
+    static boolean removePendingAction(Context context, String id) {
+        synchronized (ACTIONS_LOCK) {
+            JSONArray before = readPendingActions(context);
+            JSONArray after = new JSONArray();
+            boolean found = false;
+            for (int i = 0; i < before.length(); i++) {
+                JSONObject item = before.optJSONObject(i);
+                if (item != null && id.equals(item.optString("id"))) {
+                    found = true;
+                } else if (item != null) {
+                    after.put(item);
+                }
+            }
+            if (found) ReminderCheck.prefs(context).edit().putString(PENDING_ACTIONS, after.toString()).commit();
+            return found;
+        }
+    }
+
+    static JSONArray drainPendingActions(Context context) {
+        synchronized (ACTIONS_LOCK) {
+            JSONArray queued = readPendingActions(context);
+            if (queued.length() > 0) ReminderCheck.prefs(context).edit().putString(PENDING_ACTIONS, "[]").commit();
+            return queued;
+        }
     }
 
     static PendingIntent openIntent(Context context, String reminderId, String taskId, String listId, boolean isTest, int requestCode) {

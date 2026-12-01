@@ -198,9 +198,7 @@ public class RemindersPlugin extends Plugin {
     /** Returns and clears all background Done / Reopen / Snooze actions made from the shade. */
     @PluginMethod
     public void drainActions(PluginCall call) {
-        Context context = getContext();
-        JSONArray queued = ReminderNotification.readPendingActions(context);
-        if (queued.length() > 0) ReminderNotification.writePendingActions(context, new JSONArray());
+        JSONArray queued = ReminderNotification.drainPendingActions(getContext());
         JSArray out = new JSArray();
         for (int i = 0; i < queued.length(); i++) {
             JSONObject item = queued.optJSONObject(i);

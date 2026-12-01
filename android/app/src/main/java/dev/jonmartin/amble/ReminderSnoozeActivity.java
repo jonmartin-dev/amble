@@ -54,8 +54,24 @@ public class ReminderSnoozeActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                closeSheet();
+            }
+        });
+        renderFromIntent(getIntent(), true);
+    }
 
-        reminderId = getIntent().getStringExtra("reminderId");
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        renderFromIntent(intent, false);
+    }
+
+    private void renderFromIntent(Intent intent, boolean animate) {
+        reminderId = intent != null ? intent.getStringExtra("reminderId") : null;
         reminder = reminderId != null ? ReminderNotification.lookup(this, reminderId) : null;
         if (reminder == null) {
             finish();
@@ -164,17 +180,12 @@ public class ReminderSnoozeActivity extends AppCompatActivity {
         root.addView(card, cardLp);
         setContentView(root);
 
-        // Gentle Material rise-in animation.
-        card.setTranslationY(dp(120));
-        card.setAlpha(0f);
-        card.animate().translationY(0f).alpha(1f).setDuration(220).setInterpolator(new DecelerateInterpolator(2f)).start();
-
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                closeSheet();
-            }
-        });
+        // Gentle Material rise-in animation on first open.
+        if (animate) {
+            card.setTranslationY(dp(120));
+            card.setAlpha(0f);
+            card.animate().translationY(0f).alpha(1f).setDuration(220).setInterpolator(new DecelerateInterpolator(2f)).start();
+        }
     }
 
     private List<Choice> buildChoices() {

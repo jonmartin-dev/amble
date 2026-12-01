@@ -15,8 +15,9 @@ import { deviceFetch } from '../lib/device.ts';
 import { editTask } from '../lib/local.ts';
 import { expressive } from '../lib/motion.ts';
 import { refreshViews, useSend } from '../lib/mutations.ts';
+import { native, openFile, saveFile } from '../lib/native.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
-import { useBackToClose } from '../lib/viewport.ts';
+import { useBackToClose, useScrollLock } from '../lib/viewport.ts';
 import { useDialogFocus } from './ui.tsx';
 
 // Photos get a smaller copy this many pixels across, for the task page and for Claude.
@@ -29,6 +30,7 @@ const previewPath = (f: TaskFile) => `/files/${f.id}/preview`;
 function useFileSrc(path: string | null) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
+    setSrc(null);
     if (!path) return;
     let url: string | null = null;
     let gone = false;
@@ -42,16 +44,23 @@ function useFileSrc(path: string | null) {
       .catch(() => {});
     return () => {
       gone = true;
+      setSrc(null);
       if (url) URL.revokeObjectURL(url);
     };
   }, [path]);
   return src;
 }
 
-/** Opening or downloading a file means making a copy for the browser to show. */
+/** Opening or downloading a file: native Android uses SAF / FileProvider; browsers use a blob URL. */
 async function openOnDevice(f: TaskFile, download: boolean) {
   const res = await deviceFetch(filePath(f, download));
-  if (!res.ok) return;
+  if (!res.ok) throw new Error("Couldn't open that file.");
+  if (native) {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (download) await saveFile(f.name, f.mime || 'application/octet-stream', bytes);
+    else await openFile(f.name, f.mime || 'application/octet-stream', bytes);
+    return;
+  }
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement('a');
   a.href = url;
@@ -63,13 +72,13 @@ async function openOnDevice(f: TaskFile, download: boolean) {
 }
 
 /** Props for a link that opens or downloads a file, wherever it's kept. */
-function fileLink(f: TaskFile, download: boolean) {
+function fileLink(f: TaskFile, download: boolean, onError: (msg: string) => void) {
   return {
     href: '#',
     onClick: (e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      void openOnDevice(f, download);
+      void openOnDevice(f, download).catch((err) => onError(err instanceof Error ? err.message : "Couldn't open that file."));
     },
   };
 }
@@ -108,13 +117,17 @@ async function upload(taskId: string, file: File, onProgress: (share: number) =>
 async function makePreview(file: File): Promise<Blob | null> {
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const scale = Math.min(1, PREVIEW_PX / Math.max(bitmap.width, bitmap.height));
-    if (scale === 1 && file.size < 500_000) return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
+    let canvas: HTMLCanvasElement;
+    try {
+      const scale = Math.min(1, PREVIEW_PX / Math.max(bitmap.width, bitmap.height));
+      if (scale === 1 && file.size < 500_000) return null;
+      canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    } finally {
+      bitmap.close();
+    }
     const encode = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.82));
     // Safari can't write WebP and quietly hands back a PNG; JPEG is smaller then.
     const webp = await encode('image/webp');
@@ -140,14 +153,15 @@ function Thumb({ file }: { file: TaskFile }) {
 }
 
 /** A photo filling the screen, with a way to open the original. */
-function Viewer({ file, onClose }: { file: TaskFile | null; onClose: () => void }) {
+function Viewer({ file, onClose, onError }: { file: TaskFile | null; onClose: () => void; onError: (msg: string) => void }) {
   useBackToClose(file != null, onClose);
-  return <AnimatePresence>{file && <ViewerDialog file={file} onClose={onClose} />}</AnimatePresence>;
+  return <AnimatePresence>{file && <ViewerDialog file={file} onClose={onClose} onError={onError} />}</AnimatePresence>;
 }
 
-function ViewerDialog({ file, onClose }: { file: TaskFile; onClose: () => void }) {
+function ViewerDialog({ file, onClose, onError }: { file: TaskFile; onClose: () => void; onError: (msg: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialogFocus(ref);
+  useScrollLock(true);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -173,7 +187,7 @@ function ViewerDialog({ file, onClose }: { file: TaskFile; onClose: () => void }
           <Close className="size-6" aria-hidden />
         </button>
         <p className="min-w-0 flex-1 truncate text-sm">{file.name}</p>
-        <a {...fileLink(file, true)} aria-label="Download the original" className="grid size-12 place-items-center rounded-full hover:bg-white/10">
+        <a {...fileLink(file, true, onError)} aria-label="Download the original" className="grid size-12 place-items-center rounded-full hover:bg-white/10">
           <Download className="size-6" aria-hidden />
         </a>
       </div>
@@ -185,8 +199,8 @@ function ViewerDialog({ file, onClose }: { file: TaskFile; onClose: () => void }
         animate={{ scale: 1 }}
         exit={{ scale: 0.96 }}
         transition={expressive.defaultSpatial}
-        // A photo can be the preview first and sharpen when the full one arrives.
-        style={preview ? { backgroundImage: `url(${preview})`, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', backgroundOrigin: 'content-box' } : undefined}
+        // Show the preview while the full image loads, then clear it so transparent images stay crisp.
+        style={!full && preview ? { backgroundImage: `url(${preview})`, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', backgroundOrigin: 'content-box' } : undefined}
       />
     </motion.div>
   );
@@ -272,8 +286,8 @@ export function TaskFiles({ task }: { task: Task }) {
             ))}
             {uploads.map((u) => (
               <motion.li key={u.key} layout initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} className="grid aspect-square place-items-center rounded-2xl bg-surface-high px-2 text-center">
-                <span>
-                  <span className="block text-sm font-medium">{Math.round(u.progress * 100)}%</span>
+                <span className="max-w-full">
+                  <span className="block text-sm font-medium">{u.progress >= 1 ? 'Done' : 'Saving…'}</span>
                   <span className="mt-1 block truncate text-xs text-on-surface-variant">{u.name}</span>
                 </span>
               </motion.li>
@@ -286,11 +300,11 @@ export function TaskFiles({ task }: { task: Task }) {
           {others.map((f) => (
             <li key={f.id} className="flex items-center gap-3 rounded-2xl px-2 py-1">
               <FileIcon mime={f.mime} className="size-5 shrink-0 text-on-surface-variant" />
-              <a {...fileLink(f, false)} className="min-w-0 flex-1 py-2">
+              <a {...fileLink(f, false, (message) => snack({ message }))} className="min-w-0 flex-1 py-2">
                 <span className="block truncate text-primary">{f.name}</span>
                 <span className="block text-xs text-on-surface-variant">{sizeLabel(f.size)}</span>
               </a>
-              <a {...fileLink(f, true)} aria-label={`Download ${f.name}`} className="grid size-9 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high">
+              <a {...fileLink(f, true, (message) => snack({ message }))} aria-label={`Download ${f.name}`} className="grid size-9 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high">
                 <Download className="size-5" aria-hidden />
               </a>
               {removeButton(f)}
@@ -317,7 +331,7 @@ export function TaskFiles({ task }: { task: Task }) {
           if (files.length) void add(files);
         }}
       />
-      <Viewer file={viewing} onClose={() => setViewing(null)} />
+      <Viewer file={viewing} onClose={() => setViewing(null)} onError={(message) => snack({ message })} />
     </div>
   );
 }

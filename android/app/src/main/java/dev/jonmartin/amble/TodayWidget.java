@@ -147,6 +147,13 @@ public class TodayWidget extends AppWidgetProvider {
         }
         int count = tasks.length();
         if (count == 0) {
+            if (rawTasks != null && rawTasks.length() > 0) {
+                // Every remaining task was finished from the notification shade before the app reopened.
+                views.setTextViewText(R.id.widget_load, "All done");
+                colors.pill(views, R.id.widget_load, "secondaryContainer", "onSecondaryContainer");
+                views.setProgressBar(R.id.widget_bar, 100, 0, false);
+                colors.bar(views, R.id.widget_bar, "primary", "track");
+            }
             views.setViewVisibility(R.id.widget_empty, View.VISIBLE);
             return views;
         }

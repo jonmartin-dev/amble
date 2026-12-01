@@ -2,7 +2,8 @@
 // what's here (server/domain/copies.ts does the work, in the device's worker).
 import { Capacitor } from '@capacitor/core';
 import { deviceFetch } from './device.ts';
-import { saveFile } from './native.ts';
+import { kvDel } from './idb.ts';
+import { clearPhoneBeforeRestore, saveFile } from './native.ts';
 
 async function failure(res: Response, fallback: string) {
   const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -25,9 +26,17 @@ export async function saveCopy(): Promise<boolean> {
   return true;
 }
 
-/** Puts a saved copy in place of everything on this device, then starts the app again on it. */
+/** Puts a saved copy in place of everything on this device, clears stale caches/alarms, then restarts. */
 export async function restoreCopy(file: File) {
   const res = await deviceFetch('/copy', { method: 'POST', body: await file.arrayBuffer() });
   if (!res.ok) throw await failure(res, "That copy couldn't be restored.");
+  await Promise.all([
+    kvDel('query-cache').catch(() => {}),
+    kvDel('owner').catch(() => {}),
+    clearPhoneBeforeRestore().catch(() => {}),
+  ]);
+  try {
+    localStorage.removeItem('almanac-theme');
+  } catch {}
   location.reload();
 }
