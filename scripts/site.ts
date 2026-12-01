@@ -56,6 +56,6 @@ try {
 
 // The pictures, as they are.
 fs.copyFileSync(path.join(root, 'web/public/icon.svg'), path.join(out, 'icon.svg'));
-fs.copyFileSync(path.join(root, 'fastlane/metadata/android/en-US/images/featureGraphic.png'), path.join(out, 'og.png'));
+fs.copyFileSync(path.join(root, 'site/og.png'), path.join(out, 'og.png'));
 fs.cpSync(path.join(root, 'docs/screenshots'), path.join(out, 'screenshots'), { recursive: true });
 console.log(`Wrote ${path.relative(root, out)}`);

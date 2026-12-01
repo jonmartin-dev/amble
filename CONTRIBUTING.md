@@ -30,7 +30,7 @@ For something to look at, run the built app on a demo household, the same way on
 pnpm demo                # http://localhost:8787
 ```
 
-Open it, choose Use my own server, and sign in as Sam. The first time, it makes the household in `.demo/` and builds the app. After you change the app, run `pnpm build` again; delete `.demo/` to start the household over.
+Open it, tap Get started, Join through localhost:8787, and sign in as Sam. The first time, it makes the household in `.demo/` and builds the app. After you change the app, run `pnpm build` again; delete `.demo/` to start the household over.
 
 Smart add, estimates and the planner's wording need an AI model: set one up in Settings, AI, or on the server in `.env` (see `.env.example`) for devices that sync with it. Any provider works, including a local model through Ollama with no key. Without one, quick add takes text as typed and everything else still works. New AI features go through `ask()` in `server/ai/client.ts`, which meters every call and works with every provider; don't call a provider's SDK directly.
 

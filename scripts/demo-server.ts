@@ -13,5 +13,5 @@ if (!fs.existsSync('dist/web/index.html')) execFileSync('pnpm', ['build'], { std
 
 // Over anything .env sets for development, before the server reads its settings.
 Object.assign(process.env, { AMBLE_DATA_DIR: dir, AMBLE_PUBLIC_URL: 'http://localhost:8787', PORT: '8787', AMBLE_DEV_LOGIN: '1' });
-console.log(`Open http://localhost:8787, choose Use my own server, and sign in as ${email}.`);
+console.log(`Open http://localhost:8787, tap Get started, Join through localhost:8787, and sign in as ${email}.`);
 await import('../server/index.ts');

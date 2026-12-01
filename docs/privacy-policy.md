@@ -38,7 +38,7 @@ The text they need goes to that provider when you use them: what you type into q
 
 ## Claude and ChatGPT
 
-With a household server, you can connect Claude or ChatGPT to Amble. Then it can read and change your tasks, lists and plans when you ask it to, acting as you, and look at photos and text files the server has. What it reads becomes part of that conversation and is handled under your Anthropic or OpenAI account's privacy settings. You can disconnect it any time on the server's page.
+With a household server, you can connect Claude or ChatGPT to Amble. Then it can read and change your tasks, lists and plans when you ask it to, acting as you, and look at photos and text files the server has. What it reads becomes part of that conversation and is handled under your Anthropic or OpenAI account's privacy settings. You can disconnect it any time in Settings, Your server, or on the server's page.
 
 ## Permissions
 

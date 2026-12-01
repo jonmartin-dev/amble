@@ -176,7 +176,7 @@ const shots = [
   { file: 'briefing', caption: 'Each morning: how full the day is, and a few things worth doing today.' },
   { file: 'today', caption: 'Today, by morning, afternoon and evening, with a meter for how full it is.' },
   { file: 'calendar', caption: 'The week at a glance, and the day with room for each thing due.' },
-  { file: 'quick-add', caption: 'Quick add picks up the day, the group and who it’s for as you type.' },
+  { file: 'quick-add', caption: 'Quick add picks up the day, the time and the group as you type.' },
   { file: 'groceries', caption: 'Groceries sort themselves by aisle, here in dark mode.' },
   { file: 'lists', caption: 'Eleven list templates, from packing to a meal plan.' },
   { file: 'task', caption: 'A task with its group, notes and steps.' },
@@ -300,7 +300,7 @@ const different: { icon: Icon; title: string; body: string }[] = [
   {
     icon: Spa,
     title: 'No guilt',
-    body: 'No red overdue counts, no badges, no streaks to keep up, and no notifications except the reminders you ask for. Anything you didn’t get to comes back quietly as a suggestion.',
+    body: 'No red overdue counts, no badges, no streaks by default, and no notifications except the reminders you ask for. Anything you didn’t get to comes back quietly as a suggestion.',
   },
 ];
 
@@ -469,13 +469,16 @@ function Home({ data }: { data: SiteData }) {
           </div>
           <ul className="grid grid-cols-3 gap-3" aria-label="The palettes to pick from">
             {palettes.map((p) => {
-              const c = previewColors(p, false);
+              const l = previewColors(p, false);
+              const d = previewColors(p, true);
               return (
                 <li key={p.id} className="flex flex-col items-center gap-2">
                   <span className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-full bg-surface-high">
                     <span
                       className="absolute inset-[14%] rounded-full"
-                      style={{ background: `conic-gradient(from -90deg, ${c.primary} 0 50%, ${c.tertiaryContainer} 50% 75%, ${c.secondaryContainer} 75% 100%)` }}
+                      style={{
+                        background: `conic-gradient(from -90deg, light-dark(${l.primary}, ${d.primary}) 0 50%, light-dark(${l.tertiaryContainer}, ${d.tertiaryContainer}) 50% 75%, light-dark(${l.secondaryContainer}, ${d.secondaryContainer}) 75% 100%)`,
+                      }}
                     />
                   </span>
                   <span className="text-sm text-on-surface-variant">{p.name}</span>

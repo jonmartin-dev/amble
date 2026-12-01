@@ -14,8 +14,9 @@ const routes = [
   '/backlog',
   '/calendar',
   '/stats',
-  '/activity',
   '/settings',
+  '/settings/activity',
+  '/settings/appearance',
   '/settings/groups',
   '/settings/capacity',
   '/settings/calendars',
@@ -25,9 +26,8 @@ const routes = [
   '/settings/ai',
   '/settings/sync',
   '/settings/server',
-  '/appearance',
-  '/connections',
-  '/household',
+  '/settings/connections',
+  '/settings/household',
   '/privacy',
 ];
 const only = process.argv[3]?.split(',');
@@ -42,7 +42,7 @@ const [width, height] = (process.env.AMBLE_VIEWPORT ?? '390x844').split('x').map
 const file = (variant: string, name: string) => `${out}/${process.env.AMBLE_VIEWPORT ? `${width}x${height}-` : ''}${variant}-${name}.png`;
 
 fs.mkdirSync(out, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
 const errors: string[] = [];
 let originalTheme: unknown = undefined;
 
@@ -171,7 +171,7 @@ for (const v of variants) {
   await page.getByRole('radio', { name: 'Week' }).click();
 
   // Connecting an assistant, with ChatGPT's steps showing.
-  await page.goto(`${base}/connections`);
+  await page.goto(`${base}/settings/connections`);
   await page.waitForLoadState('networkidle');
   await page.getByRole('radio', { name: 'ChatGPT' }).click();
   await page.waitForTimeout(600);

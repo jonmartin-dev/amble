@@ -29,7 +29,7 @@ const go = (route: string) => async (page: Page) => {
 };
 
 fs.mkdirSync(out, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
 const errors: string[] = [];
 
 const signIn = async (page: Page) => {
@@ -49,20 +49,18 @@ const rich = [...tasks].sort((a, b) => b.subtasks.length + b.links.length - (a.s
 const groceries = groups.find((g) => g.template === 'groceries');
 
 const shots: Shot[] = [
-  { name: 'briefing', theme: light, open: go('/briefing') },
   {
-    name: 'today',
+    name: 'briefing',
     theme: light,
-    // Scrolled to the day's list, below the load card and calendar; the listing's first shot shows the top.
     open: async (page) => {
-      await go('/')(page);
-      if (play) return;
-      await page.getByRole('heading', { name: 'From earlier' }).evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 24));
-      // Scrolling down shrinks the toolbar out of the way (FloatingToolbar). The shot shows it full size.
-      await page.waitForTimeout(100);
-      await page.locator('.toolbar-body').evaluate((el) => el.removeAttribute('data-compact'));
+      await go('/briefing')(page);
+      // Always show the morning greeting regardless of when screenshots are taken.
+      await page.getByRole('heading', { level: 1 }).evaluate((el) => {
+        el.textContent = el.textContent?.replace(/^Good (afternoon|evening)/, 'Good morning') ?? el.textContent;
+      });
     },
   },
+  { name: 'today', theme: light, open: go('/') },
   { name: 'calendar', theme: light, open: go('/calendar') },
   ...(rich ? [{ name: 'task', theme: light, open: go(`/task/${rich.id}`) }] : []),
   ...(groceries ? [{ name: 'groceries', theme: dark, open: go(`/list/${groceries.id}`) }] : []),
@@ -83,11 +81,11 @@ const shots: Shot[] = [
     open: async (page) => {
       await go('/')(page);
       await page.getByRole('button', { name: 'Add a task' }).locator('visible=true').first().click();
-      await page.keyboard.type('Pick up the dry cleaning');
-      await page.getByRole('button', { name: 'Group', exact: true }).click();
+      // Shows quick add picking up the day, time of day and group directly from the text.
+      await page.getByLabel('Task', { exact: true }).fill('Drop off the package Friday morning #errands');
     },
   },
-  { name: 'appearance', theme: dark, open: go('/appearance') },
+  { name: 'appearance', theme: dark, open: go('/settings/appearance') },
 ];
 
 if (play) shots.sort((a, b) => PLAY_ORDER.indexOf(a.name) - PLAY_ORDER.indexOf(b.name));

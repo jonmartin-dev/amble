@@ -9,7 +9,7 @@ const base = process.env.AMBLE_URL ?? 'http://localhost:8787';
 const email = process.argv[2];
 if (!email) throw new Error('Usage: node scripts/smoke.ts <email>');
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
 const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const page = await context.newPage();
 const errors: string[] = [];
@@ -311,7 +311,7 @@ await check('the month view shows the whole month', async (p) => {
 await check('stats and activity show what happened', async (p) => {
   await p.goto(`${base}/stats`);
   await until(p, /\d+ things? done/);
-  await p.goto(`${base}/activity`);
+  await p.goto(`${base}/settings/activity`);
   await p.getByRole('main').getByText(TASK).locator('visible=true').first().waitFor({ timeout: 5000 });
 });
 

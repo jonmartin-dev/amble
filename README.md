@@ -20,7 +20,7 @@ Jon
 - It plans around your real day. Amble reads the phone calendars you pick and learns how much you usually get done, so a busy day gets fewer tasks. Only how many minutes of each day are busy ever leaves your phone.
 - Each morning it shows what's on your calendar, what someone handed you and a few tasks worth pulling in. Nothing moves until you tap Add.
 - A task with a deadline shows the day with the most room before it, and Plan my week lays out the next 7 days around your calendar.
-- No red overdue counts, no badges, no streaks, and no notifications except the reminders you ask for. Anything you didn't get to comes back quietly as a suggestion.
+- No red overdue counts, no badges, no streaks by default, and no notifications except the reminders you ask for. Anything you didn't get to comes back quietly as a suggestion.
 - Lists do some of the work. Groceries sort themselves by aisle as you type, a meal plan sends each dinner's ingredients to Groceries in one tap, and Start over resets a packing list for next time. All 11 list templates are small files in an [open format](templates/README.md).
 - It's built for a household. Hand a task to someone with a note or leave it open to anyone, and keep any group or list private.
 - AI is optional. Add a model and smart add turns "call mom tomorrow evening, out of milk and eggs" into a task and grocery items for you to check before anything is saved. It works with Claude, OpenAI, Gemini, GLM, anything on OpenRouter, or a model on your own computer through Ollama or LM Studio. Gemini and GLM have free tiers.
@@ -66,7 +66,7 @@ cp .env.example .env
 pnpm dev
 ```
 
-That opens the app on http://127.0.0.1:5174. For something to look at, `pnpm demo` runs the built app on a made-up household at http://localhost:8787 (choose Use my own server and sign in as Sam). [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the checks to run before a pull request and how the code is written.
+That opens the app on http://127.0.0.1:5174. For something to look at, `pnpm demo` runs the built app on a made-up household at http://localhost:8787 (tap Get started, Join through localhost:8787, and sign in as Sam). [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the checks to run before a pull request and how the code is written.
 
 ## Help make it better
 
