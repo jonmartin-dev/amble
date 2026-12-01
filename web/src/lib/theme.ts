@@ -1,23 +1,19 @@
 import { argbFromHex, Blend, type DynamicColor, DynamicScheme, Hct, hexFromArgb, MaterialDynamicColors as C, TonalPalette, Variant } from '@material/material-color-utilities';
 import { palettes, type Palette } from './palettes.ts';
+import {
+  defaultTheme,
+  fastPaletteId,
+  paintThemeCss,
+  saveCachedThemeCss,
+  THEME_STORAGE_KEY,
+  type PhoneColors,
+  type ThemeContrast,
+  type ThemeMode,
+  type ThemePrefs,
+  type ThemeStyle,
+} from './theme-boot.ts';
 
-export type ThemeMode = 'system' | 'light' | 'dark';
-export type ThemeStyle = 'tonal' | 'expressive' | 'vibrant' | 'fidelity' | 'neutral';
-export type ThemeContrast = 0 | 0.5 | 1;
-
-export interface ThemePrefs {
-  mode: ThemeMode;
-  /** One of Amble's palettes (lib/palettes.ts), by id. */
-  palette: string;
-  /** The palette's nearest color as the themes before palettes knew it, with `style`, for a device still on an older version. */
-  seed: string;
-  style: ThemeStyle;
-  contrast: ThemeContrast;
-  /** The phone's own colors, where it has them (Android 12 and later); the palette everywhere else. */
-  phone: boolean;
-}
-
-export const defaultTheme: ThemePrefs = { mode: 'system', palette: 'grove', seed: '#2e6a57', style: 'tonal', contrast: 0, phone: false };
+export { defaultTheme, type PhoneColors, type ThemeContrast, type ThemeMode, type ThemePrefs, type ThemeStyle };
 
 /** Saved prefs filled out. A color picked before palettes becomes the palette nearest it. */
 export function withDefaults(saved: Partial<ThemePrefs> | null | undefined): ThemePrefs {
@@ -27,40 +23,14 @@ export function withDefaults(saved: Partial<ThemePrefs> | null | undefined): The
 
 /** The palette prefs ask for: theirs, or for a color from before palettes, the one nearest it. */
 export function paletteOf(prefs: Partial<Pick<ThemePrefs, 'palette' | 'seed'>>): Palette {
-  const picked = palettes.find((p) => p.id === prefs.palette);
-  if (picked) return picked;
+  const fast = fastPaletteId(prefs);
+  if (fast) return palettes.find((p) => p.id === fast)!;
   const seed = prefs.seed?.toLowerCase() ?? defaultTheme.seed;
-  const old = OLD_SEEDS[seed];
-  if (old) return palettes.find((p) => p.id === old)!;
   // Any other color: a grey one is Slate, the rest the palette closest in hue.
   const hct = Hct.fromInt(argbFromHex(seed));
   if (hct.chroma < 12) return palettes.find((p) => p.id === 'slate')!;
   const apart = (p: Palette) => Math.min(Math.abs(p.primary[0] - hct.hue), 360 - Math.abs(p.primary[0] - hct.hue));
   return palettes.filter((p) => p.id !== 'slate').reduce((a, b) => (apart(b) < apart(a) ? b : a));
-}
-
-// The colors people could pick before palettes, and the palette each became.
-const OLD_SEEDS: Record<string, string> = {
-  '#2e6a57': 'grove',
-  '#0f6e78': 'tidepool',
-  '#3a5ba9': 'harbor',
-  '#6b55a8': 'dusk',
-  '#a8476b': 'fig',
-  '#b5562b': 'clay',
-  '#a87a12': 'chamomile',
-  '#56616b': 'slate',
-};
-
-/**
- * The palettes Android 12 and later make from the wallpaper (Material You), each a few tones of
- * one hue, as hex: primary, secondary and tertiary accents, then the two neutrals.
- */
-export interface PhoneColors {
-  accent1: string[];
-  accent2: string[];
-  accent3: string[];
-  neutral1: string[];
-  neutral2: string[];
 }
 
 const PHONE_KEY = 'amble-phone-colors';
@@ -220,11 +190,9 @@ const block = (vars: Record<string, string>) =>
     .map(([k, v]) => `${k}:${v};`)
     .join('');
 
-const STORAGE_KEY = 'almanac-theme';
-
 export function loadLocalTheme(): ThemePrefs {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
     if (raw) return withDefaults(JSON.parse(raw) as Partial<ThemePrefs>);
   } catch {
     // Private mode or corrupt value: fall back to the default theme.
@@ -240,31 +208,11 @@ export function applyTheme(prefs: ThemePrefs) {
     `@media (prefers-color-scheme: dark){:root:not([data-mode="light"]){${block(dark)}color-scheme:dark}}` +
     `:root[data-mode="dark"]{${block(dark)}color-scheme:dark}`;
 
-  let el = document.getElementById('almanac-theme') as HTMLStyleElement | null;
-  if (!el) {
-    el = document.createElement('style');
-    el.id = 'almanac-theme';
-    document.head.appendChild(el);
-  }
-  el.textContent = css;
-
-  const root = document.documentElement;
-  if (prefs.mode === 'system') delete root.dataset.mode;
-  else root.dataset.mode = prefs.mode;
-
-  const isDark = prefs.mode === 'dark' || (prefs.mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-    if (prefs.mode === 'system') {
-      if (meta.media.includes('dark')) meta.content = dark['--md-surface']!;
-      else if (meta.media.includes('light')) meta.content = light['--md-surface']!;
-      else meta.content = (isDark ? dark : light)['--md-surface']!;
-    } else {
-      meta.content = (prefs.mode === 'dark' ? dark : light)['--md-surface']!;
-    }
-  }
+  paintThemeCss(prefs.mode, css, light['--md-surface']!, dark['--md-surface']!);
+  saveCachedThemeCss(prefs, css, light['--md-surface']!, dark['--md-surface']!);
 
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(prefs));
   } catch {
     // Not fatal: the server copy still follows the member.
   }

@@ -1,4 +1,4 @@
-import '@fontsource-variable/google-sans-flex/rond.css';
+import './fonts.css';
 import './styles.css';
 import { onlineManager, QueryClient, useQueryClient } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
@@ -13,14 +13,14 @@ import {
   useRouterState,
 } from '@tanstack/react-router';
 import { MotionConfig } from 'motion/react';
-import { Activity as Keep, memo, StrictMode, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
+import { Activity as Keep, lazy, memo, StrictMode, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { AddSheet } from './components/AddSheet.tsx';
 import { DetailStage } from './components/DetailStage.tsx';
 import { FloatingToolbar } from './components/FloatingToolbar.tsx';
 import { StatusPill } from './components/StatusPill.tsx';
 import { basePath } from './lib/api.ts';
+import { ADD_TO_LIST, briefingDue } from './lib/briefing.ts';
 import { readCalendarsWhileOpen } from './lib/calendar.ts';
 import { EXPANDED, InPane, isDetail, MEDIUM, useMedia } from './lib/layout.ts';
 import { findRow, morph, peekOrigin } from './lib/morph.ts';
@@ -33,28 +33,9 @@ import { get, useBriefing, useSession } from './lib/queries.ts';
 import { todayIso } from './lib/dates.ts';
 import { SnackbarProvider, useSnackbar } from './lib/snackbar.tsx';
 import { startSync } from './lib/sync.ts';
-import { applyTheme, loadLocalTheme } from './lib/theme.ts';
-import { useSyncMemberTheme } from './lib/useTheme.ts';
-import { Activity } from './pages/Activity.tsx';
-import { Appearance } from './pages/Appearance.tsx';
-import { Backlog } from './pages/Backlog.tsx';
-import { Briefing, briefingDue } from './pages/Briefing.tsx';
-import { CalendarsPage } from './pages/Calendars.tsx';
-import { Household } from './pages/Household.tsx';
-import { ADD_TO_LIST, ListPage } from './pages/ListPage.tsx';
-import { MotionSettings, TouchSettings } from './pages/MotionSettings.tsx';
-import { Notifications } from './pages/Notifications.tsx';
-import { Privacy } from './pages/Privacy.tsx';
-import { TaskDetail } from './pages/TaskDetail.tsx';
-import { Calendar } from './pages/Calendar.tsx';
-import { AiSettings } from './pages/AiSettings.tsx';
-import { ServerSettingsPage } from './pages/ServerSettings.tsx';
-import { Capacity } from './pages/Capacity.tsx';
-import { ConnectionsPage } from './pages/Connections.tsx';
-import { GroupsSettings } from './pages/GroupsSettings.tsx';
-import { Settings } from './pages/Settings.tsx';
+import { applyBootTheme } from './lib/theme-boot.ts';
+import { useSyncMemberTheme } from './lib/theme-sync.ts';
 import { DeviceBlocked, PageError, StartFailed, Welcome } from './pages/Welcome.tsx';
-import { SyncSettings } from './pages/SyncSettings.tsx';
 import { startDriveSync, syncSoon } from './lib/drive-sync.ts';
 import { takeGoogleReturn } from './lib/google.ts';
 import { takeServerReturn } from './lib/server-sync.ts';
@@ -62,8 +43,33 @@ import { onDeviceChange, OPEN_PATH, useDeviceState } from './lib/device.ts';
 import { native, QUICK_ADD, startPhone, updateTodayWidget } from './lib/native.ts';
 import { readInitialReminderArrival, setReminderArrival } from './lib/reminder-arrival.ts';
 import { startTouch } from './lib/touch.ts';
-import { Stats } from './pages/Stats.tsx';
 import { Today } from './pages/Today.tsx';
+
+// Secondary pages and non-default tabs load on demand so cold start only parses the shell and Today.
+const AddSheet = lazy(() => import('./components/AddSheet.tsx').then((m) => ({ default: m.AddSheet })));
+const Backlog = lazy(() => import('./pages/Backlog.tsx').then((m) => ({ default: m.Backlog })));
+const Calendar = lazy(() => import('./pages/Calendar.tsx').then((m) => ({ default: m.Calendar })));
+const Stats = lazy(() => import('./pages/Stats.tsx').then((m) => ({ default: m.Stats })));
+const Activity = lazy(() => import('./pages/Activity.tsx').then((m) => ({ default: m.Activity })));
+const Appearance = lazy(() => import('./pages/Appearance.tsx').then((m) => ({ default: m.Appearance })));
+const Briefing = lazy(() => import('./pages/Briefing.tsx').then((m) => ({ default: m.Briefing })));
+const CalendarsPage = lazy(() => import('./pages/Calendars.tsx').then((m) => ({ default: m.CalendarsPage })));
+const Household = lazy(() => import('./pages/Household.tsx').then((m) => ({ default: m.Household })));
+const loadListPage = () => import('./pages/ListPage.tsx');
+const ListPage = lazy(() => loadListPage().then((m) => ({ default: m.ListPage })));
+const MotionSettings = lazy(() => import('./pages/MotionSettings.tsx').then((m) => ({ default: m.MotionSettings })));
+const TouchSettings = lazy(() => import('./pages/MotionSettings.tsx').then((m) => ({ default: m.TouchSettings })));
+const Notifications = lazy(() => import('./pages/Notifications.tsx').then((m) => ({ default: m.Notifications })));
+const Privacy = lazy(() => import('./pages/Privacy.tsx').then((m) => ({ default: m.Privacy })));
+const loadTaskDetail = () => import('./pages/TaskDetail.tsx');
+const TaskDetail = lazy(() => loadTaskDetail().then((m) => ({ default: m.TaskDetail })));
+const AiSettings = lazy(() => import('./pages/AiSettings.tsx').then((m) => ({ default: m.AiSettings })));
+const ServerSettingsPage = lazy(() => import('./pages/ServerSettings.tsx').then((m) => ({ default: m.ServerSettingsPage })));
+const Capacity = lazy(() => import('./pages/Capacity.tsx').then((m) => ({ default: m.Capacity })));
+const ConnectionsPage = lazy(() => import('./pages/Connections.tsx').then((m) => ({ default: m.ConnectionsPage })));
+const GroupsSettings = lazy(() => import('./pages/GroupsSettings.tsx').then((m) => ({ default: m.GroupsSettings })));
+const Settings = lazy(() => import('./pages/Settings.tsx').then((m) => ({ default: m.Settings })));
+const SyncSettings = lazy(() => import('./pages/SyncSettings.tsx').then((m) => ({ default: m.SyncSettings })));
 
 /** Opens an app path (such as /task/<id>, /list/<id> or /settings/notifications) from a notification or widget. */
 function openAppPath(rawPath: string) {
@@ -194,6 +200,10 @@ function Root() {
   const shown = useRouterState({ select: (s) => s.matches.at(-1)?.pathname ?? s.location.pathname });
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
+  const [addLoaded, setAddLoaded] = useState(false);
+  useEffect(() => {
+    if (adding) setAddLoaded(true);
+  }, [adding]);
   // The Android widget's + opens quick add.
   useEffect(() => {
     const add = () => setAdding(true);
@@ -306,10 +316,18 @@ function Root() {
   useEffect(() => {
     if (listed && !kept.has(listed)) setKept(new Set(kept).add(listed));
   }, [listed, kept]);
-  // Once the first page is up. React builds hidden pages at low priority, between other work.
+  // Prefetch the task and list route chunks once idle so row-to-page morphs don't wait on a chunk fetch.
   useEffect(() => {
     if (!memberId) return;
-    const t = setTimeout(() => setKept(new Set(Object.keys(TABS))), 1500);
+    const warm = () => {
+      void loadTaskDetail();
+      void loadListPage();
+    };
+    if ('requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(warm, { timeout: 3000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const t = setTimeout(warm, 1500);
     return () => clearTimeout(t);
   }, [memberId]);
 
@@ -338,7 +356,12 @@ function Root() {
   }, [qc, memberId]);
   useEffect(() => (memberId ? readCalendarsWhileOpen(qc) : undefined), [qc, memberId]);
 
-  if (pathname === '/privacy') return <Privacy />;
+  if (pathname === '/privacy')
+    return (
+      <Suspense fallback={<div className="min-h-dvh" />}>
+        <Privacy />
+      </Suspense>
+    );
   if (deviceState !== 'ready' && deviceState !== 'starting') return <DeviceBlocked state={deviceState} />;
   if (session.isPending) return <div className="min-h-dvh" />;
   if (!session.data && session.isError) return <StartFailed error={session.error} />;
@@ -378,14 +401,18 @@ function Root() {
                   data-cascade={motion.cascade || undefined}
                   data-shown={path === listed || (path === under && overlay) || undefined}
                 >
-                  <Page />
+                  <Suspense fallback={<div className="min-h-dvh" />}>
+                    <Page />
+                  </Suspense>
                 </div>
               </Keep>
             ) : null,
           )}
           {!listed && !under && (
             <div key={shown} className="page-in">
-              <Outlet />
+              <Suspense fallback={<div className="min-h-dvh" />}>
+                <Outlet />
+              </Suspense>
             </div>
           )}
           {stage && (
@@ -404,7 +431,7 @@ function Root() {
               backGesture={motion.back}
               pull={motion.pull}
             >
-              {detailFor(stage.path)}
+              <Suspense fallback={<div className="min-h-dvh" />}>{detailFor(stage.path)}</Suspense>
             </DetailStage>
           )}
         </main>
@@ -416,7 +443,9 @@ function Root() {
           >
             <InPane.Provider value={true}>
               <div key={shown} className="page-in mx-auto max-w-2xl px-6 pt-5 pb-12">
-                <Outlet />
+                <Suspense fallback={<div className="min-h-dvh" />}>
+                  <Outlet />
+                </Suspense>
               </div>
             </InPane.Provider>
           </section>
@@ -424,7 +453,11 @@ function Root() {
       </div>
       <StatusPill />
       <FloatingToolbar onAdd={onAdd} label={addLabel} away={bare && !sideToolbar} current={split ? listed : null} />
-      <AddSheet open={adding} onClose={() => setAdding(false)} plannedByDefault={pathname === '/'} />
+      {addLoaded && (
+        <Suspense fallback={null}>
+          <AddSheet open={adding} onClose={() => setAdding(false)} plannedByDefault={pathname === '/'} />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -491,7 +524,7 @@ takeServerReturn();
 }
 
 // Apply the saved theme before the first paint so there's no flash of the default colors.
-applyTheme(loadLocalTheme());
+applyBootTheme();
 
 // No View Transitions between screens: on a phone the crossfade's snapshots held up every switch,
 // and the page's own rise-in already marks the change.

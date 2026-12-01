@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { recolor } from './morph.ts';
 import { useSaveMe } from './mutations.ts';
 import { useMe } from './queries.ts';
-import { applyTheme, loadLocalTheme, withDefaults, type ThemePrefs } from './theme.ts';
+import type { ThemePrefs } from './theme-boot.ts';
+import { applyTheme, loadLocalTheme, withDefaults } from './theme.ts';
 
 /** Current theme with a setter that applies instantly and saves to the member (debounced, and offline too). */
 export function useTheme() {
@@ -39,15 +40,4 @@ export function useTheme() {
   useEffect(() => flush, [flush]);
 
   return { prefs, update };
-}
-
-/** Applies the signed-in member's saved theme when it differs from this device's copy. */
-export function useSyncMemberTheme() {
-  const me = useMe();
-  useEffect(() => {
-    if (!me?.theme) return;
-    const local = loadLocalTheme();
-    const remote = withDefaults(me.theme);
-    if (JSON.stringify(local) !== JSON.stringify(remote)) applyTheme(remote);
-  }, [me?.theme]);
 }

@@ -1,21 +1,23 @@
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import ChevronRight from '~icons/material-symbols/chevron-right-rounded';
 import Sparkle from '~icons/material-symbols/auto-awesome-outline-rounded';
 import Sun from '~icons/material-symbols/wb-sunny-outline-rounded';
-import { DayScene, useDayView, useFacts } from '../components/DayScene.tsx';
 import { EventList } from '../components/Events.tsx';
 import { MoveSheet } from '../components/MoveSheet.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
 import { Chip, LoadRing, loadWord, minutesLabel, ScrollRow, SectionTitle, SectionToggle, titleAction } from '../components/ui.tsx';
 import type { DayLoad, Task, TimeOfDay } from '../lib/api.ts';
+import { briefingDue } from '../lib/briefing.ts';
 import { firstName, longDate, planningDate } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
 import { useTaskActions } from '../lib/mutations.ts';
 import { useBriefing, useEvents, useMe, useMembers, useToday } from '../lib/queries.ts';
-import { briefingDue } from './Briefing.tsx';
+
+const loadDayScene = () => import('../components/DayScene.tsx');
+const DayEnd = lazy(() => loadDayScene().then((m) => ({ default: m.DayEnd })));
 
 const sections: { key: TimeOfDay | 'anytime'; title: string }[] = [
   { key: 'morning', title: 'Morning' },
@@ -99,32 +101,7 @@ function LoadCard({ load, whose, picks }: { load: DayLoad; whose: string; picks?
   );
 }
 
-/**
- * A day with nothing left on it, whether it all got done or nothing was planned: the view from
- * today, a word for it, and one small true thing to end on. Nothing here asks for anything. The
- * finished things are a tap away for anyone who wants to look, or to untick one.
- */
-function DayEnd({ finished, arrive, open, onToggle }: { finished: number; arrive: boolean; open: boolean; onToggle: () => void }) {
-  const { made, line } = useDayView();
-  return (
-    <>
-      <DayScene made={made} arrive={arrive} className="max-w-lg" />
-      <p className="display mt-6 text-[1.625rem] leading-tight font-medium">{finished ? 'Done for today' : 'A clear day'}</p>
-      {/* A line's height is kept for it, for the moment before the lines arrive. */}
-      <p className="mt-1.5 min-h-6 max-w-88 text-on-surface-variant">{line}</p>
-      {finished > 0 && (
-        <SectionToggle open={open} onToggle={onToggle} className="mt-4 mb-4 justify-center">
-          {finished} finished
-        </SectionToggle>
-      )}
-    </>
-  );
-}
-
 export function Today() {
-  // The lines a finished day ends on are a file of their own. Asked for as Today opens, they're
-  // here long before the last thing is ticked off.
-  useFacts();
   const me = useMe();
   const { data: household } = useMembers();
   const others = household?.members.filter((m) => m.id !== me?.id) ?? [];
@@ -150,9 +127,18 @@ export function Today() {
     <TaskRow task={t} today={today} meId={me?.id ?? ''} onMove={setMoving} showDay={showDay} showTime={showTime} />
   );
   const planned = data?.planned ?? [];
-  const nothingYet = data && planned.length === 0 && data.carriedOver.length === 0 && data.due.length === 0;
+  const remaining = data ? planned.length + data.carriedOver.length + data.due.length : -1;
+  const nothingYet = remaining === 0;
   // Nothing left because it all got done, which is worth more than "nothing's planned".
-  const allDone = nothingYet && data.done.length > 0;
+  const allDone = nothingYet && !!data && data.done.length > 0;
+  // Preload the end-of-day view and its lines once one thing (or none) is left, so ticking off the
+  // last task arrives without waiting for a chunk fetch.
+  useEffect(() => {
+    if (remaining >= 0 && remaining <= 1) {
+      void loadDayScene();
+      void import('../lib/almanac.ts').then((m) => m.loadFacts());
+    }
+  }, [remaining]);
   // Whether there was something left to do while this page has been open, so the view can tell
   // the last tick of the day from Today being opened afterwards.
   const hadMore = useRef(false);
@@ -239,7 +225,7 @@ export function Today() {
 
       {/* Ticking off the last thing of the day earns a moment; opening Today to it later doesn't replay it. */}
       <AnimatePresence initial={false} mode="popLayout">
-        {nothingYet && (
+        {nothingYet && data && (
           <motion.div
             key={allDone ? 'done' : 'clear'}
             initial={{ opacity: 0, y: 12 }}
@@ -248,7 +234,9 @@ export function Today() {
             transition={expressive.defaultSpatial}
             className={`flex flex-col items-center text-center ${allDone ? '' : 'mt-4'}`}
           >
-            <DayEnd finished={data.done.length} arrive={hadMore.current} open={showDone} onToggle={() => setShowDone((v) => !v)} />
+            <Suspense fallback={<div className="min-h-60" />}>
+              <DayEnd finished={data.done.length} arrive={hadMore.current} open={showDone} onToggle={() => setShowDone((v) => !v)} />
+            </Suspense>
           </motion.div>
         )}
       </AnimatePresence>

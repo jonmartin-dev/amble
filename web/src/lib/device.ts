@@ -5,6 +5,7 @@ import { Capacitor } from '@capacitor/core';
 import { useSyncExternalStore } from 'react';
 import { webReminderBody } from '../../../shared/reminders.ts';
 import type { FromWorker, ToWorker } from '../worker/protocol.ts';
+import { showOnPhone } from './native.ts';
 
 declare global {
   interface Window {
@@ -141,7 +142,7 @@ function startWorker() {
       else controller?.close();
     } else if (m.type === 'notify') {
       // In the Android app the phone shows reminders, mostly ahead of the app noticing them.
-      const shown = Capacitor.isNativePlatform() ? import('./native.ts').then((n) => n.showOnPhone(m.message)) : showNotification(m.message);
+      const shown = Capacitor.isNativePlatform() ? showOnPhone(m.message) : showNotification(m.message);
       void shown.catch(() => false).then((ok) => send({ type: 'notified', id: m.id, ok }));
     } else if (m.type === 'changed') for (const l of changeListeners) l();
   });

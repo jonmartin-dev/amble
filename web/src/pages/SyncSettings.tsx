@@ -13,8 +13,8 @@ import { CopySection } from '../components/CopySection.tsx';
 import { ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { isAllowedEndpointUrl } from '../../../shared/links.ts';
 import { api, ApiError, displayEmail, servedBy } from '../lib/api.ts';
-import { refreshStatus, syncNow, useDriveSync, type DriveSyncStatus } from '../lib/drive-sync.ts';
-import { forgetRefreshToken, forgetToken, googleConfigured, pickHouseholdFile, resumeAfterGoogle, syncToken, tokenFromTap } from '../lib/google.ts';
+import { joinHousehold, refreshStatus, syncNow, useDriveSync, type DriveSyncStatus } from '../lib/drive-sync.ts';
+import { forgetRefreshToken, forgetToken, googleConfigured, resumeAfterGoogle, syncToken, tokenFromTap } from '../lib/google.ts';
 import { refreshViews } from '../lib/mutations.ts';
 import { useMe } from '../lib/queries.ts';
 import { pairWithServer, useServerReturn } from '../lib/server-sync.ts';
@@ -42,16 +42,6 @@ function syncedLabel(s: DriveSyncStatus, syncing: boolean, needsGoogle: boolean)
   if (minutes < 1) return 'Up to date';
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
   return minutes < 60 ? `Synced ${rtf.format(-minutes, 'minute')}` : `Synced ${rtf.format(-Math.round(minutes / 60), 'hour')}`;
-}
-
-/** Joins a household someone shared: Google's picker, then the file comes in. */
-export async function joinHousehold(action: string, email?: string) {
-  const token = await tokenFromTap(action, email);
-  // Files this account made or picked before show up without the picker.
-  const { households } = await api<{ households: { id: string; name: string }[] }>('/sync/households', { method: 'POST', body: JSON.stringify({ token }) });
-  const fileId = households.length === 1 ? households[0]!.id : await pickHouseholdFile(token, email);
-  if (!fileId) return null;
-  return api<DriveSyncStatus>('/sync/connect', { method: 'POST', body: JSON.stringify({ token, mode: 'join', fileId }) });
 }
 
 export function SyncSettings() {

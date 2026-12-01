@@ -34,6 +34,11 @@ function serviceWorker(): Plugin {
       outDir = path.resolve(config.root, config.build.outDir);
     },
     async closeBundle() {
+      // @sqlite.org/sqlite-wasm bundles worker1 and opfs-async-proxy helpers that Amble never uses
+      // (api.worker.ts installs opfs-sahpool directly). Drop them so neither the SW nor the APK ships them.
+      for (const f of filesIn(outDir)) {
+        if (/^assets\/sqlite3-(worker1|opfs-async-proxy)-.*\.js$/.test(f)) fs.rmSync(path.join(outDir, f), { force: true });
+      }
       const files = filesIn(outDir).filter((f) => f !== 'sw.js');
       const hash = createHash('sha256');
       for (const f of files.sort()) hash.update(f).update(fs.readFileSync(path.join(outDir, f)));
@@ -78,8 +83,13 @@ export default defineConfig({
   publicDir: 'public',
   plugins: [react(), tailwindcss(), Icons({ compiler: 'jsx', jsx: 'react' }), serviceWorker(), ...(fixedBase ? [baseTag(fixedBase)] : [])],
   resolve: {
-    // drizzle's driver module names better-sqlite3, which the device's worker never uses.
-    alias: process.env.VITEST ? {} : { 'better-sqlite3': path.join(import.meta.dirname, 'web/src/worker/no-native.ts') },
+    // Node-only modules referenced by shared server code that the browser/worker build never runs.
+    alias: process.env.VITEST
+      ? []
+      : [
+          { find: /^better-sqlite3$/, replacement: path.join(import.meta.dirname, 'web/src/worker/no-native.ts') },
+          { find: /^.*(?:^|[\\/])lib[\\/](?:seal|secret)\.ts$/, replacement: path.join(import.meta.dirname, 'web/src/worker/no-native.ts') },
+        ],
   },
   // SQLite's WebAssembly build finds its .wasm file itself; pre-bundling would break that.
   optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'] },

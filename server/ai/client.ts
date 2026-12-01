@@ -1,12 +1,10 @@
 // The household's AI calls: one model, from whichever provider the admin set up, every call
-// metered, and a monthly cap so a self-hoster is never surprised by the bill. Anthropic is spoken
-// to through its own SDK; everyone else through the OpenAI-style chat completions API that most
-// providers offer (OpenAI, Gemini, Z.ai, OpenRouter, Ollama and the rest). A device with no model
-// of its own uses the household's: one an admin set for everyone, which syncs through Google Drive
-// with what each device spent on it, or the household's own server's, which it asks
+// metered, and a monthly cap so a self-hoster is never surprised by the bill. Anthropic uses its
+// Messages API directly over fetch; everyone else uses the OpenAI-style chat completions API that
+// most providers offer (OpenAI, Gemini, Z.ai, OpenRouter, Ollama and the rest). A device with no
+// model of its own uses the household's: one an admin set for everyone, which syncs through Google
+// Drive with what each device spent on it, or the household's own server's, which it asks
 // (server/sync/hub.ts) and which keeps the key and the cap.
-import Anthropic from '@anthropic-ai/sdk';
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { aiModel, aiModelName, aiProvider, type AiEffort, type AiProviderId } from '../../shared/ai.ts';
@@ -277,19 +275,8 @@ export function effortFor(setup: AiSetup, wanted: Effort): Effort | null {
 
 // ---- Anthropic ---------------------------------------------------------------------------------
 
-const anthropicClients = new Map<string, { client: Anthropic; fetchImpl: typeof fetch }>();
-
-function anthropicFor(setup: AiSetup, fetchImpl: typeof fetch) {
-  let kept = anthropicClients.get(setup.apiKey);
-  if (kept?.fetchImpl !== fetchImpl) {
-    // Smart add waits on this call, so fail fast and fall back rather than hang.
-    // On a device the call goes straight from the app's worker, which Anthropic allows when asked.
-    const onDevice = typeof document !== 'undefined' || 'WorkerGlobalScope' in globalThis;
-    const client = new Anthropic({ apiKey: setup.apiKey, timeout: 45_000, maxRetries: 1, dangerouslyAllowBrowser: onDevice, fetch: fetchImpl });
-    anthropicClients.set(setup.apiKey, (kept = { client, fetchImpl }));
-  }
-  return kept.client;
-}
+const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
+const ANTHROPIC_VERSION = '2023-06-01';
 
 /**
  * Writes each object that appears more than once in a schema (but for its description) once,
@@ -334,39 +321,6 @@ export function shareRepeats(schema: Record<string, unknown>): Record<string, un
   return Object.keys(defs).length ? { ...root, $defs: defs } : root;
 }
 
-/**
- * A call with a JSON Schema that came from elsewhere (a device asking the server): the answer is
- * checked against `schema` afterwards, on the device too. Repeated parts go once, to keep the
- * grammar small; enums stay, so the model can only answer with what the check allows (the SDK's
- * own transform turns them into descriptions, and then the model made up values that failed it).
- */
-async function anthropicRawCall<T extends z.ZodType>(
-  setup: AiSetup,
-  req: AiRequest<T> & { jsonSchema: Record<string, unknown> },
-  fetchImpl: typeof fetch,
-): Promise<AiAnswer<z.output<T>>> {
-  const client = anthropicFor(setup, fetchImpl);
-  const params = {
-    model: setup.model,
-    max_tokens: req.maxTokens,
-    output_config: { ...(req.effort && { effort: req.effort }), format: { type: 'json_schema' as const, schema: shareRepeats(req.jsonSchema) } },
-    system: req.system,
-    messages: [{ role: 'user' as const, content: req.content }],
-  };
-  const response = req.onText ? await streamed(client.messages.stream(params), req.onText) : await client.messages.create(params);
-  const u = response.usage;
-  const usage = { input: u.input_tokens + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens, cached: u.cache_read_input_tokens ?? 0 };
-  if (response.stop_reason !== 'end_turn') return { output: null, problem: `stopped early (${response.stop_reason})`, usage };
-  const text = response.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
-  return checked(req.schema, text, usage);
-}
-
-/** The message a stream ends with, each piece of its text handed on as it comes. */
-function streamed<R>(stream: { on(event: 'text', fn: (piece: string) => void): unknown; finalMessage(): Promise<R> }, onText: (piece: string) => void) {
-  stream.on('text', onText);
-  return stream.finalMessage();
-}
-
 /** Parses an answer's JSON and holds it to the schema. */
 function checked<T extends z.ZodType>(schema: T, text: string, usage: AiUsage): AiAnswer<z.output<T>> {
   let parsed: unknown;
@@ -383,21 +337,99 @@ function checked<T extends z.ZodType>(schema: T, text: string, usage: AiUsage): 
   return { output: result.data as z.output<T>, problem: null, usage };
 }
 
+interface AnthropicUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+}
+
+interface AnthropicMessage {
+  content?: { type?: string; text?: string }[];
+  stop_reason?: string | null;
+  usage?: AnthropicUsage;
+}
+
+async function anthropicStream(res: Response, onText: (piece: string) => void): Promise<{ text: string; stopReason: string | null; usage: AiUsage }> {
+  let text = '';
+  let stopReason: string | null = null;
+  const usage: AiUsage = { input: 0, output: 0, cached: 0 };
+  await readLines(res.body!, (line) => {
+    if (!line.startsWith('data:')) return;
+    const raw = line.slice(5).trim();
+    if (!raw || raw === '[DONE]') return;
+    const ev = JSON.parse(raw) as {
+      type?: string;
+      message?: { usage?: AnthropicUsage };
+      delta?: { type?: string; text?: string; stop_reason?: string | null };
+      usage?: AnthropicUsage;
+      error?: { message?: string } | string;
+    };
+    if (ev.type === 'error' || ev.error) {
+      const msg = typeof ev.error === 'string' ? ev.error : (ev.error?.message ?? 'the answer stopped with an error');
+      throw new Error(msg);
+    }
+    if (ev.type === 'message_start' && ev.message?.usage) {
+      const u = ev.message.usage;
+      usage.input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      usage.cached = u.cache_read_input_tokens ?? 0;
+    } else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
+      text += ev.delta.text;
+      onText(ev.delta.text);
+    } else if (ev.type === 'message_delta') {
+      if (ev.delta?.stop_reason !== undefined) stopReason = ev.delta.stop_reason;
+      if (ev.usage?.output_tokens != null) usage.output = ev.usage.output_tokens;
+    }
+  });
+  return { text, stopReason, usage };
+}
+
+/**
+ * Calls Anthropic's Messages API directly over fetch (no SDK), sharing repeated sub-objects in the
+ * schema so the grammar stays compact and keeping enums intact. Retries once on 429/5xx.
+ */
 async function anthropicCall<T extends z.ZodType>(setup: AiSetup, req: AiRequest<T>, fetchImpl: typeof fetch): Promise<AiAnswer<z.output<T>>> {
-  if (req.jsonSchema) return anthropicRawCall(setup, { ...req, jsonSchema: req.jsonSchema }, fetchImpl);
-  const client = anthropicFor(setup, fetchImpl);
-  const params = {
+  const onDevice = typeof document !== 'undefined' || 'WorkerGlobalScope' in globalThis;
+  const schema = shareRepeats(req.jsonSchema ?? strictSchema(req.schema));
+  const body = JSON.stringify({
     model: setup.model,
     max_tokens: req.maxTokens,
-    output_config: { ...(req.effort && { effort: req.effort }), format: zodOutputFormat(req.schema) },
+    output_config: { ...(req.effort && { effort: req.effort }), format: { type: 'json_schema', schema } },
     system: req.system,
-    messages: [{ role: 'user' as const, content: req.content }],
+    messages: [{ role: 'user', content: req.content }],
+    ...(req.onText && { stream: true }),
+  });
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'x-api-key': setup.apiKey,
+    'anthropic-version': ANTHROPIC_VERSION,
+    ...(onDevice && { 'anthropic-dangerous-direct-browser-access': 'true' }),
   };
-  const response = req.onText ? await streamed(client.messages.stream(params), req.onText) : await client.messages.parse(params);
+
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    res = await fetchImpl(ANTHROPIC_URL, { method: 'POST', headers, body, signal: AbortSignal.timeout(45_000) });
+    if (res.ok || (res.status !== 429 && res.status < 500)) break;
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 400));
+  }
+  if (!res!.ok) throw new Error(`${res!.status}: ${errorMessage(await res!.text())}`);
+
+  if (req.onText && res!.body && (res!.headers.get('content-type') ?? '').includes('text/event-stream')) {
+    const { text, stopReason, usage } = await anthropicStream(res!, req.onText);
+    if (stopReason !== 'end_turn') return { output: null, problem: `stopped early (${stopReason})`, usage };
+    return checked(req.schema, text, usage);
+  }
+  const response = (await res!.json()) as AnthropicMessage;
   const u = response.usage;
-  const usage = { input: u.input_tokens + (u.cache_creation_input_tokens ?? 0), output: u.output_tokens, cached: u.cache_read_input_tokens ?? 0 };
-  const ok = response.stop_reason === 'end_turn' && response.parsed_output != null;
-  return { output: ok ? (response.parsed_output as z.output<T>) : null, problem: ok ? null : `stopped early (${response.stop_reason})`, usage };
+  const usage: AiUsage = {
+    input: (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0),
+    output: u?.output_tokens ?? 0,
+    cached: u?.cache_read_input_tokens ?? 0,
+  };
+  if (response.stop_reason !== 'end_turn') return { output: null, problem: `stopped early (${response.stop_reason})`, usage };
+  const text = (response.content ?? []).map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('');
+  if (req.onText && text) req.onText(text);
+  return checked(req.schema, text, usage);
 }
 
 // ---- OpenAI-style chat completions -------------------------------------------------------------

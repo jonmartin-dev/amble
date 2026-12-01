@@ -3,7 +3,7 @@ import { isLines, readLines } from '../../../shared/lines.ts';
 import type { Proposal } from '../../../shared/proposals.ts';
 import type { Repeat } from '../../../shared/repeat.ts';
 import { basePath, deviceFetch } from './device.ts';
-import type { ThemePrefs } from './theme.ts';
+import type { ThemePrefs } from './theme-boot.ts';
 
 export type { Repeat, Proposal };
 export { basePath };

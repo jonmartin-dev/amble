@@ -23,6 +23,7 @@ import { ReminderBanner } from '../components/ReminderBanner.tsx';
 import { ReminderSheet } from '../components/ReminderSheet.tsx';
 import { BackButton, Checkbox, Chip, ScrollRow, SectionToggle, useBack } from '../components/ui.tsx';
 import { ApiError, type ListItem } from '../lib/api.ts';
+import { ADD_TO_LIST } from '../lib/briefing.ts';
 import { dayLabel, isoWeekday, todayIso } from '../lib/dates.ts';
 import { addListItem, checkListItem, editListItem, resetListItems } from '../lib/local.ts';
 import { expressive } from '../lib/motion.ts';
@@ -31,9 +32,6 @@ import { haptic } from '../lib/native.ts';
 import { useGroups, useList, useListHistory, useTasks } from '../lib/queries.ts';
 import { clearReminderArrival, useReminderArrival } from '../lib/reminder-arrival.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
-
-/** The + in the toolbar, on a list page, adds to the list instead of opening quick add. */
-export const ADD_TO_LIST = 'amble:add-to-list';
 
 // How long a press has to last to open an item instead of checking it off, and how far the finger
 // can drift before it counts as a scroll.

@@ -37,6 +37,7 @@ export async function restoreCopy(file: File) {
   ]);
   try {
     localStorage.removeItem('almanac-theme');
+    localStorage.removeItem('almanac-theme-css');
   } catch {}
   location.reload();
 }

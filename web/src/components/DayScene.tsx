@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { dayLine, factsNow, loadFacts } from '../lib/almanac.ts';
 import { useMotion } from '../lib/motion-settings.ts';
 import { HEIGHT, view, WIDTH, type Bit, type View } from '../lib/scene.ts';
+import { SectionToggle } from './ui.tsx';
 
 /** The moment, kept current: every few minutes, and whenever the app comes back to the front. */
 function useNow(every = 5 * 60_000) {
@@ -90,5 +91,27 @@ export function DayScene({ made, arrive = false, className = '' }: { made: View;
       <svg className="scene-layer" viewBox={frame} dangerouslySetInnerHTML={{ __html: made.land }} />
       {made.bits.filter((b) => b.over === 'land').map((b) => <Piece key={b.id} bit={b} />)}
     </div>
+  );
+}
+
+/**
+ * A day with nothing left on it, whether it all got done or nothing was planned: the view from
+ * today, a word for it, and one small true thing to end on. Nothing here asks for anything. The
+ * finished things are a tap away for anyone who wants to look, or to untick one.
+ */
+export function DayEnd({ finished, arrive, open, onToggle }: { finished: number; arrive: boolean; open: boolean; onToggle: () => void }) {
+  const { made, line } = useDayView();
+  return (
+    <>
+      <DayScene made={made} arrive={arrive} className="max-w-lg" />
+      <p className="display mt-6 text-[1.625rem] leading-tight font-medium">{finished ? 'Done for today' : 'A clear day'}</p>
+      {/* A line's height is kept for it, for the moment before the lines arrive. */}
+      <p className="mt-1.5 min-h-6 max-w-88 text-on-surface-variant">{line}</p>
+      {finished > 0 && (
+        <SectionToggle open={open} onToggle={onToggle} className="mt-4 mb-4 justify-center">
+          {finished} finished
+        </SectionToggle>
+      )}
+    </>
   );
 }

@@ -8,34 +8,11 @@ import { MoveSheet } from '../components/MoveSheet.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
 import { ButtonGroup, LoadBar, loadWord, minutesLabel, SectionTitle, titleAction } from '../components/ui.tsx';
 import type { Briefing as BriefingData, Outlook, Suggestion, Task } from '../lib/api.ts';
+import { rememberShown } from '../lib/briefing.ts';
 import { addDays, dayLabel, longDate, planningDate } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
 import { useSend, useTaskActions } from '../lib/mutations.ts';
 import { useBriefing, useMe } from '../lib/queries.ts';
-
-const SHOWN_KEY = 'almanac.briefingShown';
-
-/** Remembers on this device that today's briefing came up, so it opens by itself only once. */
-export function briefingShown(date: string) {
-  try {
-    return sessionStorage.getItem(SHOWN_KEY) === date;
-  } catch {
-    return false;
-  }
-}
-
-/** Whether the briefing opens by itself: today's, not seen on any device, and not shown here yet. */
-export function briefingDue(b: BriefingData | undefined) {
-  return !!b && !b.seen && !briefingShown(b.date);
-}
-
-function rememberShown(date: string) {
-  try {
-    sessionStorage.setItem(SHOWN_KEY, date);
-  } catch {
-    // Without storage it may come up again this session; harmless.
-  }
-}
 
 const OUTLOOKS: { value: Outlook | 'normal'; label: string }[] = [
   { value: 'lighter', label: 'Lighter' },

@@ -21,8 +21,8 @@ import { useServerReturn } from '../lib/server-sync.ts';
 import { useRestoreCopy } from '../components/CopySection.tsx';
 import { ServerForm } from '../components/ServerForm.tsx';
 import { ChoiceList } from '../components/ui.tsx';
-import { FILL_CHOICES, START_CHOICES } from './Capacity.tsx';
-import { joinHousehold } from './SyncSettings.tsx';
+import { FILL_CHOICES, START_CHOICES } from '../lib/capacity.ts';
+import { joinHousehold } from '../lib/drive-sync.ts';
 import { expressive } from '../lib/motion.ts';
 import { PROJECT_URL } from '../lib/project.ts';
 

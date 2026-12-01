@@ -5,7 +5,7 @@
 // tap only if that trip needed the person.
 import { useSyncExternalStore } from 'react';
 import { api } from './api.ts';
-import { canRenewQuietly, forgetToken, googleConfigured, renewQuietly, resumeAfterGoogle, syncToken } from './google.ts';
+import { canRenewQuietly, forgetToken, googleConfigured, pickHouseholdFile, renewQuietly, resumeAfterGoogle, syncToken, tokenFromTap } from './google.ts';
 import { native } from './native.ts';
 
 export interface DriveSyncStatus {
@@ -58,6 +58,16 @@ export function useDriveSync() {
     },
     () => state,
   );
+}
+
+/** Joins a household someone shared: Google's picker, then the file comes in. */
+export async function joinHousehold(action: string, email?: string) {
+  const token = await tokenFromTap(action, email);
+  // Files this account made or picked before show up without the picker.
+  const { households } = await api<{ households: { id: string; name: string }[] }>('/sync/households', { method: 'POST', body: JSON.stringify({ token }) });
+  const fileId = households.length === 1 ? households[0]!.id : await pickHouseholdFile(token, email);
+  if (!fileId) return null;
+  return api<DriveSyncStatus>('/sync/connect', { method: 'POST', body: JSON.stringify({ token, mode: 'join', fileId }) });
 }
 
 export const driveSyncState = () => state;

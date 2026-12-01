@@ -16,7 +16,7 @@ import { stageGesture } from './morph.ts';
 import { motionChoices } from './motion-settings.ts';
 import { setReminderArrival } from './reminder-arrival.ts';
 import { acceptServerReturn } from './server-sync.ts';
-import { applyTheme, loadLocalTheme, setPhoneColors, themeVariables, type PhoneColors } from './theme.ts';
+import type { PhoneColors } from './theme-boot.ts';
 
 /** Running inside the Android app. */
 export const native = Capacitor.isNativePlatform();
@@ -171,6 +171,7 @@ export async function clearPhoneBeforeRestore(): Promise<void> {
 
 /** Reads the phone's Material You colors again (they change with the wallpaper); true if they did. */
 async function refreshPhoneColors() {
+  const { setPhoneColors } = await import('./theme.ts');
   return setPhoneColors((await SystemColors.palettes()).palettes);
 }
 
@@ -329,7 +330,7 @@ async function reschedule() {
   await Reminders.sync({
     reminders: coming.map(toRichPayload),
     open: open ?? {},
-    colors: { light: widgetColors(false), dark: widgetColors(true) },
+    colors: await widgetColorPair(),
   });
   // Keeps what was handed over until well after it showed.
   const kept = Object.fromEntries(Object.entries(handed()).filter(([, at]) => at <= now && at > now - KEEP_MS));
@@ -416,7 +417,7 @@ export async function showOnPhone(message: {
   if (reminder.photoFileId) await cacheReminderPhotos([reminder]);
   const { ok } = await Reminders.show({
     reminder,
-    colors: { light: widgetColors(false), dark: widgetColors(true) },
+    colors: await widgetColorPair(),
   });
   return ok;
 }
@@ -449,25 +450,30 @@ const TIME_OF_DAY = { morning: 'Morning', afternoon: 'Afternoon', evening: 'Even
 const TIMES = Object.keys(TIME_OF_DAY);
 
 /** The widget's and notification sheet's colors from the app's theme. */
-function widgetColors(dark: boolean) {
-  const v = themeVariables(loadLocalTheme(), dark);
-  const pick = (name: string) => v[`--md-${name}`]!;
-  return {
-    surface: pick('surface'),
-    row: pick('surface-high'),
-    onSurface: pick('on-surface'),
-    onSurfaceVariant: pick('on-surface-variant'),
-    primary: pick('primary'),
-    primaryContainer: pick('primary-container'),
-    onPrimaryContainer: pick('on-primary-container'),
-    secondaryContainer: pick('secondary-container'),
-    onSecondaryContainer: pick('on-secondary-container'),
-    outline: pick('outline'),
-    track: pick('surface-highest'),
-    warm: pick('warm'),
-    warmContainer: pick('warm-container'),
-    onWarmContainer: pick('on-warm-container'),
+async function widgetColorPair() {
+  const { loadLocalTheme, themeVariables } = await import('./theme.ts');
+  const prefs = loadLocalTheme();
+  const build = (dark: boolean) => {
+    const v = themeVariables(prefs, dark);
+    const pick = (name: string) => v[`--md-${name}`]!;
+    return {
+      surface: pick('surface'),
+      row: pick('surface-high'),
+      onSurface: pick('on-surface'),
+      onSurfaceVariant: pick('on-surface-variant'),
+      primary: pick('primary'),
+      primaryContainer: pick('primary-container'),
+      onPrimaryContainer: pick('on-primary-container'),
+      secondaryContainer: pick('secondary-container'),
+      onSecondaryContainer: pick('on-secondary-container'),
+      outline: pick('outline'),
+      track: pick('surface-highest'),
+      warm: pick('warm'),
+      warmContainer: pick('warm-container'),
+      onWarmContainer: pick('on-warm-container'),
+    };
   };
+  return { light: build(false), dark: build(true) };
 }
 
 /** Hands the home-screen widget today's open tasks, for it to show until the day is over. */
@@ -495,7 +501,7 @@ export async function updateTodayWidget() {
       due: due.has(t.id),
       mustDo: t.mustDo,
     })),
-    colors: { light: widgetColors(false), dark: widgetColors(true) },
+    colors: await widgetColorPair(),
   });
 }
 
@@ -579,8 +585,9 @@ export function startPhone({ open, changed, resumed }: { open: (path: string) =>
   onShadeChange = changed;
   // The theme, widget and notification tint follow the phone's colors when someone picked them.
   const recolor = () =>
-    void refreshPhoneColors().then((updated) => {
+    void refreshPhoneColors().then(async (updated) => {
       if (!updated) return;
+      const { applyTheme, loadLocalTheme } = await import('./theme.ts');
       applyTheme(loadLocalTheme());
       void updateTodayWidget().catch(() => {});
       void schedulePhoneReminders().catch(() => {});
