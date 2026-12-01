@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import AutoMode from '~icons/material-symbols/brightness-auto-outline-rounded';
 import Check from '~icons/material-symbols/check-rounded';
 import DarkMode from '~icons/material-symbols/dark-mode-outline-rounded';
@@ -23,8 +23,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  * A palette in its own colors, whatever the app is in now: its load card, a chip of each accent,
  * and its name, so it can be judged before it's picked.
  */
-function PaletteCard({ palette, name, mood, selected, prefs, onPick }: { palette: Palette | 'phone'; name: string; mood: string; selected: boolean; prefs: ThemePrefs; onPick: () => void }) {
-  const dark = document.documentElement.dataset.mode === 'dark' || (prefs.mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+function PaletteCard({ palette, name, mood, selected, dark, onPick }: { palette: Palette | 'phone'; name: string; mood: string; selected: boolean; dark: boolean; onPick: () => void }) {
   const c = useMemo(() => previewColors(palette, dark), [palette, dark]);
   return (
     <button
@@ -69,6 +68,14 @@ function PaletteCard({ palette, name, mood, selected, prefs, onPick }: { palette
 
 export function Appearance() {
   const { prefs, update } = useTheme();
+  const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
+  useEffect(() => {
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => setSystemDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const dark = prefs.mode === 'dark' || (prefs.mode === 'system' && systemDark);
   // The phone's own colors, on Android 12 and later; a browser has none to offer.
   const phone = hasPhoneColors();
   const fromPhone = phone && prefs.phone;
@@ -86,13 +93,13 @@ export function Appearance() {
               palette={p}
               name={p.name}
               mood={p.mood}
-              prefs={prefs}
+              dark={dark}
               selected={!fromPhone && picked.id === p.id}
               // The seed too, so a device still on a version from before palettes shows something close.
               onPick={() => update({ palette: p.id, seed: p.seed, style: 'tonal', phone: false })}
             />
           ))}
-          {phone && <PaletteCard palette="phone" name="Your phone's" mood="Follows your wallpaper" prefs={prefs} selected={fromPhone} onPick={() => update({ phone: true })} />}
+          {phone && <PaletteCard palette="phone" name="Your phone's" mood="Follows your wallpaper" dark={dark} selected={fromPhone} onPick={() => update({ phone: true })} />}
         </div>
         {fromPhone && <p className="mt-2 px-1 text-sm text-on-surface-variant">Your phone's colors change with its wallpaper. Devices without them use {picked.name}.</p>}
       </Section>
@@ -123,7 +130,7 @@ export function Appearance() {
         />
       </Section>
 
-      <p className="mt-6 px-1 text-sm text-on-surface-variant">Your look is saved to your account, so it follows you to every device.</p>
+      <p className="mt-6 px-1 text-sm text-on-surface-variant">Your look follows you to every device you sync.</p>
     </>
   );
 }

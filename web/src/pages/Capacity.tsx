@@ -40,6 +40,9 @@ export function Capacity() {
   const saveMe = useSaveMe();
   const days = Array.from({ length: 7 }, (_, i) => ((weekStartDay() - 1 + i) % 7) + 1);
   const [pins, setPins] = useState<Record<number, number | undefined>>({});
+  const pending = useRef<Record<number, number | undefined> | null>(null);
+  const saveMeRef = useRef(saveMe);
+  saveMeRef.current = saveMe;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
@@ -48,13 +51,23 @@ export function Capacity() {
     // Only when the account loads; after that this page owns the pins.
   }, [me?.id]);
 
+  const flush = () => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    const next = pending.current;
+    if (!next) return;
+    pending.current = null;
+    const pinned = Object.fromEntries(Object.entries(next).filter(([, m]) => m !== undefined));
+    saveMeRef.current({ capacity: Object.keys(pinned).length ? pinned : null }, 'Change your capacity');
+  };
+
+  useEffect(() => flush, []);
+
   const save = (next: Record<number, number | undefined>) => {
+    pending.current = next;
     clearTimeout(timer.current);
     // Wait for a pause in tapping, then save the pinned days.
-    timer.current = setTimeout(() => {
-      const pinned = Object.fromEntries(Object.entries(next).filter(([, m]) => m !== undefined));
-      saveMe({ capacity: Object.keys(pinned).length ? pinned : null }, 'Change your capacity');
-    }, 500);
+    timer.current = setTimeout(flush, 500);
   };
 
   const learnedFor = (d: number) => learned?.find((x) => x.weekday === d);

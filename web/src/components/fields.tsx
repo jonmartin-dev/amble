@@ -43,7 +43,11 @@ export function DateChip({
         min={min}
         value={value ?? ''}
         onChange={(e) => onPick(e.target.value || null)}
-        onClick={(e) => (e.target as HTMLInputElement).showPicker?.()}
+        onClick={(e) => {
+          try {
+            (e.target as HTMLInputElement).showPicker?.();
+          } catch {}
+        }}
         className="absolute inset-0 opacity-0"
         aria-label={label}
       />

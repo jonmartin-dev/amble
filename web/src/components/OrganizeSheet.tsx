@@ -20,8 +20,8 @@ function Card({ s, state, onAccept, onSkip }: { s: OrganizeSuggestion; state: 'o
       <p className="text-sm font-medium text-primary">{what}</p>
       {s.kind === 'merge' ? (
         <ul className="mt-1 list-disc pl-5">
-          {s.titles.map((t) => (
-            <li key={t}>{t}</li>
+          {s.titles.map((t, i) => (
+            <li key={s.taskIds[i] ?? i}>{t}</li>
           ))}
         </ul>
       ) : (
@@ -29,8 +29,8 @@ function Card({ s, state, onAccept, onSkip }: { s: OrganizeSuggestion; state: 'o
       )}
       {s.kind === 'split' && (
         <ul className="mt-1 list-disc pl-5 text-on-surface-variant">
-          {s.into.map((t) => (
-            <li key={t}>{t}</li>
+          {s.into.map((t, i) => (
+            <li key={`${i}-${t}`}>{t}</li>
           ))}
         </ul>
       )}

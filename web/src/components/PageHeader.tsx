@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import History from '~icons/material-symbols/history-rounded';
 import SettingsIcon from '~icons/material-symbols/settings-outline-rounded';
+import { displayEmail } from '../lib/api.ts';
 import { expressive } from '../lib/motion.ts';
 import { useMe } from '../lib/queries.ts';
 import { Avatar } from './Avatar.tsx';
@@ -52,7 +53,7 @@ export function PageHeader({ eyebrow, title }: { eyebrow?: ReactNode; title: Rea
               >
                 <div className="px-3 py-2">
                   <p className="font-medium">{me.name}</p>
-                  <p className="truncate text-sm text-on-surface-variant">{me.email}</p>
+                  {displayEmail(me.email) && <p className="truncate text-sm text-on-surface-variant">{displayEmail(me.email)}</p>}
                 </div>
                 <Link
                   to="/settings"

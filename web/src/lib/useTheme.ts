@@ -10,21 +10,33 @@ export function useTheme() {
   const saveMe = useSaveMe();
   const [prefs, setPrefs] = useState<ThemePrefs>(() => (me?.theme ? withDefaults(me.theme) : loadLocalTheme()));
   const current = useRef(prefs);
+  const saveMeRef = useRef(saveMe);
+  saveMeRef.current = saveMe;
+  const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    if (!dirty.current) return;
+    dirty.current = false;
+    saveMeRef.current({ theme: current.current }, 'Change the theme');
+  }, []);
 
   const update = useCallback(
     (patch: Partial<ThemePrefs>) => {
       const next = { ...current.current, ...patch };
       current.current = next;
+      dirty.current = true;
       setPrefs(next);
       recolor(() => applyTheme(next));
       clearTimeout(timer.current);
-      timer.current = setTimeout(() => saveMe({ theme: next }, 'Change the theme'), 500);
+      timer.current = setTimeout(flush, 500);
     },
-    [saveMe],
+    [flush],
   );
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => flush, [flush]);
 
   return { prefs, update };
 }

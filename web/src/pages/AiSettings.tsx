@@ -70,7 +70,16 @@ function AiForm({
   // What trying it said. `tried` is false when it was refused before asking the model.
   const [result, setResult] = useState<{ ok: true; ms: number | null } | { ok: false; error: string; tried: boolean } | null>(null);
 
-  // Start from what's set up, once it loads.
+const cleanDecimal = (v: string) => {
+  const digits = v.replace(/[^\d.]/g, '');
+  const dot = digits.indexOf('.');
+  return dot < 0 ? digits : `${digits.slice(0, dot + 1)}${digits.slice(dot + 1).replace(/\./g, '')}`;
+};
+
+  // Start from what's set up, whenever synced or saved settings change.
+  const settingsKey = settings
+    ? `${settings.provider}|${settings.model}|${settings.baseUrl}|${settings.effort}|${settings.monthlyCapUsd}|${settings.prices?.join(',') ?? ''}`
+    : '';
   useEffect(() => {
     const s = settings;
     if (!s) return;
@@ -84,7 +93,7 @@ function AiForm({
       priceIn: s.prices && !aiModel(s.provider, s.model) ? String(s.prices[0]) : '',
       priceOut: s.prices && !aiModel(s.provider, s.model) ? String(s.prices[1]) : '',
     });
-  }, [settings?.provider, settings?.model]);
+  }, [settingsKey]);
 
   const provider = aiProvider(draft.provider)!;
   const known = aiModel(draft.provider, draft.model);
@@ -97,6 +106,9 @@ function AiForm({
   const save = useMutation({
     mutationFn: (check: boolean) => {
       const priced = draft.priceIn.trim() !== '' && draft.priceOut.trim() !== '';
+      const cap = Number(draft.cap);
+      const priceIn = Number(draft.priceIn);
+      const priceOut = Number(draft.priceOut);
       return api<{ ok: true; ms: number | null } | { ok: false; error: string }>(path, {
         method: 'PUT',
         body: JSON.stringify({
@@ -105,8 +117,8 @@ function AiForm({
           baseUrl: draft.baseUrl.trim(),
           apiKey: draft.apiKey.trim(),
           effort: draft.effort,
-          monthlyCapUsd: Number(draft.cap) || 0,
-          prices: !known && priced ? [Number(draft.priceIn), Number(draft.priceOut)] : null,
+          monthlyCapUsd: Number.isFinite(cap) && cap >= 0 ? cap : 10,
+          prices: !known && priced && Number.isFinite(priceIn) && Number.isFinite(priceOut) ? [priceIn, priceOut] : null,
           check,
         }),
       });
@@ -266,7 +278,7 @@ function AiForm({
         <span className="text-on-surface-variant">$</span>
         <input
           value={draft.cap}
-          onChange={(e) => update({ cap: e.target.value.replace(/[^\d.]/g, '') })}
+          onChange={(e) => update({ cap: cleanDecimal(e.target.value) })}
           inputMode="decimal"
           aria-label="Monthly cap in dollars"
           className="min-w-0 flex-1 bg-transparent py-3 outline-none"
@@ -280,7 +292,7 @@ function AiForm({
               <span className="text-on-surface-variant">$</span>
               <input
                 value={draft.priceIn}
-                onChange={(e) => update({ priceIn: e.target.value.replace(/[^\d.]/g, '') })}
+                onChange={(e) => update({ priceIn: cleanDecimal(e.target.value) })}
                 inputMode="decimal"
                 placeholder="In"
                 aria-label="Price in, per million tokens"
@@ -291,7 +303,7 @@ function AiForm({
               <span className="text-on-surface-variant">$</span>
               <input
                 value={draft.priceOut}
-                onChange={(e) => update({ priceOut: e.target.value.replace(/[^\d.]/g, '') })}
+                onChange={(e) => update({ priceOut: cleanDecimal(e.target.value) })}
                 inputMode="decimal"
                 placeholder="Out"
                 aria-label="Price out, per million tokens"
@@ -374,9 +386,12 @@ export function AiSettings() {
   const server = useServerSettings(onServer);
   const fromServer = ai?.source === 'server';
   const household = ai?.source === 'household';
-  // This device's own key, when there's a shared one: open when it's the one in use.
-  const [advanced, setAdvanced] = useState(false);
+  // This device's own key, when there's a shared one: open initially if it's in use, and still collapsible.
   const ownInUse = (onServer || onDrive) && ai?.source === 'settings';
+  const [advanced, setAdvanced] = useState(ownInUse);
+  useEffect(() => {
+    if (ownInUse) setAdvanced(true);
+  }, [ownInUse]);
 
   const changed = () => {
     void qc.invalidateQueries({ queryKey: ['ai'] });
@@ -404,21 +419,21 @@ export function AiSettings() {
             ? ', with a key on this device'
             : '';
 
-  const ownKey = admin && (onServer || onDrive) && (
+  const ownKey = (onServer || onDrive) && (
     <>
       <button
         type="button"
-        onClick={() => setAdvanced(!(advanced || ownInUse))}
-        aria-expanded={advanced || ownInUse}
+        onClick={() => setAdvanced((v) => !v)}
+        aria-expanded={advanced}
         className="mt-8 flex w-full items-center gap-3 rounded-full px-4 py-3 text-left text-sm"
       >
         <span className="min-w-0 flex-1">
           <span className="font-medium text-primary">Advanced</span>
           <span className="block text-on-surface-variant">A key on this device only, instead of the shared one</span>
         </span>
-        <ExpandMore className={`size-6 shrink-0 text-primary transition-transform ${advanced || ownInUse ? 'rotate-180' : ''}`} aria-hidden />
+        <ExpandMore className={`size-6 shrink-0 text-primary transition-transform ${advanced ? 'rotate-180' : ''}`} aria-hidden />
       </button>
-      {(advanced || ownInUse) && (
+      {advanced && (
         <>
           <p className="mt-2 px-1 text-sm text-on-surface-variant">
             This device then asks its own model, with a key kept on it, and {personal ? 'your other devices keep' : 'everyone else keeps'} using the shared one.
@@ -466,7 +481,7 @@ export function AiSettings() {
             <p className="display text-2xl font-medium">Not set up</p>
             <p className="mt-1 text-sm text-on-surface-variant">
               {ai?.keyUnreadable
-                ? 'The saved key can’t be read since the server’s sign-in secret changed. Enter it again below.'
+                ? 'The saved key can’t be read anymore. Enter it again below.'
                 : admin
                   ? onServer
                     ? 'Set one up for the household below. Your server keeps the key.'
@@ -475,7 +490,7 @@ export function AiSettings() {
                         ? 'Set one up below, and each of your devices uses it.'
                         : 'Set one up below, and everyone in the household uses it.'
                       : 'Pick a provider and paste a key below.'
-                  : 'Ask the household admin to set one up.'}
+                  : 'Ask the household admin to set one up, or add a key for this device under Advanced.'}
             </p>
           </>
         )}
@@ -539,7 +554,7 @@ export function AiSettings() {
           {ownKey}
         </>
       ) : (
-        admin && <AiForm settings={ai?.settings} path="/ai" keyNote={ON_DEVICE} removeLabel={ai?.source === 'settings' ? 'Turn off' : null} changed={changed} />
+        <AiForm settings={ai?.settings} path="/ai" keyNote={ON_DEVICE} removeLabel={ai?.source === 'settings' ? 'Turn off' : null} changed={changed} />
       )}
     </>
   );

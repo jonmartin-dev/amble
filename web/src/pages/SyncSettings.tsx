@@ -11,7 +11,8 @@ import PersonAdd from '~icons/material-symbols/person-add-outline-rounded';
 import Warning from '~icons/material-symbols/warning-outline-rounded';
 import { CopySection } from '../components/CopySection.tsx';
 import { ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
-import { api, ApiError, servedBy } from '../lib/api.ts';
+import { isAllowedEndpointUrl } from '../../../shared/links.ts';
+import { api, ApiError, displayEmail, servedBy } from '../lib/api.ts';
 import { refreshStatus, syncNow, useDriveSync, type DriveSyncStatus } from '../lib/drive-sync.ts';
 import { forgetRefreshToken, forgetToken, googleConfigured, pickHouseholdFile, resumeAfterGoogle, syncToken, tokenFromTap } from '../lib/google.ts';
 import { refreshViews } from '../lib/mutations.ts';
@@ -160,9 +161,10 @@ export function SyncSettings() {
   const household = status?.target?.kind === 'household';
   const owner = household && status?.target?.owner === status?.account?.email;
   // Opened from the household's server, or on Drive in a household that has one: the server is the way.
-  const offered = !onServer ? (servedBy?.url ?? status?.householdServer ?? null) : null;
-  const offeredHost = offered ? new URL(offered).host : null;
-  const serverWay = onServer || (!status?.on && offered != null);
+  const rawOffered = !onServer ? (servedBy?.url ?? status?.householdServer ?? null) : null;
+  const offered = rawOffered && isAllowedEndpointUrl(rawOffered) ? rawOffered : null;
+  const offeredHost = offered ? (() => { try { return new URL(offered).host; } catch { return null; } })() : null;
+  const serverWay = onServer || (!status?.on && offered != null && offeredHost != null);
 
   // Moving with the invite the household file carries, or a code from someone already there.
   const move = (to: string) => {
@@ -253,7 +255,7 @@ export function SyncSettings() {
               {
                 icon: <CloudSync className="size-6" />,
                 title: status.target?.name ?? 'Your server',
-                subtitle: `${status.account?.email ?? ''} · ${syncedLabel(status, syncing, false)}`,
+                subtitle: [displayEmail(status.account?.email), syncedLabel(status, syncing, false)].filter(Boolean).join(' · '),
                 trailing: (
                   <button type="button" disabled={busy || syncing} onClick={() => void run('Syncing', () => syncNow())} className={quiet}>
                     Sync now

@@ -9,7 +9,7 @@ import { useLoad, useTaskGap } from '../lib/queries.ts';
 import { LoadBar, loadWord, Sheet } from './ui.tsx';
 
 /** Pick a day for a task, seeing how full each of the next two weeks already is. */
-export function MoveSheet({ task, today, onClose }: { task: Task | null; today: string; onClose: () => void }) {
+export function MoveSheet({ task, today, onMoved, onClose }: { task: Task | null; today: string; onMoved?: (date: string | null) => void; onClose: () => void }) {
   const actions = useTaskActions();
   return (
     <DaySheet
@@ -19,7 +19,11 @@ export function MoveSheet({ task, today, onClose }: { task: Task | null; today: 
       title={task?.title ?? ''}
       task={task}
       today={today}
-      onPick={(date) => task && actions.move(task, date, today)}
+      onPick={(date) => {
+        if (!task) return;
+        actions.move(task, date, today);
+        onMoved?.(date);
+      }}
       onClose={onClose}
     />
   );
@@ -117,7 +121,11 @@ export function DaySheet({
             min={today}
             className="sr-only"
             onChange={(e) => e.target.value && pick(e.target.value)}
-            onClick={(e) => (e.target as HTMLInputElement).showPicker?.()}
+            onClick={(e) => {
+              try {
+                (e.target as HTMLInputElement).showPicker?.();
+              } catch {}
+            }}
           />
         </label>
         <button type="button" onClick={() => pick(null)} className="flex flex-1 items-center justify-center gap-2 rounded-full bg-surface-high py-3 text-sm font-medium">

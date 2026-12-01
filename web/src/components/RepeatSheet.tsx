@@ -97,7 +97,7 @@ export function RepeatSheet({
       <ButtonGroup
         label="Kind of repeat"
         value={r.mode}
-        onChange={(mode) => set({ mode, on: null })}
+        onChange={(mode) => set({ mode, on: null, ...(mode === 'after' && r.unit === 'year' ? { unit: 'month', month: null } : {}) })}
         options={[
           { value: 'schedule', label: 'On a schedule' },
           { value: 'after', label: "After it's done" },

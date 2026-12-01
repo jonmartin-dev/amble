@@ -171,18 +171,25 @@ export function useTaskActions() {
     snack({ message: `Removed ${task.title}`, action: { label: 'Undo', run: () => setArchived(task, false) } });
   };
 
-  // Skipping works out the next date from the repeat rule, which only the server knows how to do.
+  // Skipping works out the next date from the repeat rule on the device's database.
   const skip = useMutation({
     mutationFn: (task: Task) => post<{ task: Task }>(`/tasks/${task.id}/skip`, {}).then((r) => r.task),
     onSuccess: (next, task) => {
       putTask(qc, findTask(qc, task.id) ?? task, next);
       snack({
         message: `Skipped. Next one ${next.plannedDate ?? next.dueDate ? dayLabel((next.plannedDate ?? next.dueDate)!, todayIso(), true) : 'later'}`,
-        action: { label: 'Undo', run: () => update(task.id, { plannedDate: task.plannedDate, dueDate: task.dueDate }) },
+        action: {
+          label: 'Undo',
+          run: () =>
+            update(task.id, {
+              plannedDate: task.plannedDate,
+              dueDate: task.dueDate,
+              ...(task.reminder?.at !== next.reminder?.at && { remindAt: task.reminder?.at ?? null }),
+            }),
+        },
       });
     },
-    onError: (e: Error) =>
-      snack({ message: e instanceof ApiError && e.status === 0 ? "Skipping needs a connection. Try again once you're online." : e.message }),
+    onError: (e: Error) => snack({ message: e.message || "Couldn't skip this task." }),
     onSettled: () => refreshViews(qc),
   });
 

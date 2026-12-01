@@ -9,7 +9,7 @@ import Neurology from '~icons/material-symbols/neurology-outline-rounded';
 import OpenInNew from '~icons/material-symbols/open-in-new-rounded';
 import { JoinCode } from '../components/JoinCode.tsx';
 import { ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
-import { api, ApiError, type ServerSettings as Settings } from '../lib/api.ts';
+import { api, ApiError, displayEmail, type ServerSettings as Settings } from '../lib/api.ts';
 import { useDriveSync } from '../lib/drive-sync.ts';
 import { useServerSettings } from '../lib/queries.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
@@ -80,7 +80,7 @@ function Loaded({ data }: { data: Settings }) {
         </div>
         <p className="mt-2">
           Keeps everyone's devices in step, photos and files on tasks included. You're signed in there as {data.me.name}
-          {data.me.email.endsWith('@device.invalid') ? '' : ` (${data.me.email})`}
+          {displayEmail(data.me.email) ? ` (${displayEmail(data.me.email)})` : ''}
           {data.me.role === 'admin' ? ', an admin' : ''}.
         </p>
       </section>

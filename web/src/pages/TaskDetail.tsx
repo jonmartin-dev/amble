@@ -62,11 +62,30 @@ function ChipRow({ children }: { children: ReactNode }) {
   return <ScrollRow className="-mr-4 -my-2 flex gap-2 overflow-x-auto pt-2 pr-4 pb-3">{children}</ScrollRow>;
 }
 
-/** Saves free text when the field loses focus, so typing never waits on the network. */
+/** Saves free text on blur, unmount, or backgrounding so swipe-back and pull-down never drop edits. */
 function useDraft(value: string, save: (v: string) => void) {
   const [draft, setDraft] = useState(value);
+  const latest = useRef({ draft: value, value, save });
+  latest.current = { draft, value, save };
   useEffect(() => setDraft(value), [value]);
-  return { value: draft, onChange: (v: string) => setDraft(v), onBlur: () => draft !== value && save(draft) };
+  const flush = () => {
+    const cur = latest.current;
+    if (cur.draft !== cur.value) {
+      cur.value = cur.draft;
+      cur.save(cur.draft);
+    }
+  };
+  useEffect(() => {
+    const onHide = () => document.visibilityState === 'hidden' && flush();
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
+  return { value: draft, onChange: (v: string) => setDraft(v), onBlur: flush };
 }
 
 function Detail({ task }: { task: Task }) {
@@ -262,7 +281,11 @@ function Detail({ task }: { task: Task }) {
                   type="date"
                   value={task.dueDate ?? ''}
                   onChange={(e) => patch({ dueDate: e.target.value || null })}
-                  onClick={(e) => (e.target as HTMLInputElement).showPicker?.()}
+                  onClick={(e) => {
+                    try {
+                      (e.target as HTMLInputElement).showPicker?.();
+                    } catch {}
+                  }}
                   className="absolute inset-0 opacity-0"
                   aria-label="Due date"
                 />
@@ -304,7 +327,11 @@ function Detail({ task }: { task: Task }) {
                         type="date"
                         min={today}
                         onChange={(e) => e.target.value && patch({ pausedUntil: e.target.value })}
-                        onClick={(e) => (e.target as HTMLInputElement).showPicker?.()}
+                        onClick={(e) => {
+                    try {
+                      (e.target as HTMLInputElement).showPicker?.();
+                    } catch {}
+                  }}
                         className="absolute inset-0 opacity-0"
                         aria-label="Pause until"
                       />
@@ -557,10 +584,10 @@ function Detail({ task }: { task: Task }) {
       <MoveSheet
         task={moving ? task : null}
         today={today}
-        onClose={() => {
-          setMoving(false);
+        onMoved={() => {
           if (fromReminder) clearReminderArrival(task.id);
         }}
+        onClose={() => setMoving(false)}
       />
       <RepeatSheet
         open={repeating}

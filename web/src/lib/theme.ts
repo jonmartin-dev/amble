@@ -254,7 +254,13 @@ export function applyTheme(prefs: ThemePrefs) {
 
   const isDark = prefs.mode === 'dark' || (prefs.mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-    meta.content = (isDark ? dark : light)['--md-surface']!;
+    if (prefs.mode === 'system') {
+      if (meta.media.includes('dark')) meta.content = dark['--md-surface']!;
+      else if (meta.media.includes('light')) meta.content = light['--md-surface']!;
+      else meta.content = (isDark ? dark : light)['--md-surface']!;
+    } else {
+      meta.content = (prefs.mode === 'dark' ? dark : light)['--md-surface']!;
+    }
   }
 
   try {

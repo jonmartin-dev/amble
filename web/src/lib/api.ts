@@ -452,3 +452,10 @@ export interface ListHistoryItem {
   /** On the list right now, rather than checked off before. */
   onList: boolean;
 }
+
+/** A real email to show a person, or null for synthetic standalone device emails (`<uuid>@device.invalid`). */
+export function displayEmail(email: string | null | undefined): string | null {
+  const trimmed = email?.trim();
+  if (!trimmed || trimmed.toLowerCase().endsWith('@device.invalid')) return null;
+  return trimmed;
+}

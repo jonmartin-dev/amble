@@ -5,6 +5,7 @@
 // The rules for which tasks land in which view mirror the server's (server/domain/tasks.ts and
 // load.ts), so what shows offline is what the server would show.
 import type { QueryClient } from '@tanstack/react-query';
+import { loadLevel } from '../../../shared/load.ts';
 import type { DayLoad, Group, HouseholdMember, ListItem, Session, Task, Today } from './api.ts';
 
 const DEFAULT_ESTIMATE_MINUTES = 30;
@@ -104,15 +105,6 @@ function bucketFor(t: Task, today: string): Bucket | null {
   if (t.plannedDate && t.plannedDate < today) return 'carriedOver';
   if (t.dueDate && t.dueDate <= today && (!t.plannedDate || t.plannedDate > today)) return 'due';
   return null;
-}
-
-function loadLevel(minutes: number, capacity: number, fullAt: number): DayLoad['level'] {
-  if (capacity === 0) return minutes > 0 ? 'over' : 'light';
-  const ratio = minutes / capacity;
-  if (ratio < 0.5) return 'light';
-  if (ratio < fullAt) return 'moderate';
-  if (ratio <= 1) return 'full';
-  return 'over';
 }
 
 /** Takes a task's share out of a day's load (`sign` -1) or adds it (+1). */

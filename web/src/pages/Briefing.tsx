@@ -132,7 +132,11 @@ export function Briefing() {
   // Picked here, shown at once while the day's room catches up.
   const [picked, setPicked] = useState<Outlook | 'normal' | null>(null);
   const today = data?.date ?? '';
-  const outlook = picked ?? data?.outlook ?? 'normal';
+  const serverOutlook = data?.outlook ?? 'normal';
+  useEffect(() => {
+    if (picked !== null && serverOutlook === picked) setPicked(null);
+  }, [picked, serverOutlook]);
+  const outlook = picked ?? serverOutlook;
 
   useEffect(() => {
     if (data && isFetchedAfterMount && (shown === null || shown.outlook !== data.outlook)) setShown({ outlook: data.outlook, list: data.suggestions });

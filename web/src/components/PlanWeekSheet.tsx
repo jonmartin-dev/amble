@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import Sparkle from '~icons/material-symbols/auto-awesome-outline-rounded';
+import { loadLevel } from '../../../shared/load.ts';
 import { api, type PlannedWeek } from '../lib/api.ts';
 import { dayLabel, dayOfMonth, weekdayShort } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
@@ -114,9 +115,14 @@ export function PlanWeekSheet({ open, onClose, today }: { open: boolean; onClose
           )}
           {week.days.map((d) => {
             const picks = week.picks.filter((p) => p.date === d.date);
-            const kept = picks.filter((p) => !skipped.has(p.task.id));
-            const minutes = d.plannedMinutes - (picks.length - kept.length ? picks.filter((p) => skipped.has(p.task.id)).reduce((n, p) => n + (p.task.estimateMinutes ?? 30), 0) : 0);
-            const load = { ...d, plannedMinutes: minutes };
+            const dropped = picks.filter((p) => skipped.has(p.task.id));
+            const minutes = Math.max(0, d.plannedMinutes - dropped.reduce((n, p) => n + (p.task.estimateMinutes ?? 30), 0));
+            const load = {
+              ...d,
+              plannedMinutes: minutes,
+              tasks: Math.max(0, d.tasks - dropped.length),
+              level: loadLevel(minutes, d.capacityMinutes, d.fullAt),
+            };
             return (
               <section key={d.date} className="mt-5">
                 <div className="flex items-center gap-3 px-1">

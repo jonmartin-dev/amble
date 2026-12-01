@@ -23,7 +23,7 @@ import { ReminderBanner } from '../components/ReminderBanner.tsx';
 import { ReminderSheet } from '../components/ReminderSheet.tsx';
 import { BackButton, Checkbox, Chip, ScrollRow, SectionToggle, useBack } from '../components/ui.tsx';
 import { ApiError, type ListItem } from '../lib/api.ts';
-import { dayLabel, todayIso } from '../lib/dates.ts';
+import { dayLabel, isoWeekday, todayIso } from '../lib/dates.ts';
 import { addListItem, checkListItem, editListItem, resetListItems } from '../lib/local.ts';
 import { expressive } from '../lib/motion.ts';
 import { useSend, useTaskActions } from '../lib/mutations.ts';
@@ -40,21 +40,23 @@ export const ADD_TO_LIST = 'amble:add-to-list';
 const HOLD_MS = 450;
 const SLOP = 8;
 
-/** ISO weekday (1 is Monday) of a YYYY-MM-DD date. */
-function isoWeekday(iso: string) {
-  const d = new Date(`${iso}T12:00:00`).getDay();
-  return d === 0 ? 7 : d;
-}
-
 /** One item. Tap anywhere to check it off; hold (or right-click) to open it. */
 function ItemRow({ item, template, showStore, onCheck, onOpen }: { item: ListItem; template: ListTemplate; showStore: boolean; onCheck: () => void; onOpen: () => void }) {
   const [ticked, setTicked] = useState(false);
   const press = useRef<{ timer?: ReturnType<typeof setTimeout>; held: boolean; x: number; y: number }>({ held: false, x: 0, y: 0 });
+  const checkTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(
+    () => () => {
+      clearTimeout(press.current.timer);
+      clearTimeout(checkTimer.current);
+    },
+    [],
+  );
   const tick = () => {
     if (ticked) return;
     setTicked(true);
     // Let the check draw before the row leaves.
-    setTimeout(onCheck, 280);
+    checkTimer.current = setTimeout(onCheck, 280);
   };
   const open = () => {
     press.current.held = true;
@@ -546,10 +548,8 @@ export function ListPage({ groupId }: { groupId: string }) {
           <MoveSheet
             task={sheet === 'move' ? reminderTask : null}
             today={today}
-            onClose={() => {
-              setSheet(null);
-              clearReminderArrival(reminderTask.id);
-            }}
+            onMoved={() => clearReminderArrival(reminderTask.id)}
+            onClose={() => setSheet(null)}
           />
         </>
       )}

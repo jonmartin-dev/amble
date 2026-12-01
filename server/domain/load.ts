@@ -1,4 +1,5 @@
 import { and, between, eq, gte, isNotNull, lt } from 'drizzle-orm';
+import { loadLevel as sharedLoadLevel, type LoadLevel } from '../../shared/load.ts';
 import type { Db } from '../db/index.ts';
 import { activity, dayRecords, tasks, type DayRecord, type Member } from '../db/schema.ts';
 import { addDays, dateOf, dateRange, daysBetween, planningDate, planningDayStart, weekday } from '../lib/dates.ts';
@@ -47,7 +48,7 @@ function freeShare(busyMinutes: number, usualMinutes: number) {
   return free / Math.max(WAKING_MINUTES - usualMinutes, MIN_FREE_MINUTES);
 }
 
-export type LoadLevel = 'light' | 'moderate' | 'full' | 'over';
+export type { LoadLevel };
 
 export interface DayLoad {
   date: string;
@@ -179,13 +180,7 @@ export function roomAfterEvents(base: number, busyMinutes: number, usualMinutes:
 }
 
 export function loadLevel(minutes: number, capacity: number, fullAt: number = DAY_FILL.balanced.full): LoadLevel {
-  // A day off has no room, so anything on it is too much.
-  if (capacity === 0) return minutes > 0 ? 'over' : 'light';
-  const ratio = minutes / capacity;
-  if (ratio < 0.5) return 'light';
-  if (ratio < fullAt) return 'moderate';
-  if (ratio <= 1) return 'full';
-  return 'over';
+  return sharedLoadLevel(minutes, capacity, fullAt);
 }
 
 /**

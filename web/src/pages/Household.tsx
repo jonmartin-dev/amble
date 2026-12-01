@@ -5,7 +5,7 @@ import PersonAdd from '~icons/material-symbols/person-add-outline-rounded';
 import { Avatar } from '../components/Avatar.tsx';
 import { SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { Link } from '@tanstack/react-router';
-import { api, type HouseholdMember } from '../lib/api.ts';
+import { api, displayEmail, type HouseholdMember } from '../lib/api.ts';
 import { useDriveSync } from '../lib/drive-sync.ts';
 import { expressive } from '../lib/motion.ts';
 import { useMe, useMembers } from '../lib/queries.ts';
@@ -65,7 +65,7 @@ export function Household() {
                   {m.id === me?.id && <span className="font-normal text-on-surface-variant"> (you)</span>}
                 </p>
                 {/* A device's own person has no email until they sign in to Google. */}
-                {!m.email.endsWith('@device.invalid') && <p className="truncate text-sm text-on-surface-variant">{m.email}</p>}
+                {displayEmail(m.email) && <p className="truncate text-sm text-on-surface-variant">{displayEmail(m.email)}</p>}
 
               </div>
               {(admin || m.id === me?.id) && (

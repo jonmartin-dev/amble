@@ -77,7 +77,7 @@ export function GroupsSettings() {
   const [taskGroups, setTaskGroups] = useState<Group[]>([]);
   const [lists, setLists] = useState<Group[]>([]);
   const [editing, setEditing] = useState<Group | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   useEffect(() => {
     if (!groups) return;
@@ -127,7 +127,10 @@ export function GroupsSettings() {
               group={g}
               index={i}
               count={items.length}
-              onEdit={() => setEditing(g)}
+              onEdit={() => {
+                setEditing(g);
+                setSheetOpen(true);
+              }}
               onNudge={(by) => nudge(items, set, isList)(i, by)}
               onDrop={() => saveOrder()}
             />
@@ -146,7 +149,10 @@ export function GroupsSettings() {
 
       <button
         type="button"
-        onClick={() => setCreating(true)}
+        onClick={() => {
+          setEditing(null);
+          setSheetOpen(true);
+        }}
         className="mt-4 flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-primary hover:bg-surface-high"
       >
         <Add className="size-5" aria-hidden />
@@ -176,7 +182,7 @@ export function GroupsSettings() {
         </>
       )}
 
-      <GroupSheet open={editing != null || creating} group={editing} onClose={() => (setEditing(null), setCreating(false))} />
+      <GroupSheet open={sheetOpen} group={editing} onClose={() => setSheetOpen(false)} />
     </>
   );
 }
