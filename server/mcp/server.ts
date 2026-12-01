@@ -1,12 +1,11 @@
-import fs from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/server';
-import { and, count, eq, isNull, like } from 'drizzle-orm';
+import { and, count, eq, isNull, like, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { describeRepeat, repeatOn } from '../../shared/repeat.ts';
 import { listSections, listTemplate, LIST_TEMPLATES } from '../../shared/templates.ts';
 import { config } from '../config.ts';
 import type { Db } from '../db/index.ts';
-import { attachments, listItems, sessions, tasks, type Group, type ListItem, type Member } from '../db/schema.ts';
+import { attachments, groups, listItems, sessions, tasks, type Group, type ListItem, type Member } from '../db/schema.ts';
 import type { FileStore } from '../domain/files.ts';
 import { createFileStore } from '../lib/disk-files.ts';
 import {
@@ -423,19 +422,20 @@ export function createMcpServer({
       const ref = id.trim().toLowerCase();
       if (!/^[0-9a-f-]{6,36}$/.test(ref)) return text(`"${id}" isn't a file id.`, true);
       const found = db
-        .select()
+        .select({ file: attachments })
         .from(attachments)
-        .where(and(like(attachments.id, `${ref}%`), isNull(attachments.removedAt)))
+        .innerJoin(tasks, eq(attachments.taskId, tasks.id))
+        .leftJoin(groups, eq(tasks.groupId, groups.id))
+        .where(
+          and(
+            like(attachments.id, `${ref}%`),
+            isNull(attachments.removedAt),
+            or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, member.id)),
+          ),
+        )
         .limit(2)
         .all()
-        .filter((f) => {
-          try {
-            getTask(db, member, f.taskId);
-            return true;
-          } catch {
-            return false;
-          }
-        });
+        .map((r) => r.file);
       if (found.length !== 1) return text(found.length ? 'More than one file starts with that id. Use more of it.' : `No file with id ${id}.`, true);
       const file = found[0]!;
       const sha = file.previewSha256 ?? file.sha256;

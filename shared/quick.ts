@@ -143,9 +143,9 @@ function findTimes(text: string): FoundTime[] {
     const minute = mm ? Number(mm) : 0;
     if (hour > 23 || minute > 59) continue;
     const pm = ap?.toLowerCase().startsWith('p');
+    const explicit24h = Boolean(mm && h!.length === 2 && h!.startsWith('0'));
     if (ap) hour = (hour % 12) + (pm ? 12 : 0);
-    else if (!mm && hour >= 1 && hour <= 6) hour += 12;
-    else if (mm && hour >= 1 && hour <= 6) hour += 12;
+    else if (!explicit24h && hour >= 1 && hour <= 6) hour += 12;
     found.push({ minutes: hour * 60 + minute, start: m.index!, end: m.index! + m[0].length });
   }
   return found;

@@ -4,7 +4,7 @@ import { applyOrganize } from '../ai/apply.ts';
 import { createBriefings, organizeBacklog, planMyWeek } from '../ai/plan.ts';
 import { fakeAi } from '../ai/testing.ts';
 import { openDatabase, type Db } from '../db/index.ts';
-import { dayRecords, members, sessions, type Member } from '../db/schema.ts';
+import { dayRecords, members, serverSettings, sessions, type Member } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import { addDays, planningDate } from '../lib/dates.ts';
 import { resolveGroup, type Actor } from './household.ts';
@@ -158,11 +158,25 @@ describe('the morning briefing', () => {
       return { reasons: [{ task: 't1', reason: 'Due tomorrow, and today has room.' }] };
     });
     const briefings = createBriefings(db, ai, 'America/Chicago');
-    await briefings.run();
-    await briefings.run();
+    expect(await briefings.run()).toBe(1);
+    expect(await briefings.run()).toBe(0);
     expect(ai.requests).toHaveLength(1);
     expect(db.select().from(dayRecords).where(eq(dayRecords.memberId, jon.id)).get()).toMatchObject({ reasonsBy: 'ai' });
     expect(getBriefing(db, jon).suggestions.map((s) => s.reason)).toEqual(['Due tomorrow, and today has room.']);
+  });
+
+  it('does not insert day_records on read, and runs createBriefings for a local device member without sessions', async () => {
+    createTasks(db, asJon, [{ title: 'Inspect the roof', dueDate: addDays(today, 1), estimateMinutes: 30 }]);
+    expect(db.select().from(dayRecords).all()).toEqual([]);
+    getBriefing(db, jon);
+    expect(db.select().from(dayRecords).all()).toEqual([]);
+
+    // Standalone / Android devices identify their member in server_settings.device with no sessions rows.
+    db.insert(serverSettings).values({ key: 'device', value: { memberId: jon.id } }).run();
+    const ai = fakeAi(() => ({ reasons: [{ task: 't1', reason: 'Tomorrow is the deadline.' }] }));
+    const written = await createBriefings(db, ai, 'America/Chicago').run();
+    expect(written).toBe(1);
+    expect(getBriefing(db, jon).suggestions[0]?.reason).toBe('Tomorrow is the deadline.');
   });
 });
 

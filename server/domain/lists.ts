@@ -197,14 +197,25 @@ export function checkListItems(db: Db, actor: Actor, group: Group, refs: string[
 
 /** Everything ever on a list, most recent first, one row per name: for autocomplete when adding. */
 export function listHistory(db: Db, group: Group, limit = 300) {
-  return db
+  const rows = db
     .select({ name: listItems.name, quantity: listItems.quantity, section: listItems.section, checkedAt: listItems.checkedAt })
     .from(listItems)
     .where(eq(listItems.groupId, group.id))
     .orderBy(desc(sql`coalesce(${listItems.checkedAt}, ${listItems.createdAt})`))
-    .limit(limit)
-    .all()
-    .map(({ name, quantity, section, checkedAt }) => ({ name, quantity, section, onList: checkedAt == null }));
+    .limit(limit * 3)
+    .all();
+  const seen = new Map<string, { name: string; quantity: string | null; section: string | null; onList: boolean }>();
+  for (const { name, quantity, section, checkedAt } of rows) {
+    const key = name.trim().toLowerCase();
+    const prev = seen.get(key);
+    if (!prev) {
+      seen.set(key, { name, quantity, section, onList: checkedAt == null });
+      if (seen.size >= limit) break;
+    } else if (checkedAt == null && !prev.onList) {
+      prev.onList = true;
+    }
+  }
+  return [...seen.values()];
 }
 
 export function updateListItem(db: Db, actor: Actor, group: Group, ref: string, patch: Partial<NewListItem>) {

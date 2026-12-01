@@ -118,7 +118,7 @@ describe("the phone's calendars", () => {
     expect(readsPhoneCalendars(db)).toBe(false);
     expect(listPhoneCalendars(db, jon).calendars).toEqual([]);
     expect(db.select().from(calendarEvents).all()).toEqual([]);
-    expect(db.select().from(busyDays).where(eq(busyDays.date, today)).get()).toMatchObject({ minutes: 0, events: 0 });
+    expect(db.select().from(busyDays).where(eq(busyDays.memberId, jon.id)).all()).toEqual([]);
     expect(busyByDay(db, jon, today, today).get(today)).toEqual({ minutes: 0, events: 0 });
   });
 });

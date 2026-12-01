@@ -95,8 +95,18 @@ sw.addEventListener('fetch', (event) => {
   if (SERVER_PATHS.some((p) => path === p.replace(/\/$/, '') || path.startsWith(p))) return;
 
   if (request.mode === 'navigate') {
-    // Every screen is the same page; the app routes from the address.
-    event.respondWith(caches.match(shell).then((hit) => hit ?? fetch(request)));
+    // Network-first so live server settings embedded in index.html (such as the server's AI model)
+    // stay fresh when online, falling back to the cached shell when offline.
+    event.respondWith(
+      fetch(request)
+        .then(async (res) => {
+          if (res.ok && res.headers.get('content-type')?.includes('text/html')) {
+            await (await caches.open(CACHE)).put(shell, res.clone());
+          }
+          return res;
+        })
+        .catch(async () => (await caches.match(shell)) ?? Response.error()),
+    );
     return;
   }
   event.respondWith(

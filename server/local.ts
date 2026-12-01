@@ -101,7 +101,7 @@ export function createLocalApp({
   files: FileStore;
   sync?: SyncService;
   /** Saving a copy of everything here to a file, and putting one back; `newestMigration` is when this build's newest was written. */
-  copies?: { engine: CopyEngine; newestMigration: number };
+  copies?: { engine: CopyEngine; newestMigration: number; localFiles?: FileStore };
   /** For finding the household's server; tests pass their own. */
   fetchImpl?: typeof fetch;
 }) {
@@ -139,7 +139,7 @@ export function createLocalApp({
   });
 
   // Before setup too, so a new device can start from a copy.
-  if (copies) registerCopies(app, { config, files, sync, ...copies });
+  if (copies) registerCopies(app, { config, files: copies.localFiles ?? files, sync, engine: copies.engine, newestMigration: copies.newestMigration });
 
   app.use('/api/*', async (c, next) => {
     if (!c.get('member')) return c.json({ error: 'Set up Amble on this device first.' }, 401);

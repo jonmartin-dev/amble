@@ -289,27 +289,27 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
           tokenUrl: clientSecret ? `${config.publicUrl}/google/token` : '',
         }
       : null;
-    const settings = {
+    const indexTemplate = fs
+      .readFileSync(path.join(webDist, 'index.html'), 'utf8')
+      .replace(/<base href="[^"]*" ?\/?>/, '');
+    const baseSettings = {
       basePath: base,
       // Its sign-in provider, if it has one (dev sign-in counts); without, people get in with codes.
       server: {
         url: config.publicUrl,
         signIn: oidc.enabled ? config.oidc.providerName : config.devLogin ? 'a test account' : null,
         privacyContact: config.privacyContact,
-        ai: aiProviderFor(ai),
       },
       google,
       // Lets scripts that drive the app ask it directly (scripts/lib/household.ts).
       ...(config.devLogin ? { test: true } : {}),
     };
-    const indexHtml = fs
-      .readFileSync(path.join(webDist, 'index.html'), 'utf8')
-      .replace(/<base href="[^"]*" ?\/?>/, '')
-      .replace('<head>', `<head><base href="${base}/"><script>window.__AMBLE__=${JSON.stringify(settings).replace(/</g, '\\u003c')}</script>`);
     const root = path.relative(process.cwd(), webDist) || '.';
     const serveIndex = (c: Context<Env>) => {
+      const settings = { ...baseSettings, server: { ...baseSettings.server, ai: aiProviderFor(ai) } };
+      const html = indexTemplate.replace('<head>', `<head><base href="${base}/"><script>window.__AMBLE__=${JSON.stringify(settings).replace(/</g, '\\u003c')}</script>`);
       c.header('Cache-Control', 'no-cache');
-      return c.html(indexHtml);
+      return c.html(html);
     };
     // Registered before serveStatic, which would otherwise answer "/" with the raw index.html.
     app.get('/', serveIndex);

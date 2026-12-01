@@ -3,6 +3,7 @@
 import { count, eq, isNull } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
+import { HEADER_AGE, LEGACY_HEADER_AGE } from '../shared/headers.ts';
 import { linesResponse } from '../shared/lines.ts';
 import type { AddHints, Proposal } from '../shared/proposals.ts';
 import { applyOrganize, applyProposals } from './ai/apply.ts';
@@ -233,9 +234,10 @@ export function registerApi(
   { db, config, ai, push, files }: { db: Db; config: Config; ai: Ai; push: Push; files: FileStore },
 ) {
   const me = (c: Context<Env>) => c.get('member')!;
+  const ageHeader = (c: Context<Env>) => c.req.header(HEADER_AGE) ?? c.req.header(LEGACY_HEADER_AGE);
   // A change the app queued offline says how long ago it was made.
   const actor = (c: Context<Env>): Actor => {
-    const at = madeAt(c.req.header('almanac-age'));
+    const at = madeAt(ageHeader(c));
     return { member: me(c), via: 'app', ...(at && { at }) };
   };
   // Group and member ids come from the app, but still have to be ones this member can use.
@@ -618,7 +620,7 @@ export function registerApi(
         })
         .refine((v) => v.minutes !== undefined || v.at !== undefined, { message: 'Pick how long to snooze.' }),
     );
-    const late = madeAt(c.req.header('almanac-age')) != null;
+    const late = madeAt(ageHeader(c)) != null;
     const taskId = snoozeReminder(db, me(c), c.req.param('id'), input.at ? new Date(input.at) : input.minutes!, late);
     return c.json({ task: getTask(db, me(c), taskId) });
   });
@@ -680,8 +682,13 @@ export function registerApi(
     if (!PREVIEW_TYPES.includes((c.req.header('content-type') ?? '').split(';')[0]!.trim())) {
       throw new DomainError('A preview has to be a WebP, JPEG or PNG image.');
     }
-    const saved = await files.save(c.req.raw.body, PREVIEW_MAX_BYTES);
-    setPreview(db, file.id, saved.sha256);
+    try {
+      const saved = await files.save(c.req.raw.body, PREVIEW_MAX_BYTES);
+      setPreview(db, file.id, saved.sha256);
+    } catch (err) {
+      if (err instanceof FileTooBig) return c.json({ error: tooBigMessage(PREVIEW_MAX_BYTES) }, 413);
+      throw err;
+    }
     return c.body(null, 204);
   });
 
@@ -858,17 +865,15 @@ export function registerApi(
 
   // ---- smart add ----------------------------------------------------------------------------
 
-  app.get('/api/ai', (c) => c.json(aiView(ai, db, config, me(c))));
+  // On a device, this copy's own key stays on this device only, so any household member can set or
+  // remove their own personal key. Only the shared household model (below) is admin-only.
+  app.get('/api/ai', (c) => c.json(aiView(ai, db, config, me(c), { ownEditable: true })));
 
-  // An admin picks the model. It's tried first, unless they say to save it anyway.
-  app.put('/api/ai', async (c) => {
-    if (me(c).role !== 'admin') return c.json({ error: 'Only an admin can change the AI model.' }, 403);
-    return c.json(await saveAiSettings(ai, await body(c, aiSettingsInput)));
-  });
+  // Pick a model for this device only. It's tried first, unless they say to save it anyway.
+  app.put('/api/ai', async (c) => c.json(await saveAiSettings(ai, await body(c, aiSettingsInput))));
 
-  // Back to whatever the server's environment sets, which may be nothing.
+  // Remove this device's own model, falling back to the household/server/environment model if any.
   app.delete('/api/ai', (c) => {
-    if (me(c).role !== 'admin') return c.json({ error: 'Only an admin can change the AI model.' }, 403);
     ai.save(null);
     return c.body(null, 204);
   });

@@ -269,7 +269,7 @@ describe('phase 5 API', () => {
 });
 
 describe('AI settings API', () => {
-  it('lets only an admin pick a model, tries it first, and never sends the key back', async () => {
+  it('lets any member set their own device model, keeps household AI admin-only, tries it first, and never sends the key back', async () => {
     const keys: string[] = [];
     const fetchImpl = (async (_url: string, init: RequestInit) => {
       const auth = (init.headers as Record<string, string>).authorization ?? '';
@@ -282,7 +282,13 @@ describe('AI settings API', () => {
     const alex = db.insert(members).values({ email: 'alex@example.com', name: 'Alex Martin', timezone: 'America/Chicago' }).returning().get();
     const luna = { provider: 'openai', model: 'gpt-6-luna', effort: 'medium', monthlyCapUsd: 10 };
 
-    expect((await as(alex).put('/ai', { ...luna, apiKey: 'sk-right-5678' })).status).toBe(403);
+    // Shared household AI remains admin-only.
+    expect((await as(alex).put('/ai/household', { ...luna, apiKey: 'sk-right-5678' })).status).toBe(403);
+    expect((await as(alex).del('/ai/household')).status).toBe(403);
+    // Personal device AI can be set by any member on their own device.
+    expect((await as(alex).put('/ai', { ...luna, apiKey: 'sk-right-5678' })).json.ok).toBe(true);
+    expect((await as(alex).del('/ai')).status).toBe(204);
+
     expect((await as(jon).put('/ai', luna)).json.error).toMatch(/Add an API key from OpenAI/);
     expect((await as(jon).put('/ai', { ...luna, apiKey: 'sk-wrong' })).json).toMatchObject({ ok: false, error: '401: Incorrect API key provided' });
     expect((await as(jon).get('/ai')).json.available).toBe(false);
@@ -291,13 +297,13 @@ describe('AI settings API', () => {
     const shown = (await as(jon).get('/ai')).json;
     expect(shown).toMatchObject({ available: true, provider: 'openai', modelName: 'GPT-6 Luna', source: 'settings', settings: { keyEnding: '5678', prices: [0.1, 0.5] } });
     expect(JSON.stringify(shown)).not.toContain('sk-right');
-    expect((await as(alex).get('/ai')).json).toMatchObject({ available: true, modelName: 'GPT-6 Luna', settings: null });
-    expect((await as(alex).get('/ai')).json.providerName).toBe('OpenAI');
+    expect((await as(alex).get('/ai')).json).toMatchObject({ available: true, modelName: 'GPT-6 Luna', providerName: 'OpenAI', settings: { keyEnding: '5678' } });
 
     // Changing only the effort keeps the saved key.
     expect((await as(jon).put('/ai', { ...luna, effort: 'low' })).json.ok).toBe(true);
     expect(keys.at(-1)).toBe('Bearer sk-right-5678');
     expect((await as(jon).put('/ai', { provider: 'custom', model: 'llama', effort: 'default', monthlyCapUsd: 10, baseUrl: 'localhost' })).json.error).toMatch(/address/);
+    expect((await as(jon).put('/ai', { provider: 'custom', model: 'llama', effort: 'default', monthlyCapUsd: 10, baseUrl: 'http://example.com/v1' })).json.error).toMatch(/https:\/\//);
 
     expect((await as(jon).del('/ai')).status).toBe(204);
     expect((await as(jon).get('/ai')).json.available).toBe(false);

@@ -105,6 +105,9 @@ describe('queued writes', () => {
     const res = await as(alex)('POST', '/tasks', { title: 'Not mine' }, { 'almanac-member': jon.id });
     expect(res.status).toBe(409);
     expect(res.json.code).toBe('other-member');
+    const ambleRes = await as(alex)('POST', '/tasks', { title: 'Also not mine' }, { 'Amble-Member': jon.id });
+    expect(ambleRes.status).toBe(409);
+    expect(ambleRes.json.code).toBe('other-member');
   });
 
   it('answers "in progress" while the first attempt is still running', async () => {

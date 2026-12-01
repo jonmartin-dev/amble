@@ -233,7 +233,7 @@ export function drainPhoneActions(): Promise<boolean> {
       if (!actions?.length) return false;
       for (const a of actions) {
         const age = String(Math.max(0, Date.now() - (a.at || Date.now())));
-        const headers = { 'almanac-age': age };
+        const headers = { 'Amble-Age': age };
         if (a.op === 'done' && a.taskId) {
           await api(`/tasks/${a.taskId}/complete`, { method: 'POST', headers, body: JSON.stringify({ done: true }) }).catch(() => {});
         } else if (a.op === 'reopen' && a.taskId) {

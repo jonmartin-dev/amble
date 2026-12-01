@@ -46,6 +46,7 @@ describe('quick add without AI', () => {
     expect(read('standup at 9:30')).toEqual({ title: 'standup at 9:30', timeOfDay: 'morning' });
     expect(read('call the plumber tomorrow morning')).toEqual({ title: 'call the plumber', plannedDate: '2026-10-16', timeOfDay: 'morning' });
     expect(read('pizza night 7pm friday')).toMatchObject({ title: 'pizza night 7pm', timeOfDay: 'evening', plannedDate: '2026-10-16' });
+    expect(read('flight check-in at 02:30')).toMatchObject({ title: 'flight check-in at 02:30', timeOfDay: 'morning' });
   });
 
   it('reads deadlines', () => {

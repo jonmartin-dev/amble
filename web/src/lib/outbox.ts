@@ -3,6 +3,7 @@
 // so it leaves the change here and Amble applies it when it next opens (sync.ts). Everything else
 // the app writes straight to the database. Each carries a key so one applied twice counts once,
 // and its age so it doesn't overwrite a change made after it.
+import { HEADER_AGE, HEADER_MEMBER } from '../../../shared/headers.ts';
 import { FAILED, OUTBOX, tx } from './idb.ts';
 
 export interface Op {
@@ -76,8 +77,8 @@ export function flush(send: (path: string, init: RequestInit) => Promise<Respons
           headers: {
             'Content-Type': 'application/json',
             'Idempotency-Key': op.key,
-            'Amble-Member': op.memberId,
-            'Amble-Age': String(Math.max(0, Date.now() - op.at)),
+            [HEADER_MEMBER]: op.memberId,
+            [HEADER_AGE]: String(Math.max(0, Date.now() - op.at)),
           },
           body: op.body === undefined ? undefined : JSON.stringify(op.body),
           signal: AbortSignal.timeout(SEND_TIMEOUT_MS),

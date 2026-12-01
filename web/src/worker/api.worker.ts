@@ -60,6 +60,7 @@ const showNotification = (message: PushMessage) =>
 
 // Set once a restored copy has replaced the database: nothing may use it until the app starts again.
 let restoring = false;
+let stopJobs: (() => void) | null = null;
 
 async function openDb(sqlite3: Sqlite3Static) {
   const pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'almanac', initialCapacity: 6 });
@@ -74,6 +75,8 @@ async function openDb(sqlite3: Sqlite3Static) {
     open: (bytes) => openWasmCopy(sqlite3, bytes),
     async replace(bytes) {
       restoring = true;
+      stopJobs?.();
+      stopJobs = null;
       client.close();
       await pool.importDb(DB_FILE, bytes);
     },
@@ -109,7 +112,8 @@ async function start() {
     push,
     files: filesThroughServer(files, sync, config.maxFileBytes),
     sync,
-    copies: { engine: copies, newestMigration: journal.entries.at(-1)!.when },
+    // Saved copies back up only the files already on this device, never fetching remote ones.
+    copies: { engine: copies, newestMigration: journal.entries.at(-1)!.when, localFiles: files },
   });
 
   const estimator = createEstimator(db, ai, timezone);
@@ -120,16 +124,17 @@ async function start() {
   };
   // What a background job changes gets its time for sync, like a request's changes.
   const timed = (run: () => Promise<unknown>) => async () => {
+    if (restoring) return;
     try {
       return await run();
     } finally {
-      sync.stamp();
+      if (!restoring) sync.stamp();
     }
   };
-  startJobs([
+  stopJobs = startJobs([
     { name: 'reminders', run: timed(() => reminders.run()) },
     { name: 'estimates', run: timed(async () => changed(await estimator.run())) },
-    { name: 'briefings', run: timed(() => briefings.run()) },
+    { name: 'briefings', run: timed(async () => changed(await briefings.run())) },
     { name: 'file cleanup', run: timed(every(24 * 60 * 60 * 1000, () => sweepFiles(db, files))) },
   ]);
   return { app, origin: self.location.origin, basePath, userAgent };

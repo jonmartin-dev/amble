@@ -13,6 +13,7 @@ const EXAMPLES = 30;
 // Give someone a moment to size a task themselves before the model does.
 const SETTLE_MS = 30_000;
 const MAX_TRIES = 2;
+const MAX_TRACKED_TRIES = 1_000;
 
 const Output = z.object({
   estimates: z.array(
@@ -53,7 +54,14 @@ export function createEstimator(db: Db, ai: Ai, timezone: string) {
       if (err instanceof AiUnavailable) return 0;
       throw err;
     }
-    for (const t of pending) tries.set(t.id, (tries.get(t.id) ?? 0) + 1);
+    for (const t of pending) {
+      tries.set(t.id, (tries.get(t.id) ?? 0) + 1);
+      while (tries.size > MAX_TRACKED_TRIES) {
+        const oldest = tries.keys().next().value;
+        if (oldest === undefined) break;
+        tries.delete(oldest);
+      }
+    }
 
     const steps = db.select({ taskId: subtasks.taskId, title: subtasks.title }).from(subtasks).where(inArray(subtasks.taskId, pending.map((t) => t.id))).all();
     const refs = new Map(pending.map((t, i) => [`t${i + 1}`, t.id]));
@@ -106,6 +114,7 @@ export function createEstimator(db: Db, ai: Ai, timezone: string) {
           .where(and(eq(tasks.id, id), isNull(tasks.estimateMinutes)))
           .run();
         filled += done.changes;
+        if (done.changes > 0) tries.delete(id);
       }
     });
     return filled;

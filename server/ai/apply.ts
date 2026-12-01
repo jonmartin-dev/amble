@@ -84,7 +84,8 @@ export function applyOrganize(db: Db, actor: Actor, s: OrganizeSuggestion): { ta
       return { taskIds: [s.taskId], archived: [] };
     }
     if (s.kind === 'merge') {
-      const [keep, ...rest] = s.taskIds.map((id) => getTask(db, me, id));
+      const ids = [...new Set(s.taskIds)];
+      const [keep, ...rest] = ids.map((id) => getTask(db, me, id));
       if (!keep || rest.length === 0) throw new DomainError('Merging needs two or more tasks.');
       const all = [keep, ...rest];
       const dues = all.map((t) => t.dueDate).filter((d): d is string => !!d).sort();

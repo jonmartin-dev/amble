@@ -11,6 +11,7 @@ import { eq } from 'drizzle-orm';
 import { openDatabase } from './db/index.ts';
 import { members } from './db/schema.ts';
 import { seedStarterGroups } from './db/seed.ts';
+import { createFileStore } from './lib/disk-files.ts';
 import { createMcpServer } from './mcp/server.ts';
 
 // The client starts us from its own working directory, so default to the repo's data folder.
@@ -33,8 +34,9 @@ if (!member) {
   process.exit(1);
 }
 
+const files = createFileStore(dataDir);
 // Look the member up again per connection so name or timezone changes apply.
-serveStdio(() => createMcpServer({ db, member: db.select().from(members).where(eq(members.id, member.id)).get() ?? member }), {
+serveStdio(() => createMcpServer({ db, member: db.select().from(members).where(eq(members.id, member.id)).get() ?? member, files }), {
   onerror: (err) => console.error('Amble MCP:', err.message),
 });
 console.error(`Amble connector ready for ${member.name} (${path.join(dataDir, 'almanac.db')})`);

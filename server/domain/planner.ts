@@ -173,7 +173,13 @@ export interface Briefing {
   canWait: TaskDetail[];
 }
 
+/** Reads a day's record without creating one (so GET requests never mutate synced state). */
 export function dayRecord(db: Db, memberId: string, date: string): DayRecord {
+  const existing = db.select().from(dayRecords).where(and(eq(dayRecords.memberId, memberId), eq(dayRecords.date, date))).get();
+  return existing ?? { memberId, date, outlook: null, briefingSeenAt: null, suggestions: null, reasonsBy: null, dismissed: [], createdAt: new Date(0) };
+}
+
+function ensureDayRecord(db: Db, memberId: string, date: string): DayRecord {
   db.insert(dayRecords).values({ memberId, date }).onConflictDoNothing().run();
   return db.select().from(dayRecords).where(and(eq(dayRecords.memberId, memberId), eq(dayRecords.date, date))).get()!;
 }
@@ -248,7 +254,7 @@ export function getBriefing(db: Db, me: Member): Briefing {
 /** How today is looking, which gives it less room or more. Null is a normal day. */
 export function setOutlook(db: Db, me: Member, outlook: DayRecord['outlook']) {
   const today = planningDate(me);
-  dayRecord(db, me.id, today);
+  ensureDayRecord(db, me.id, today);
   db.update(dayRecords)
     .set({ outlook })
     .where(and(eq(dayRecords.memberId, me.id), eq(dayRecords.date, today)))
@@ -257,7 +263,7 @@ export function setOutlook(db: Db, me: Member, outlook: DayRecord['outlook']) {
 
 export function markBriefingSeen(db: Db, me: Member) {
   const today = planningDate(me);
-  dayRecord(db, me.id, today);
+  ensureDayRecord(db, me.id, today);
   db.update(dayRecords)
     .set({ briefingSeenAt: new Date() })
     .where(and(eq(dayRecords.memberId, me.id), eq(dayRecords.date, today)))
@@ -267,7 +273,7 @@ export function markBriefingSeen(db: Db, me: Member) {
 /** "Later": not suggested again today. */
 export function dismissSuggestion(db: Db, me: Member, taskId: string) {
   const today = planningDate(me);
-  const record = dayRecord(db, me.id, today);
+  const record = ensureDayRecord(db, me.id, today);
   if (record.dismissed.includes(taskId)) return;
   db.update(dayRecords)
     .set({ dismissed: [...record.dismissed, taskId] })
@@ -276,7 +282,7 @@ export function dismissSuggestion(db: Db, me: Member, taskId: string) {
 }
 
 export function saveReasons(db: Db, me: Member, date: string, suggestions: StoredSuggestion[], by: 'template' | 'ai') {
-  dayRecord(db, me.id, date);
+  ensureDayRecord(db, me.id, date);
   db.update(dayRecords)
     .set({ suggestions, reasonsBy: by })
     .where(and(eq(dayRecords.memberId, me.id), eq(dayRecords.date, date)))

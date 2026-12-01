@@ -67,9 +67,16 @@ export async function restoredCopy(engine: CopyEngine, files: FileStore, bytes: 
     throw new CopyError(NOT_A_COPY);
   }
   try {
-    const tables = new Set((copy.client.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[]).map((t) => t.name));
-    if (!['members', 'tasks', 'server_settings', '__drizzle_migrations'].every((t) => tables.has(t))) throw new CopyError(NOT_A_COPY);
-    const { at } = copy.client.prepare(`SELECT max(created_at) AS at FROM __drizzle_migrations`).get() as { at: number | null };
+    let tables: Set<string>;
+    let at: number | null;
+    try {
+      tables = new Set((copy.client.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[]).map((t) => t.name));
+      if (!['members', 'tasks', 'server_settings', '__drizzle_migrations'].every((t) => tables.has(t))) throw new CopyError(NOT_A_COPY);
+      ({ at } = copy.client.prepare(`SELECT max(created_at) AS at FROM __drizzle_migrations`).get() as { at: number | null });
+    } catch (err) {
+      if (err instanceof CopyError) throw err;
+      throw new CopyError(NOT_A_COPY);
+    }
     if ((at ?? 0) > newestMigration) throw new CopyError('That copy is from a newer version of Amble. Update the app, then restore it.');
 
     if (tables.has(FILES)) {

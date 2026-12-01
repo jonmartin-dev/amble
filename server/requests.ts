@@ -4,6 +4,7 @@
 // The app's own changes go straight to the database without a key.
 import { and, eq, isNull, lt } from 'drizzle-orm';
 import type { MiddlewareHandler } from 'hono';
+import { HEADER_MEMBER, LEGACY_HEADER_MEMBER } from '../shared/headers.ts';
 import type { Db } from './db/index.ts';
 import { appliedRequests } from './db/schema.ts';
 import type { Env } from './env.ts';
@@ -36,7 +37,7 @@ export function queuedWrites(db: Db): MiddlewareHandler<Env> {
     if (c.req.method === 'GET' || c.req.method === 'HEAD') return next();
     const member = c.get('member')!;
     // A change made while someone else was signed in on this phone isn't this person's to send.
-    const madeBy = c.req.header('almanac-member');
+    const madeBy = c.req.header(HEADER_MEMBER) ?? c.req.header(LEGACY_HEADER_MEMBER);
     if (madeBy && madeBy !== member.id) {
       return c.json({ error: 'That change was made while someone else was signed in.', code: 'other-member' }, 409);
     }

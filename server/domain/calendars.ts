@@ -177,8 +177,10 @@ export function setCalendarCounts(db: Db, member: Member, id: string, counts: bo
 /** Stops reading this phone's calendars: they and their events go, and the household's busy days with them. */
 export function stopPhoneCalendars(db: Db, member: Member) {
   setReading(db, false);
-  db.delete(calendars).where(eq(calendars.memberId, member.id)).run();
-  shareBusyDays(db, member);
+  db.transaction(() => {
+    db.delete(calendars).where(eq(calendars.memberId, member.id)).run();
+    db.delete(busyDays).where(eq(busyDays.memberId, member.id)).run();
+  });
 }
 
 /** The Calendars page: this phone's calendars by account, and whether it reads them. */

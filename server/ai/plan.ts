@@ -4,7 +4,7 @@
 import { and, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../db/index.ts';
-import { members, sessions, type Member } from '../db/schema.ts';
+import { members, serverSettings, sessions, type Member } from '../db/schema.ts';
 import { listEvents, type EventView } from '../domain/events.ts';
 import { firstName, visibleGroups } from '../domain/household.ts';
 import { DEFAULT_ESTIMATE_MINUTES, getLoad, loadLevel, type DayLoad } from '../domain/load.ts';
@@ -118,13 +118,21 @@ export function createBriefings(db: Db, ai: Ai, timezone: string) {
   return {
     async run() {
       const since = new Date(Date.now() - ACTIVE_DAYS * 86_400_000);
-      const active = db
-        .selectDistinct({ id: members.id })
-        .from(members)
-        .innerJoin(sessions, eq(sessions.memberId, members.id))
-        .where(and(gt(sessions.lastSeenAt, since)))
-        .all();
-      for (const { id } of active) {
+      const ids = new Set(
+        db
+          .selectDistinct({ id: members.id })
+          .from(members)
+          .innerJoin(sessions, eq(sessions.memberId, members.id))
+          .where(and(gt(sessions.lastSeenAt, since)))
+          .all()
+          .map((r) => r.id),
+      );
+      // On a device (standalone, Android, or synced), there are no rows in `sessions`: the device
+      // keeps its own member in server_settings.device.
+      const device = db.select().from(serverSettings).where(eq(serverSettings.key, 'device')).get()?.value as { memberId?: string } | undefined;
+      if (device?.memberId) ids.add(device.memberId);
+      let written = 0;
+      for (const id of ids) {
         const me = db.select().from(members).where(eq(members.id, id)).get();
         if (!me) continue;
         const date = planningDate(me);
@@ -143,7 +151,9 @@ export function createBriefings(db: Db, ai: Ai, timezone: string) {
           }
         }
         saveReasons(db, me, date, suggestions.map((s) => ({ taskId: s.task.id, reason: reasons.get(s.task.id) ?? s.reason })), by);
+        written++;
       }
+      return written;
     },
   };
 }

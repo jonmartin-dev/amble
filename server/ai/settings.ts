@@ -33,11 +33,12 @@ const providerName = (setup: Pick<AiSetup, 'provider' | 'baseUrl'>) =>
   setup.provider === 'custom' ? hostOf(setup.baseUrl) : (aiProvider(setup.provider)?.name ?? setup.provider);
 
 /** What Settings shows about the model in use. The key itself never leaves the copy that keeps it. */
-export function aiView(ai: Ai, db: Db, config: Config, member: { role: string; smartAdd: boolean }) {
+export function aiView(ai: Ai, db: Db, config: Config, member: { role: string; smartAdd: boolean }, { ownEditable }: { ownEditable?: boolean } = {}) {
   const setup = ai.setup();
   const own = ai.own();
   const household = ai.household();
   const admin = member.role === 'admin';
+  const canEditOwn = ownEditable ?? admin;
   return {
     available: setup != null,
     smartAdd: setup != null && member.smartAdd,
@@ -53,9 +54,9 @@ export function aiView(ai: Ai, db: Db, config: Config, member: { role: string; s
     // The household's model counts everyone's spending together.
     monthSpendUsd: setup ? Math.round(spentAgainst(setup, db, config.timezone) * 100) / 100 : 0,
     monthlyCapUsd: setup?.monthlyCapUsd ?? config.ai.monthlyCapUsd,
-    // What the admin needs to change this copy's own.
-    settings: admin && own ? editable(own) : null,
-    keyUnreadable: admin && !own && ai.keyState() === 'unreadable',
+    // What someone needs to change this copy's own model.
+    settings: canEditOwn && own ? editable(own) : null,
+    keyUnreadable: canEditOwn && !own && ai.keyState() === 'unreadable',
     // The one set for the whole household, synced with it, which this copy uses unless it has its own.
     household: household
       ? {
