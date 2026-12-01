@@ -201,7 +201,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   const { morphAdd } = useMotion();
 
   const [text, setText] = useState('');
-  const [planned, setPlanned] = useState<string | null>(null);
+  const [planned, setPlanned] = useState<string | null>(() => (open && plannedByDefault ? today : null));
   const [due, setDue] = useState<string | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
   const [assignee, setAssignee] = useState<string | null | undefined>(undefined);
