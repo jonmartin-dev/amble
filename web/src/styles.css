@@ -52,7 +52,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-mode='light']) {
     color-scheme: dark;
     --md-primary: #9ad3bc;
     --md-on-primary: #003829;
@@ -78,6 +78,12 @@
     --md-outline: #89938d;
     --md-outline-variant: #404944;
   }
+}
+:root[data-mode='light'] {
+  color-scheme: light;
+}
+:root[data-mode='dark'] {
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -140,28 +146,39 @@ body {
 /*
  * Behind the phone's status bar when the app draws under it (the Android app, or Amble added to
  * an iPhone's home screen): the page's own color, so the clock and icons never sit on what scrolls
- * beneath them. Once something has scrolled under it (data-scrolled, set in main.tsx) it fades out
- * just below the bar rather than stopping at a hard edge. Where there's no status bar, the inset is
- * 0 and so is all of it. Above the toolbars, under sheets and their scrim.
+ * beneath them. Once something has scrolled under it (data-scrolled, set in main.tsx) a separate
+ * fade strip below it fades in using opacity only (no height transition on scroll). Where there's
+ * no status bar, the inset is 0 and so is all of it. Above the toolbars, under sheets and their scrim.
  */
 body::before {
-  --fade: 0px;
   content: '';
   position: fixed;
   inset: 0 0 auto;
-  height: calc(env(safe-area-inset-top) + var(--fade));
-  transition: height 150ms;
+  height: env(safe-area-inset-top);
+  background: var(--md-surface);
+  z-index: 15;
+  pointer-events: none;
+}
+body::after {
+  content: '';
+  position: fixed;
+  top: env(safe-area-inset-top);
+  left: 0;
+  right: 0;
+  height: min(env(safe-area-inset-top), 1.75rem);
   background: linear-gradient(
-    var(--md-surface) env(safe-area-inset-top),
-    color-mix(in srgb, var(--md-surface) 55%, transparent) calc(env(safe-area-inset-top) + var(--fade) * 0.4),
+    var(--md-surface),
+    color-mix(in srgb, var(--md-surface) 55%, transparent) 40%,
     transparent
   );
+  opacity: 0;
+  transition: opacity 150ms;
   z-index: 15;
   pointer-events: none;
 }
 /* At the top of a page the fade would only cover the page's first line, so it waits for a scroll. */
-:root[data-scrolled] body::before {
-  --fade: min(env(safe-area-inset-top), 1.75rem);
+:root[data-scrolled] body::after {
+  opacity: 1;
 }
 
 /* Expressive headlines lean on the font's roundness axis. */
@@ -521,15 +538,7 @@ body::before {
 /* The pill behind the current tab in the toolbar. */
 /* The pane beside a page on a wide screen: a card a step up from the page, in either mode. */
 .pane {
-  background: var(--md-surface-lowest);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-mode='light']) .pane {
-    background: var(--md-surface-container);
-  }
-}
-:root[data-mode='dark'] .pane {
-  background: var(--md-surface-container);
+  background: light-dark(var(--md-surface-lowest), var(--md-surface-container));
 }
 
 /* The circle behind the current tab in the toolbar. --at is which tab, counted along the bar: a
@@ -901,7 +910,7 @@ html[data-morph='unfold']::view-transition-new(root) {
 
 /* The view on Today once the day's done (components/DayScene.tsx, drawn by lib/scene.ts): a sky,
    the land in front of it, and small pieces laid over each. Its colors are the theme's own, mixed
-   here once for the day and once for the night, and the drawing blends between them by the hour. */
+   here once for light and dark via light-dark(), and the drawing blends between day and night by the hour. */
 .scene {
   position: relative;
   overflow: hidden;
@@ -909,117 +918,45 @@ html[data-morph='unfold']::view-transition-new(root) {
   container-type: size;
   border-radius: 2rem;
   isolation: isolate;
-  --v-sky: var(--md-secondary-container);
-  --v-sky-low: color-mix(in oklch, var(--md-secondary-container) 35%, var(--md-surface-lowest));
-  --v-dawn: color-mix(in oklab, var(--md-warm-container) 55%, var(--md-secondary-container));
-  --v-dawn-low: var(--md-tertiary-container);
-  --v-night: color-mix(in oklch, var(--md-on-primary-container) 50%, black);
-  --v-night-low: color-mix(in oklch, var(--md-on-primary-container) 80%, black);
-  --v-far: color-mix(in oklch, var(--md-primary) 42%, var(--md-primary-container));
-  --v-far-night: color-mix(in oklch, var(--md-primary) 78%, black);
-  --v-near: var(--md-primary);
-  --v-near-night: color-mix(in oklch, var(--md-on-primary-container) 46%, black);
-  --v-trail: color-mix(in oklch, var(--md-primary) 30%, var(--md-primary-container));
-  --v-trail-night: color-mix(in oklch, var(--md-primary) 72%, black);
-  --v-leafy: color-mix(in oklch, var(--md-primary) 60%, var(--md-on-surface));
-  --v-leafy-night: color-mix(in oklch, var(--md-on-primary-container) 62%, black);
-  --v-snow: var(--md-surface-lowest);
-  --v-far-snow: color-mix(in oklch, var(--v-snow) 58%, var(--v-far));
-  --v-far-snow-night: color-mix(in oklch, var(--v-snow) 30%, var(--v-far-night));
-  --v-near-snow: color-mix(in oklch, var(--v-snow) 90%, var(--v-far));
-  --v-near-snow-night: color-mix(in oklch, var(--v-snow) 52%, var(--v-far-night));
-  --v-trail-snow: color-mix(in oklch, var(--v-snow) 50%, var(--v-far));
-  --v-trail-snow-night: color-mix(in oklch, var(--v-snow) 22%, var(--v-far-night));
-  --v-ink: color-mix(in oklch, var(--md-on-surface) 75%, var(--md-on-primary-container));
-  --v-ink-night: color-mix(in oklch, var(--md-on-primary-container) 22%, black);
-  --v-sun: color-mix(in oklch, var(--md-warm) 18%, var(--md-warm-container));
-  --v-sun-low: color-mix(in oklch, var(--md-warm) 34%, var(--md-warm-container));
-  --v-moon: var(--md-surface-lowest);
-  --v-moon-shade: color-mix(in srgb, var(--md-surface-lowest) 12%, var(--v-night));
-  --v-star: var(--md-warm-container);
-  --v-lamp: var(--md-warm-container);
-  --v-cloud: var(--md-surface-lowest);
-  --v-gold: color-mix(in oklch, var(--md-warm) 30%, var(--md-warm-container));
-  --v-rust: color-mix(in oklch, var(--md-tertiary, var(--md-on-tertiary-container)) 62%, var(--md-tertiary-container));
-  --v-bloom: var(--md-surface-lowest);
-  --v-pop: var(--md-tertiary-container);
-  --v-aurora: var(--md-primary-container);
+  --v-sky: light-dark(var(--md-secondary-container), color-mix(in oklch, var(--md-primary-container) 62%, var(--md-surface-container)));
+  --v-sky-low: light-dark(color-mix(in oklch, var(--md-secondary-container) 35%, var(--md-surface-lowest)), color-mix(in oklch, var(--md-primary-container) 86%, var(--md-surface-container)));
+  --v-dawn: light-dark(color-mix(in oklab, var(--md-warm-container) 55%, var(--md-secondary-container)), color-mix(in oklab, var(--md-warm-container) 50%, var(--md-secondary-container)));
+  --v-dawn-low: light-dark(var(--md-tertiary-container), color-mix(in oklch, var(--md-warm) 26%, var(--md-warm-container)));
+  --v-night: light-dark(color-mix(in oklch, var(--md-on-primary-container) 50%, black), color-mix(in oklch, var(--md-primary-container) 45%, var(--md-surface-lowest)));
+  --v-night-low: light-dark(color-mix(in oklch, var(--md-on-primary-container) 80%, black), color-mix(in oklch, var(--md-primary-container) 72%, var(--md-surface-lowest)));
+  --v-far: light-dark(color-mix(in oklch, var(--md-primary) 42%, var(--md-primary-container)), color-mix(in oklch, var(--md-primary) 40%, var(--md-primary-container)));
+  --v-far-night: light-dark(color-mix(in oklch, var(--md-primary) 78%, black), color-mix(in oklch, var(--md-primary) 20%, var(--md-primary-container)));
+  --v-near: light-dark(var(--md-primary), color-mix(in oklch, var(--md-primary) 14%, var(--md-primary-container)));
+  --v-near-night: light-dark(color-mix(in oklch, var(--md-on-primary-container) 46%, black), color-mix(in oklch, var(--md-primary-container) 58%, var(--md-surface-lowest)));
+  --v-trail: light-dark(color-mix(in oklch, var(--md-primary) 30%, var(--md-primary-container)), color-mix(in oklch, var(--md-primary) 58%, var(--md-primary-container)));
+  --v-trail-night: light-dark(color-mix(in oklch, var(--md-primary) 72%, black), color-mix(in oklch, var(--md-primary) 12%, var(--md-primary-container)));
+  --v-leafy: light-dark(color-mix(in oklch, var(--md-primary) 60%, var(--md-on-surface)), color-mix(in oklch, var(--md-primary) 62%, var(--md-primary-container)));
+  --v-leafy-night: light-dark(color-mix(in oklch, var(--md-on-primary-container) 62%, black), color-mix(in oklch, var(--md-primary) 30%, var(--md-primary-container)));
+  --v-snow: light-dark(var(--md-surface-lowest), color-mix(in srgb, var(--md-on-surface) 80%, var(--md-surface-container)));
+  --v-far-snow: light-dark(color-mix(in oklch, var(--v-snow) 58%, var(--v-far)), color-mix(in oklch, var(--v-snow) 30%, var(--v-far)));
+  --v-far-snow-night: light-dark(color-mix(in oklch, var(--v-snow) 30%, var(--v-far-night)), color-mix(in oklch, var(--v-snow) 20%, var(--v-far-night)));
+  --v-near-snow: light-dark(color-mix(in oklch, var(--v-snow) 90%, var(--v-far)), color-mix(in oklch, var(--v-snow) 50%, var(--v-far)));
+  --v-near-snow-night: light-dark(color-mix(in oklch, var(--v-snow) 52%, var(--v-far-night)), color-mix(in oklch, var(--v-snow) 36%, var(--v-far-night)));
+  --v-trail-snow: light-dark(color-mix(in oklch, var(--v-snow) 50%, var(--v-far)), color-mix(in oklch, var(--v-snow) 22%, var(--v-far)));
+  --v-trail-snow-night: light-dark(color-mix(in oklch, var(--v-snow) 22%, var(--v-far-night)), color-mix(in oklch, var(--v-snow) 12%, var(--v-far-night)));
+  --v-ink: light-dark(color-mix(in oklch, var(--md-on-surface) 75%, var(--md-on-primary-container)), color-mix(in oklch, var(--md-surface-lowest) 72%, var(--md-primary-container)));
+  --v-ink-night: light-dark(color-mix(in oklch, var(--md-on-primary-container) 22%, black), color-mix(in oklch, var(--md-surface-lowest) 80%, var(--md-primary-container)));
+  --v-sun: light-dark(color-mix(in oklch, var(--md-warm) 18%, var(--md-warm-container)), color-mix(in oklch, var(--md-warm) 80%, var(--md-warm-container)));
+  --v-sun-low: light-dark(color-mix(in oklch, var(--md-warm) 34%, var(--md-warm-container)), var(--md-warm));
+  --v-moon: light-dark(var(--md-surface-lowest), var(--md-on-surface));
+  --v-moon-shade: light-dark(color-mix(in srgb, var(--md-surface-lowest) 12%, var(--v-night)), color-mix(in srgb, var(--md-on-surface) 14%, var(--v-night)));
+  --v-star: light-dark(var(--md-warm-container), color-mix(in srgb, var(--md-on-surface) 70%, var(--md-surface-lowest)));
+  --v-lamp: light-dark(var(--md-warm-container), var(--md-warm));
+  --v-cloud: light-dark(var(--md-surface-lowest), color-mix(in srgb, var(--md-on-surface) 24%, var(--md-surface-container)));
+  --v-gold: light-dark(color-mix(in oklch, var(--md-warm) 30%, var(--md-warm-container)), color-mix(in oklch, var(--md-warm) 80%, var(--md-warm-container)));
+  --v-rust: light-dark(color-mix(in oklch, var(--md-tertiary, var(--md-on-tertiary-container)) 62%, var(--md-tertiary-container)), color-mix(in oklch, var(--md-tertiary-container) 55%, var(--md-on-tertiary-container)));
+  --v-bloom: light-dark(var(--md-surface-lowest), color-mix(in oklch, var(--md-warm) 45%, var(--md-on-surface)));
+  --v-pop: light-dark(var(--md-tertiary-container), color-mix(in oklch, var(--md-tertiary-container) 80%, var(--md-surface-container)));
+  --v-aurora: light-dark(var(--md-primary-container), var(--md-primary));
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-mode='light']) .scene {
-    --v-sky: color-mix(in oklch, var(--md-primary-container) 62%, var(--md-surface-container));
-    --v-sky-low: color-mix(in oklch, var(--md-primary-container) 86%, var(--md-surface-container));
-    --v-dawn: color-mix(in oklab, var(--md-warm-container) 50%, var(--md-secondary-container));
-    --v-dawn-low: color-mix(in oklch, var(--md-warm) 26%, var(--md-warm-container));
-    --v-night: color-mix(in oklch, var(--md-primary-container) 45%, var(--md-surface-lowest));
-    --v-night-low: color-mix(in oklch, var(--md-primary-container) 72%, var(--md-surface-lowest));
-    --v-far: color-mix(in oklch, var(--md-primary) 40%, var(--md-primary-container));
-    --v-far-night: color-mix(in oklch, var(--md-primary) 20%, var(--md-primary-container));
-    --v-near: color-mix(in oklch, var(--md-primary) 14%, var(--md-primary-container));
-    --v-near-night: color-mix(in oklch, var(--md-primary-container) 58%, var(--md-surface-lowest));
-    --v-trail: color-mix(in oklch, var(--md-primary) 58%, var(--md-primary-container));
-    --v-trail-night: color-mix(in oklch, var(--md-primary) 12%, var(--md-primary-container));
-    --v-leafy: color-mix(in oklch, var(--md-primary) 62%, var(--md-primary-container));
-    --v-leafy-night: color-mix(in oklch, var(--md-primary) 30%, var(--md-primary-container));
-    --v-snow: color-mix(in srgb, var(--md-on-surface) 80%, var(--md-surface-container));
-    --v-far-snow: color-mix(in oklch, var(--v-snow) 30%, var(--v-far));
-    --v-far-snow-night: color-mix(in oklch, var(--v-snow) 20%, var(--v-far-night));
-    --v-near-snow: color-mix(in oklch, var(--v-snow) 50%, var(--v-far));
-    --v-near-snow-night: color-mix(in oklch, var(--v-snow) 36%, var(--v-far-night));
-    --v-trail-snow: color-mix(in oklch, var(--v-snow) 22%, var(--v-far));
-    --v-trail-snow-night: color-mix(in oklch, var(--v-snow) 12%, var(--v-far-night));
-    --v-ink: color-mix(in oklch, var(--md-surface-lowest) 72%, var(--md-primary-container));
-    --v-ink-night: color-mix(in oklch, var(--md-surface-lowest) 80%, var(--md-primary-container));
-    --v-sun: color-mix(in oklch, var(--md-warm) 80%, var(--md-warm-container));
-    --v-sun-low: var(--md-warm);
-    --v-moon: var(--md-on-surface);
-    --v-moon-shade: color-mix(in srgb, var(--md-on-surface) 14%, var(--v-night));
-    --v-star: color-mix(in srgb, var(--md-on-surface) 70%, var(--md-surface-lowest));
-    --v-lamp: var(--md-warm);
-    --v-cloud: color-mix(in srgb, var(--md-on-surface) 24%, var(--md-surface-container));
-    --v-gold: color-mix(in oklch, var(--md-warm) 80%, var(--md-warm-container));
-    --v-rust: color-mix(in oklch, var(--md-tertiary-container) 55%, var(--md-on-tertiary-container));
-    --v-bloom: color-mix(in oklch, var(--md-warm) 45%, var(--md-on-surface));
-    --v-pop: color-mix(in oklch, var(--md-tertiary-container) 80%, var(--md-surface-container));
-    --v-aurora: var(--md-primary);
-  }
-}
-:root[data-mode='dark'] .scene {
-  --v-sky: color-mix(in oklch, var(--md-primary-container) 62%, var(--md-surface-container));
-  --v-sky-low: color-mix(in oklch, var(--md-primary-container) 86%, var(--md-surface-container));
-  --v-dawn: color-mix(in oklab, var(--md-warm-container) 50%, var(--md-secondary-container));
-  --v-dawn-low: color-mix(in oklch, var(--md-warm) 26%, var(--md-warm-container));
-  --v-night: color-mix(in oklch, var(--md-primary-container) 45%, var(--md-surface-lowest));
-  --v-night-low: color-mix(in oklch, var(--md-primary-container) 72%, var(--md-surface-lowest));
-  --v-far: color-mix(in oklch, var(--md-primary) 40%, var(--md-primary-container));
-  --v-far-night: color-mix(in oklch, var(--md-primary) 20%, var(--md-primary-container));
-  --v-near: color-mix(in oklch, var(--md-primary) 14%, var(--md-primary-container));
-  --v-near-night: color-mix(in oklch, var(--md-primary-container) 58%, var(--md-surface-lowest));
-  --v-trail: color-mix(in oklch, var(--md-primary) 58%, var(--md-primary-container));
-  --v-trail-night: color-mix(in oklch, var(--md-primary) 12%, var(--md-primary-container));
-  --v-leafy: color-mix(in oklch, var(--md-primary) 62%, var(--md-primary-container));
-  --v-leafy-night: color-mix(in oklch, var(--md-primary) 30%, var(--md-primary-container));
-  --v-snow: color-mix(in srgb, var(--md-on-surface) 80%, var(--md-surface-container));
-  --v-far-snow: color-mix(in oklch, var(--v-snow) 30%, var(--v-far));
-  --v-far-snow-night: color-mix(in oklch, var(--v-snow) 20%, var(--v-far-night));
-  --v-near-snow: color-mix(in oklch, var(--v-snow) 50%, var(--v-far));
-  --v-near-snow-night: color-mix(in oklch, var(--v-snow) 36%, var(--v-far-night));
-  --v-trail-snow: color-mix(in oklch, var(--v-snow) 22%, var(--v-far));
-  --v-trail-snow-night: color-mix(in oklch, var(--v-snow) 12%, var(--v-far-night));
-  --v-ink: color-mix(in oklch, var(--md-surface-lowest) 72%, var(--md-primary-container));
-  --v-ink-night: color-mix(in oklch, var(--md-surface-lowest) 80%, var(--md-primary-container));
-  --v-sun: color-mix(in oklch, var(--md-warm) 80%, var(--md-warm-container));
-  --v-sun-low: var(--md-warm);
-  --v-moon: var(--md-on-surface);
-  --v-moon-shade: color-mix(in srgb, var(--md-on-surface) 14%, var(--v-night));
-  --v-star: color-mix(in srgb, var(--md-on-surface) 70%, var(--md-surface-lowest));
-  --v-lamp: var(--md-warm);
-  --v-cloud: color-mix(in srgb, var(--md-on-surface) 24%, var(--md-surface-container));
-  --v-gold: color-mix(in oklch, var(--md-warm) 80%, var(--md-warm-container));
-  --v-rust: color-mix(in oklch, var(--md-tertiary-container) 55%, var(--md-on-tertiary-container));
-  --v-bloom: color-mix(in oklch, var(--md-warm) 45%, var(--md-on-surface));
-  --v-pop: color-mix(in oklch, var(--md-tertiary-container) 80%, var(--md-surface-container));
-  --v-aurora: var(--md-primary);
+.scene[data-paused] .scene-bit,
+.scene[data-paused] .scene-orb {
+  animation-play-state: paused;
 }
 .scene > svg {
   position: absolute;
@@ -1255,10 +1192,10 @@ html[data-morph='unfold']::view-transition-new(root) {
 }
 @keyframes scene-fall {
   from {
-    transform: translate(0, calc(var(--y) * -1cqh - 4cqh));
+    transform: translate(0, 0);
   }
   to {
-    transform: translate(var(--dx), calc((100 - var(--y)) * 1cqh + 4cqh));
+    transform: translate(var(--dx), 100cqh);
   }
 }
 @keyframes scene-leaf {

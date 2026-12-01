@@ -152,9 +152,9 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
       }`}
     >
       <motion.span
-        className={`absolute top-1/2 grid place-items-center rounded-full ${checked ? 'bg-on-primary text-primary' : 'bg-outline'}`}
+        className={`absolute top-1/2 left-0.5 grid size-6 place-items-center rounded-full ${checked ? 'bg-on-primary text-primary' : 'bg-outline'}`}
         initial={false}
-        animate={{ left: checked ? 22 : 6, width: checked ? 24 : 16, height: checked ? 24 : 16, y: '-50%' }}
+        animate={{ x: checked ? 20 : 0, y: '-50%', scale: checked ? 1 : 0.67 }}
         transition={expressive.fastSpatial}
       >
         {checked && <Check className="size-4" aria-hidden />}

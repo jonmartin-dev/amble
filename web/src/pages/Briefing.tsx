@@ -46,10 +46,10 @@ function SuggestionCard({
   const meta = [s.task.dueDate && `Due ${dayLabel(s.task.dueDate, today, true)}`, s.task.groupName, s.task.estimateMinutes && minutesLabel(s.task.estimateMinutes)].filter(Boolean);
   return (
     <motion.li
-      layout
+      layout="position"
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.95, height: 0, marginTop: -8 }}
+      exit={{ opacity: 0, scale: 0.95 }}
       transition={expressive.defaultSpatial}
       className="rounded-[1.75rem] bg-surface-low p-4"
     >
@@ -252,7 +252,7 @@ export function Briefing() {
             <p className="rounded-3xl bg-surface-low p-5 text-on-surface-variant">Nothing pressing. The backlog can wait.</p>
           ) : (
             <ul className="flex flex-col gap-2">
-              <AnimatePresence initial={false}>
+              <AnimatePresence initial={false} mode="popLayout">
                 {suggestions.map((s) => (
                   <SuggestionCard
                     key={s.task.id}

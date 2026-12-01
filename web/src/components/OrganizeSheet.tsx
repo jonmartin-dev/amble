@@ -16,7 +16,7 @@ function Card({ s, state, onAccept, onSkip }: { s: OrganizeSuggestion; state: 'o
   const [what, action] =
     s.kind === 'regroup' ? [`Move to ${s.groupName}`, 'Move'] : s.kind === 'merge' ? [`Merge into "${s.title}"`, 'Merge'] : ['Split into separate tasks', 'Split'];
   return (
-    <motion.li layout exit={{ opacity: 0, height: 0, marginTop: -8 }} transition={expressive.defaultSpatial} className="rounded-[1.75rem] bg-surface-high p-4">
+    <motion.li layout="position" exit={{ opacity: 0, scale: 0.95 }} transition={expressive.defaultSpatial} className="rounded-[1.75rem] bg-surface-high p-4">
       <p className="text-sm font-medium text-primary">{what}</p>
       {s.kind === 'merge' ? (
         <ul className="mt-1 list-disc pl-5">
@@ -106,7 +106,7 @@ export function OrganizeSheet({ open, onClose }: { open: boolean; onClose: () =>
         <p className="mt-4 text-on-surface-variant">{answer.suggestions.length ? "That's everything." : 'The backlog already looks tidy.'}</p>
       )}
       <ul className="mt-4 flex flex-col gap-2">
-        <AnimatePresence initial={false}>
+        <AnimatePresence initial={false} mode="popLayout">
           {list.map((s) => (
             <Card
               key={keyOf(s)}

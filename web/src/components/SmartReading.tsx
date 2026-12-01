@@ -6,51 +6,66 @@ import { useEffect, useRef } from 'react';
 import { expressive } from '../lib/motion.ts';
 import { reduced } from '../lib/motion-settings.ts';
 
-// Material 3 Expressive's loading indicator turns through these shapes; as polygons with the same
-// number of points, the browser can morph one into the next.
-const POINTS = 60;
-function polygon(radius: (a: number) => number, squash = 1) {
-  const pts = Array.from({ length: POINTS }, (_, i) => {
-    const a = (i / POINTS) * Math.PI * 2;
-    const r = radius(a);
-    return `${(50 + r * Math.cos(a)).toFixed(2)}% ${(50 + r * squash * Math.sin(a)).toFixed(2)}%`;
+// Two Material 3 Expressive organic silhouettes (soft 8-lobe burst and rounded diamond/pill)
+// crossfading and breathing on GPU-composited transform + opacity only — no main-thread clipPath morph.
+const BURST_PATH = (() => {
+  const n = 48;
+  const pts = Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2;
+    const r = (46 * (1 + 0.1 * Math.cos(8 * a))) / 1.1;
+    return `${(50 + r * Math.cos(a)).toFixed(1)},${(50 + r * Math.sin(a)).toFixed(1)}`;
   });
-  return `polygon(${pts.join(', ')})`;
-}
-const lobed = (lobes: number, depth: number) => (a: number) => (50 * (1 + depth * Math.cos(lobes * a))) / (1 + depth);
-const SHAPES = [
-  polygon(lobed(10, 0.09)), // soft burst
-  polygon(lobed(9, 0.06)), // cookie
-  polygon(lobed(5, 0.1)), // pentagon, softened
-  polygon(() => 50, 0.62), // pill
-  polygon(lobed(8, 0.12)), // sunny
-  polygon(lobed(4, 0.1)), // four-sided cookie
-  polygon(() => 50, 0.82), // oval
-];
+  return `M${pts[0]}L${pts.slice(1).join('L')}Z`;
+})();
+const COOKIE_PATH = (() => {
+  const n = 48;
+  const pts = Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2;
+    const r = (46 * (1 + 0.12 * Math.cos(4 * a))) / 1.12;
+    return `${(50 + r * Math.cos(a)).toFixed(1)},${(50 + r * Math.sin(a)).toFixed(1)}`;
+  });
+  return `M${pts[0]}L${pts.slice(1).join('L')}Z`;
+})();
 
 /**
- * Material's loading indicator: a shape that morphs through the set while it turns. The two are on
- * separate elements so the turn, a plain rotation, runs on the phone's compositor whatever the page
- * is doing; if the morph, which the page draws, is held up, the shape still keeps turning.
+ * Material's loading indicator: soft organic shapes turning and breathing together using purely
+ * composited transform and opacity animations so smart add never blocks the main thread.
  */
 export function LoadingShape({ className = '', tone }: { className?: string; tone: string }) {
-  const turn = useRef<HTMLSpanElement>(null);
-  const shape = useRef<HTMLSpanElement>(null);
+  const burst = useRef<SVGSVGElement>(null);
+  const cookie = useRef<SVGSVGElement>(null);
   useEffect(() => {
-    if (!turn.current || !shape.current || reduced()) return;
+    if (!burst.current || !cookie.current || reduced()) return;
     const ease = 'cubic-bezier(0.4, 0, 0.2, 1)';
     const moves = [
-      shape.current.animate(
-        [...SHAPES, SHAPES[0]!].map((clipPath) => ({ clipPath, easing: ease })),
-        { duration: 650 * SHAPES.length, iterations: Infinity },
+      burst.current.animate(
+        [
+          { transform: 'rotate(0deg) scale(1)', opacity: 1 },
+          { transform: 'rotate(180deg) scale(0.84)', opacity: 0.25 },
+          { transform: 'rotate(360deg) scale(1)', opacity: 1 },
+        ],
+        { duration: 2800, iterations: Infinity, easing: ease },
       ),
-      turn.current.animate({ transform: ['rotate(0deg)', 'rotate(360deg)'] }, { duration: 4200, iterations: Infinity }),
+      cookie.current.animate(
+        [
+          { transform: 'rotate(45deg) scale(0.84)', opacity: 0.25 },
+          { transform: 'rotate(225deg) scale(1)', opacity: 1 },
+          { transform: 'rotate(405deg) scale(0.84)', opacity: 0.25 },
+        ],
+        { duration: 2800, iterations: Infinity, easing: ease },
+      ),
     ];
     return () => moves.forEach((a) => a.cancel());
   }, []);
+  const fill = tone.replace(/\bbg-/g, 'text-');
   return (
-    <span ref={turn} aria-hidden className={`block ${className}`}>
-      <span ref={shape} className={`absolute inset-0 ${tone}`} style={{ clipPath: SHAPES[0] }} />
+    <span aria-hidden className={`relative block ${className}`}>
+      <svg ref={burst} viewBox="0 0 100 100" className={`absolute inset-0 size-full fill-current ${fill}`}>
+        <path d={BURST_PATH} />
+      </svg>
+      <svg ref={cookie} viewBox="0 0 100 100" className={`absolute inset-0 size-full fill-current opacity-0 ${fill}`}>
+        <path d={COOKIE_PATH} />
+      </svg>
     </span>
   );
 }

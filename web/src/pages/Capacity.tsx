@@ -95,9 +95,9 @@ export function Capacity() {
                 <span className="mt-0.5 block text-xs text-on-surface-variant">{pinned !== undefined ? 'Pinned by you' : day ? learnedNote(day) : ' '}</span>
                 <span className="mt-1.5 block h-1.5 w-full max-w-40 overflow-hidden rounded-full bg-surface-highest">
                   <motion.span
-                    className={`block h-full rounded-full ${pinned !== undefined ? 'bg-primary' : 'bg-secondary'}`}
+                    className={`block h-full w-full origin-left rounded-full ${pinned !== undefined ? 'bg-primary' : 'bg-secondary'}`}
                     initial={false}
-                    animate={{ width: `${Math.min(value / 480, 1) * 100}%` }}
+                    animate={{ scaleX: Math.min(value / 480, 1) }}
                     transition={expressive.fastSpatial}
                   />
                 </span>

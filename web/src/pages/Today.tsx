@@ -29,14 +29,14 @@ const sections: { key: TimeOfDay | 'anytime'; title: string }[] = [
 function TaskList({ tasks, render }: { tasks: Task[]; render: (t: Task) => React.ReactNode }) {
   return (
     <ul className="flex flex-col gap-2">
-      <AnimatePresence initial={false}>
+      <AnimatePresence initial={false} mode="popLayout">
         {tasks.map((t) => (
           <motion.li
             key={t.id}
-            layout
+            layout="position"
             initial={{ opacity: 0, scale: 0.97 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95, height: 0, marginTop: -8 }}
+            exit={{ opacity: 0, scale: 0.95 }}
             transition={expressive.defaultSpatial}
           >
             {render(t)}

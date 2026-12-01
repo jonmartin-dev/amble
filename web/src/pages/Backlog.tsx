@@ -54,9 +54,9 @@ function GroupSection({
             transition={expressive.defaultSpatial}
             className="flex flex-col gap-2 overflow-hidden pt-1"
           >
-            <AnimatePresence initial={false}>
+            <AnimatePresence initial={false} mode="popLayout">
               {tasks.map((t) => (
-                <motion.li key={t.id} layout exit={{ opacity: 0, height: 0 }} transition={expressive.defaultSpatial}>
+                <motion.li key={t.id} layout="position" exit={{ opacity: 0, scale: 0.95 }} transition={expressive.defaultSpatial}>
                   {render(t)}
                 </motion.li>
               ))}
