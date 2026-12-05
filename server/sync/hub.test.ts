@@ -465,6 +465,8 @@ describe('syncing with the household’s own server', () => {
 
     const res = await home.app.request(`${HOME}/sync/reminders`, { headers: { authorization: `Bearer ${samToken}` } });
     expect(res.status).toBe(200);
+    // Android tells this answer from an older server's page by its type.
+    expect(res.headers.get('content-type')).toMatch(/^application\/json/);
     const etag = res.headers.get('etag');
     expect(etag).toBeTruthy();
     const body = (await res.json()) as { coming: Record<string, { title: string; isPrivate: boolean }>; open: Record<string, number> };

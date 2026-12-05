@@ -208,8 +208,9 @@ public class ReminderCheck extends Worker {
     }
 
     /**
-     * Lightweight reminder check against GET /sync/reminders. Returns null only on 404 (older
-     * server without the endpoint), so the caller can fall back to /sync/state.
+     * Lightweight reminder check against GET /sync/reminders. Returns null when the server doesn't
+     * have the endpoint, so the caller can fall back to /sync/state. A server from before it
+     * answers a path it doesn't know with the app's page, not a 404.
      */
     private static ServerReminders fromServerReminders(String server, String token, SharedPreferences prefs) throws IOException, JSONException {
         HttpURLConnection connection = (HttpURLConnection) new URL(server + "/sync/reminders").openConnection();
@@ -223,6 +224,8 @@ public class ReminderCheck extends Worker {
             if (status == 404) return null;
             if (status == 304) return new ServerReminders(false, null, null);
             if (status != 200) throw new IOException("The server said " + status);
+            String type = connection.getContentType();
+            if (type == null || !type.startsWith("application/json")) return null;
             JSONObject body = new JSONObject(text(connection.getInputStream()));
             String etag = connection.getHeaderField("ETag");
             if (etag != null) prefs.edit().putString(REMINDERS_ETAG, etag).apply();
