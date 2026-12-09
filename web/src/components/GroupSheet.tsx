@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import Archive from '~icons/material-symbols/archive-outline-rounded';
 import Check from '~icons/material-symbols/check-rounded';
 import ExpandMore from '~icons/material-symbols/expand-more-rounded';
@@ -10,15 +11,38 @@ import { expressive } from '../lib/motion.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
 import { ChipRow } from './fields.tsx';
 import { GROUP_ICON_NAMES, GroupIcon, tone } from './icons.tsx';
-import { ButtonGroup, Chip, Sheet, Switch } from './ui.tsx';
+import { Chip, Sheet, Switch } from './ui.tsx';
 
 // In the order they sit in the theme (lib/theme.ts), cool to warm. The names are only ids.
 const colors = ['blue', 'teal', 'green', 'violet', 'rose', 'orange', 'lime'];
 
-/** Make a group or list, or, given one, rename, recolor or archive it. */
-export function GroupSheet({ open, onClose, group }: { open: boolean; onClose: () => void; group?: Group | null }) {
+// The first choice, spelled out: a group made by mistake for a list took its items as tasks to do.
+const KINDS = [
+  { value: 'list', label: 'List', icon: 'checklist', about: 'Things to buy, pack or check off, kept as you write them' },
+  { value: 'tasks', label: 'Task group', icon: 'folder', about: 'Things to do, to plan onto a day' },
+] as const;
+
+/**
+ * Make a group or list, or, given one, rename, recolor or archive it. `kind` is the one picked when
+ * it opens to make one. A new list opens once it's made, ready for its first items.
+ */
+export function GroupSheet({
+  open,
+  onClose,
+  group,
+  kind: startKind = 'tasks',
+  onMade,
+}: {
+  open: boolean;
+  onClose: () => void;
+  group?: Group | null;
+  kind?: 'tasks' | 'list';
+  /** Called with a group or list once it's made. */
+  onMade?: (made: Group) => void;
+}) {
   const qc = useQueryClient();
   const snack = useSnackbar();
+  const navigate = useNavigate();
   const editing = group != null;
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'tasks' | 'list'>('tasks');
@@ -31,11 +55,12 @@ export function GroupSheet({ open, onClose, group }: { open: boolean; onClose: (
   // Whether the name is still the template's, so picking another template can replace it.
   const [named, setNamed] = useState(false);
   const [showLook, setShowLook] = useState(false);
+  const kindId = useId();
 
   useEffect(() => {
     if (!open) return;
     setName(group?.name ?? '');
-    setKind(group?.kind ?? 'tasks');
+    setKind(group?.kind ?? startKind);
     setColor(group?.color ?? 'blue');
     setIcon(group?.icon ?? 'folder');
     setPrivate(group?.privateTo != null);
@@ -43,6 +68,14 @@ export function GroupSheet({ open, onClose, group }: { open: boolean; onClose: (
     setKit(null);
     setNamed(false);
     setShowLook(editing);
+    // Opened to make a list: the plain template's look, set here rather than through pickTemplate,
+    // whose name check would read the name and `named` left from the last time it was open.
+    if (!editing && startKind === 'list') {
+      const t = listTemplate('default');
+      setIcon(t.icon);
+      setKit(t.kits?.[0]?.name ?? null);
+      setPrivate(!!t.private);
+    }
     // Only when it opens or turns to another group: the list page hands over a fresh copy each
     // time it draws, and that mustn't undo what's being typed.
   }, [open, group?.id]);
@@ -65,14 +98,19 @@ export function GroupSheet({ open, onClose, group }: { open: boolean; onClose: (
   const save = useMutation({
     mutationFn: () =>
       editing
-        ? api(`/groups/${group.id}`, { method: 'PATCH', body: JSON.stringify({ name, icon, color }) })
-        : api('/groups', {
+        ? api<{ group: Group }>(`/groups/${group.id}`, { method: 'PATCH', body: JSON.stringify({ name, icon, color }) })
+        : api<{ group: Group }>('/groups', {
             method: 'POST',
             body: JSON.stringify({ name, kind, color, icon, private: isPrivate, ...(kind === 'list' && { template, kit }) }),
           }),
-    onSuccess: () => {
+    onSuccess: ({ group: made }) => {
       snack({ message: editing ? `Saved ${name}` : `Made ${name}` });
       onClose();
+      if (editing) return;
+      onMade?.(made);
+      // Straight to it, so it's plain where it went and the next thing is adding to it. A new task
+      // group shows on the backlog, empty, where it was made.
+      if (made.kind === 'list') void navigate({ to: '/list/$groupId', params: { groupId: made.id } });
     },
     onError,
     onSettled: refresh,
@@ -165,25 +203,41 @@ export function GroupSheet({ open, onClose, group }: { open: boolean; onClose: (
         }}
       >
         {!editing && (
-          <div className="mt-1">
-            <ButtonGroup
-              label="Kind"
-              size="sm"
-              value={kind}
-              options={[
-                { value: 'tasks', label: 'Task group' },
-                { value: 'list', label: 'List' },
-              ]}
-              onChange={(k) => {
-                setKind(k);
-                if (k === 'list') pickTemplate(picked);
-                else {
-                  setIcon('folder');
-                  setPrivate(false);
-                  if (!named) setName('');
-                }
-              }}
-            />
+          <div className="mt-1 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Kind">
+            {KINDS.map((k) => {
+              const on = kind === k.value;
+              return (
+                <button
+                  key={k.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={k.label}
+                  aria-describedby={`${kindId}-${k.value}`}
+                  onClick={() => {
+                    if (on) return;
+                    setKind(k.value);
+                    if (k.value === 'list') pickTemplate(picked);
+                    else {
+                      setIcon('folder');
+                      setPrivate(false);
+                      if (!named) setName('');
+                    }
+                  }}
+                  className={`press flex flex-col gap-1 rounded-3xl p-3.5 text-left transition-colors ${
+                    on ? 'bg-secondary-container text-on-secondary-container' : 'bg-surface-high'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    {on ? <Check className="size-5" aria-hidden /> : <GroupIcon name={k.icon} className="size-5" />}
+                    {k.label}
+                  </span>
+                  <span id={`${kindId}-${k.value}`} className={`text-sm leading-snug ${on ? '' : 'text-on-surface-variant'}`}>
+                    {k.about}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
         <input

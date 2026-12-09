@@ -33,6 +33,8 @@ const asJon: Actor = { member: jon, via: 'app' };
 const today = planningDate(jon);
 const g = (name: string) => resolveGroup(db, jon, name).id;
 const shopping = createGroup(db, asJon, { name: 'Shopping', kind: 'list', template: 'shopping' });
+// A task group someone made for things to grab, where bare names are the whole point.
+const hospital = createGroup(db, asJon, { name: 'Bring to the hospital', kind: 'tasks' });
 const groceries = resolveGroup(db, jon, 'Groceries', 'list');
 
 const [dentist, plumber] = createTasks(db, asJon, [
@@ -253,6 +255,20 @@ const cases: Case[] = [
       return [
         ['one task', p.length === 1 && !!t],
         ['uses the picked group', t?.groupId === g('Projects')],
+      ];
+    },
+  },
+  {
+    name: 'bare things in a picked group',
+    text: 'phone charger\nslippers\ninsurance card',
+    hints: { groupId: hospital.id, explicit: ['groupId'] },
+    check: (p) => {
+      const ts = tasksOf(p);
+      const titles = ts.map((t) => t.title.toLowerCase()).sort();
+      return [
+        ['three tasks in the group', only(p, 'task') && ts.length === 3 && ts.every((t) => t.groupId === hospital.id)],
+        ['titles as typed, no verbs added', titles.join('|') === 'insurance card|phone charger|slippers'],
+        ['no dates', ts.every(noDates)],
       ];
     },
   },

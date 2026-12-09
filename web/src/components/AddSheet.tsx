@@ -1,7 +1,8 @@
 // Quick add from the + button. What's typed comes first, in large type; under it one row of chips
 // sets the day, group, person and so on, and a chip's choices open in that same row. With smart
 // add on, what's typed goes to the model and comes back as proposals to review, each card showing up
-// as the model writes it; otherwise each line is added as typed.
+// as the model writes it; otherwise each line is added as typed. With a list picked in the row, each
+// line goes on it as an item, as typed, model or not.
 import { useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -18,9 +19,10 @@ import RepeatIcon from '~icons/material-symbols/repeat-rounded';
 import type { AddHints } from '../../../shared/proposals.ts';
 import { parseQuick, quickTitle, type QuickField } from '../../../shared/quick.ts';
 import { describeRepeat } from '../../../shared/repeat.ts';
+import { listTemplate } from '../../../shared/templates.ts';
 import { api, ApiError, apiLines, type Group, type Proposal, type SmartAddLine, type SmartAddResult, type TimeOfDay } from '../lib/api.ts';
 import { dayLabel, firstName, reminderPhrase, todayIso } from '../lib/dates.ts';
-import { editTask } from '../lib/local.ts';
+import { addListItem, editTask } from '../lib/local.ts';
 import { expressive } from '../lib/motion.ts';
 import { useMotion } from '../lib/motion-settings.ts';
 import { peekOrigin } from '../lib/morph.ts';
@@ -223,6 +225,8 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   // What was just added, to take off again with Undo: tasks put in by smart add, or the lines typed.
   const [added, setAdded] = useState<{ ids: string[]; typed?: string } | null>(null);
   const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // A list picked in the row: what's typed goes on it as items, word for word.
+  const list = groups.find((g) => g.kind === 'list' && g.id === groupId) ?? null;
 
   // Each time it opens it starts afresh, before it's first drawn: after a review or a "done", the
   // text box has to be there already for the focus below to raise the keyboard.
@@ -333,6 +337,31 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
     input.current?.focus({ preventScroll: true });
   };
 
+  // Onto a picked list, each line is one item named just as it was typed, with no model in between:
+  // on a list called Bring in, "eggs" is eggs. Where it goes on the list is worked out as for the
+  // list's own add box (server/domain/lists.ts). Items have no undo there either; one added by
+  // mistake is checked off.
+  const addToList = (raw: string, to: Group) => {
+    const names = raw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const outcomes = names.map((name) => {
+      const id = crypto.randomUUID();
+      const outcome = addListItem(qc, to.id, { id, name });
+      send('POST', `/lists/${to.id}/items`, { id, name }, `Add ${name}`);
+      return outcome;
+    });
+    setAdded(null);
+    setText('');
+    setNotice(
+      names.length === 1 && outcomes[0] !== 'added'
+        ? `"${names[0]}" is ${outcomes[0]}.`
+        : `Added ${names.length === 1 ? `"${names[0]}"` : plural(names.length, 'item')} to ${to.name}.`,
+    );
+    input.current?.focus({ preventScroll: true });
+  };
+
   const hints = (): AddHints => ({
     plannedDate: planned,
     ...(explicit.has('dueDate') && { dueDate: due }),
@@ -346,6 +375,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   const submit = async (typed = text) => {
     const t = typed.trim();
     if (!t || phase === 'thinking') return;
+    if (list) return addToList(t, list);
     if (!smart) return addAsTyped(t);
     setPicker(null);
     setNotice(null);
@@ -457,7 +487,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   };
 
   // As it's typed (one line, without smart add), the chips show what the words say.
-  const reading = !smart && text.trim() && !text.includes('\n') ? readLine(text) : null;
+  const reading = !smart && !list && text.trim() && !text.includes('\n') ? readLine(text) : null;
   const shown = reading ?? { plannedDate: planned, dueDate: due, timeOfDay: time, mustDo, groupId, assigneeId: assignee, remindAt: undefined, repeat: undefined };
   const group = groups.find((g) => g.id === shown.groupId);
   const person =
@@ -467,14 +497,20 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   const icon = 'size-[1.125rem]';
 
   // The row under the text: the options, or one option's choices in their place.
-  const chips = (
+  const groupChip = (
+    <OptionChip on={!!group} icon={group ? <GroupIcon name={group.icon} className={icon} /> : <Folder className={icon} aria-hidden />} onClick={toggle('group')}>
+      {group?.name ?? 'Group'}
+    </OptionChip>
+  );
+  // A list's items have no day, person or time, so with a list picked only the list stays.
+  const chips = list ? (
+    <ScrollRow className="-my-2 flex gap-1.5 overflow-x-auto py-2 pr-6">{groupChip}</ScrollRow>
+  ) : (
     <ScrollRow className="-my-2 flex gap-1.5 overflow-x-auto py-2 pr-6">
       <OptionChip on={shown.plannedDate !== null} icon={<TodayIcon className={icon} aria-hidden />} onClick={toggle('when')}>
         {shown.plannedDate ? dayLabel(shown.plannedDate, today) : 'Someday'}
       </OptionChip>
-      <OptionChip on={!!group} icon={group ? <GroupIcon name={group.icon} className={icon} /> : <Folder className={icon} aria-hidden />} onClick={toggle('group')}>
-        {group?.name ?? 'Group'}
-      </OptionChip>
+      {groupChip}
       {members.length > 1 && (
         <OptionChip on={shown.assigneeId !== undefined} icon={<Person className={icon} aria-hidden />} onClick={toggle('for')}>
           {person}
@@ -506,7 +542,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
         <Close className="size-5" aria-hidden />
       </button>
       {picker === 'when' && <WhenChips value={shown.plannedDate} today={today} onChange={pick('plannedDate', setPlanned)} />}
-      {picker === 'group' && <GroupChips groups={groups} value={shown.groupId} onChange={pick('groupId', setGroupId)} />}
+      {picker === 'group' && <GroupChips lists groups={groups} value={shown.groupId} onChange={pick('groupId', setGroupId)} />}
       {picker === 'for' && (
         <PersonChips
           members={members}
@@ -555,8 +591,8 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
               void submit();
             }
           }}
-          placeholder={smart ? 'Call Mom Friday, out of eggs…' : 'What needs doing?'}
-          aria-label={smart ? 'What to add' : 'Task'}
+          placeholder={list ? listTemplate(list.template).placeholder : smart ? 'Call Mom Friday, out of eggs…' : 'What needs doing?'}
+          aria-label={list ? `Add to ${list.name}` : smart ? 'What to add' : 'Task'}
           enterKeyHint="send"
           readOnly={thinking}
           className={`field-sizing-content block max-h-42 min-h-14 w-full resize-none bg-transparent px-1 pt-1 text-[1.375rem] leading-8 outline-none placeholder:text-on-surface-variant/70 ${
@@ -609,7 +645,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
             )}
           </AnimatePresence>
         </div>
-        <SendButton ready={!!text.trim()} thinking={thinking} smart={smart} />
+        <SendButton ready={!!text.trim()} thinking={thinking} smart={smart && !list} />
       </div>
     </form>
   );

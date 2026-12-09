@@ -67,6 +67,15 @@ describe('smart add context', () => {
     expect(text).not.toContain('Alex secret');
     expect(refs.tasks.size).toBe(1);
   });
+
+  it('names a group picked in the add sheet, so what was typed is read for it', () => {
+    const bring = createGroup(db, asJon, { name: 'Bring to the hospital' });
+    const picked = buildContext(db, jon, { groupId: bring.id, explicit: ['groupId'] }).text;
+    expect(picked).toMatch(/apply them to new tasks unless the text says otherwise: group g\d+ \(Bring to the hospital\)\./);
+    expect(picked).toContain(`They're adding to "Bring to the hospital"`);
+    // Only a group they picked themselves; one carried in quietly isn't theirs to read things by.
+    expect(buildContext(db, jon, { groupId: bring.id }).text).not.toContain("They're adding to");
+  });
 });
 
 describe('turning answers into proposals', () => {

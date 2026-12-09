@@ -24,12 +24,13 @@ const NAV_ITEMS = [
  * it stands upright in a gutter down the left edge, each page's name under its icon, where there's
  * room for words and a hand already is (styles.css lays out both).
  *
- * `away`: slid down out of sight, on a phone's pages with their own back arrow or their own way on.
+ * `away`: slid down out of sight, on a phone's pages with their own back arrow.
  * `current`: the page showing beside an open task or list on a wide screen, which stays lit.
  */
 export function FloatingToolbar({ onAdd, label, away = false, current = null }: { onAdd: () => void; label: string; away?: boolean; current?: string | null }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const isActive = (to: string) => (current ? to === current : to === '/' ? pathname === '/' : pathname.startsWith(to));
+  // The briefing is the start of Today, so Today stays lit there and tapping it goes on to the day.
+  const isActive = (to: string) => (current ? to === current : to === '/' ? pathname === '/' || pathname === '/briefing' : pathname.startsWith(to));
   const active = NAV_ITEMS.findIndex(({ to }) => isActive(to));
   // On a page that isn't one of these, the circle fades where it last was.
   const last = useRef(0);

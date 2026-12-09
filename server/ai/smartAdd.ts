@@ -104,7 +104,8 @@ What to propose:
 - complete_task when they say an open task is done ("called the plumber"). check_off when they say they got something on a list ("got the milk").
 
 Writing tasks:
-- Titles are short and actionable, in their words, starting with a capital letter, with no trailing period. Take dates, times, people and urgency out of the title once they're captured in fields ("call mom tomorrow evening" becomes "Call Mom", planned tomorrow, evening).
+- Titles are short and in their words, starting with a capital letter, with no trailing period. Take dates, times, people and urgency out of the title once they're captured in fields ("call mom tomorrow evening" becomes "Call Mom", planned tomorrow, evening).
+- Never add words they didn't type, like a verb in front of a bare thing. The group it goes in usually says what to do with it: "phone charger" in a group called "Bring to the hospital" is "Phone charger", not "Find the phone charger" or "Pack phone charger".
 - Keep names, numbers, places and other specifics they gave. Put extra detail that doesn't fit the title in notes, briefly. Never invent details.
 - links: any URLs they included.
 
@@ -268,9 +269,11 @@ export function buildContext(db: Db, me: Member, hints: AddHints = {}) {
   const note = (key: NonNullable<AddHints['explicit']>[number], text: string) => (explicit.has(key) ? picked : soft).push(text);
   if (hints.plannedDate) note('plannedDate', `planned ${hints.plannedDate}`);
   if (hints.dueDate) note('dueDate', `due ${hints.dueDate}`);
+  // The group's name with its ref, since the name is what says what the things typed are for.
+  const pickedGroup = taskGroups.find((g) => g.id === hints.groupId);
   if (hints.groupId) {
     const g = [...refs.groups].find(([, id]) => id === hints.groupId)?.[0];
-    if (g) note('groupId', `group ${g}`);
+    if (g) note('groupId', `group ${g}${pickedGroup ? ` (${pickedGroup.name})` : ''}`);
   }
   if (hints.assigneeId !== undefined) {
     note('assigneeId', hints.assigneeId === null ? 'for anyone' : `for ${ref.get(hints.assigneeId) ?? 'the person typing'}`);
@@ -278,6 +281,9 @@ export function buildContext(db: Db, me: Member, hints: AddHints = {}) {
   if (hints.timeOfDay) note('timeOfDay', hints.timeOfDay);
   if (hints.mustDo) note('mustDo', 'must do');
   if (picked.length) out.push('', `They picked these in the add sheet; apply them to new tasks unless the text says otherwise: ${picked.join(', ')}.`);
+  if (pickedGroup && explicit.has('groupId')) {
+    out.push('', `They're adding to "${pickedGroup.name}", so read what they typed in light of that name, and keep each thing as they wrote it.`);
+  }
   if (soft.includes(`planned ${today}`)) {
     out.push(
       '',
