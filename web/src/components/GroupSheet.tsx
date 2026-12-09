@@ -68,7 +68,14 @@ export function GroupSheet({
     setKit(null);
     setNamed(false);
     setShowLook(editing);
-    if (!editing && startKind === 'list') pickTemplate(listTemplate('default'));
+    // Opened to make a list: the plain template's look, set here rather than through pickTemplate,
+    // whose name check would read the name and `named` left from the last time it was open.
+    if (!editing && startKind === 'list') {
+      const t = listTemplate('default');
+      setIcon(t.icon);
+      setKit(t.kits?.[0]?.name ?? null);
+      setPrivate(!!t.private);
+    }
     // Only when it opens or turns to another group: the list page hands over a fresh copy each
     // time it draws, and that mustn't undo what's being typed.
   }, [open, group?.id]);
