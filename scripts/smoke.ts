@@ -47,6 +47,8 @@ await check("the day's first open shows the briefing, and Start my day goes to T
   if (briefing.seen && !p.url().endsWith('/briefing')) return console.log('   (skipped: already seen today)');
   await p.getByRole('button', { name: 'Start my day' }).waitFor({ timeout: 8000 });
   await p.getByRole('heading', { name: /^Good (morning|afternoon|evening), / }).waitFor();
+  // The tabs stay in reach on the briefing, not only Start my day.
+  if (!(await p.getByRole('navigation', { name: 'Main' }).isVisible())) throw new Error('no tabs on the briefing');
   await p.getByRole('button', { name: 'Start my day' }).click();
   await p.getByRole('heading', { name: /^Here's today/ }).waitFor({ timeout: 5000 });
   await p.reload();
@@ -251,10 +253,12 @@ await check("a meal's ingredients go to Groceries, each in its aisle", async (p)
 
 await check('creating a group from the backlog', async (p) => {
   await p.goto(`${base}/backlog`);
-  await p.getByRole('button', { name: 'New group or list' }).click();
+  await p.getByRole('button', { name: 'New group' }).locator('visible=true').click();
   await p.getByLabel('Name', { exact: true }).fill(GROUP);
   await p.getByRole('button', { name: 'Create' }).click();
   await until(p, `Made ${GROUP}`);
+  // Empty, it still shows, so it doesn't seem to have gone nowhere.
+  await p.getByRole('button', { name: new RegExp(`^${GROUP}`) }).locator('visible=true').waitFor({ timeout: 5000 });
 });
 
 await check('swiping a task right completes it', async (p) => {
@@ -370,18 +374,33 @@ await check('a repeating task comes back after it is finished', async (p) => {
 await check('a packing list starts from its template and resets for the next trip', async (p) => {
   const name = `Trip ${run}`;
   await p.goto(`${base}/backlog`);
-  await p.getByRole('button', { name: 'New group or list' }).click();
-  await p.getByRole('radio', { name: 'List', exact: true }).click();
+  await p.getByRole('button', { name: 'New list' }).locator('visible=true').click();
   await p.getByRole('radio', { name: 'Packing' }).click();
   await p.getByLabel('Name', { exact: true }).fill(name);
   await p.getByRole('button', { name: 'Create' }).click();
-  await until(p, `Made ${name}`);
-  await p.getByRole('link', { name: new RegExp(name) }).click();
+  // A new list opens by itself.
+  await p.waitForURL(/\/list\//, { timeout: 5000 });
   await p.getByRole('heading', { name: 'Toiletries' }).waitFor({ timeout: 5000 });
   await p.getByRole('checkbox', { name: 'Check off Toothbrush' }).click();
   await p.getByRole('checkbox', { name: 'Check off Toothbrush' }).waitFor({ state: 'detached', timeout: 5000 });
   await p.getByRole('button', { name: 'Start over' }).click();
   await p.getByRole('checkbox', { name: 'Check off Toothbrush' }).waitFor({ timeout: 5000 });
+});
+
+await check('quick add puts lines on a list picked in the row, as typed', async (p) => {
+  const name = `Trip ${run}`;
+  await p.goto(`${base}/`);
+  await p.getByRole('button', { name: 'Add a task' }).click();
+  await p.getByRole('button', { name: 'Group', exact: true }).click();
+  await p.getByRole('button', { name }).click();
+  await p.getByLabel(`Add to ${name}`).fill(`phone charger ${run}\nslippers ${run}`);
+  await p.keyboard.press('Enter');
+  await until(p, `Added 2 items to ${name}.`);
+  const { groups } = (await (await local(p).get(`/groups`)).json()) as { groups: { id: string; name: string }[] };
+  const trip = groups.find((g) => g.name === name)!;
+  const { open } = (await (await local(p).get(`/lists/${trip.id}`)).json()) as { open: { name: string }[] };
+  for (const item of [`phone charger ${run}`, `slippers ${run}`]) if (!open.some((i) => i.name === item)) throw new Error(`${item} is not on ${name}`);
+  await p.keyboard.press('Escape');
 });
 
 await check('smart add reads what was typed and saves it after review', async (p) => {

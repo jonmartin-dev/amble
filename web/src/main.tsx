@@ -379,8 +379,9 @@ function Root() {
   const onAdd = () => (onList ? window.dispatchEvent(new Event(ADD_TO_LIST)) : setAdding(true));
   const addLabel = onList ? 'Add to this list' : 'Add a task';
   const subpage = SUBPAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-  // No toolbar there on a phone, or on the briefing, whose Start my day is the way on and sat under it.
-  const bare = subpage || pathname === '/briefing';
+  // No toolbar there on a phone. The briefing keeps it: with only Start my day to tap, it felt like
+  // a door to get through rather than a page, and any tab is as good a way on.
+  const bare = subpage;
 
   return (
     <div className="min-h-dvh" style={{ paddingLeft: 'var(--rail)' }}>

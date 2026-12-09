@@ -11,7 +11,7 @@ import { MoveSheet } from '../components/MoveSheet.tsx';
 import { GroupSheet } from '../components/GroupSheet.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
-import { Chip, ListLink, ScrollRow, SectionTitle } from '../components/ui.tsx';
+import { Chip, ListLink, ScrollRow, SectionTitle, titleAction } from '../components/ui.tsx';
 import type { Group, Task } from '../lib/api.ts';
 import { todayIso } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
@@ -23,16 +23,19 @@ function GroupSection({
   tasks,
   render,
 }: {
-  group: Pick<Group, 'name' | 'icon' | 'color'>;
+  group: Pick<Group, 'name' | 'icon' | 'color'> & { id?: string };
   tasks: Task[];
   render: (t: Task) => React.ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
+  // Until it's opened or closed by hand, an empty group shows closed, so a just-made one is plain to
+  // see without spreading out, and it opens once something's in it.
+  const [toggled, setOpen] = useState<boolean | null>(null);
+  const open = toggled ?? tasks.length > 0;
   return (
-    <section className="mt-3">
+    <section className="mt-3" data-group={group.id}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setOpen(!open)}
         aria-expanded={open}
         className="flex w-full items-center gap-3 rounded-3xl px-1 py-2 text-left"
       >
@@ -54,6 +57,7 @@ function GroupSection({
             transition={expressive.defaultSpatial}
             className="flex flex-col gap-2 overflow-hidden pt-1"
           >
+            {tasks.length === 0 && <li className="rounded-3xl bg-surface-low px-4 py-3 text-sm text-on-surface-variant">Nothing open here.</li>}
             <AnimatePresence initial={false} mode="popLayout">
               {tasks.map((t) => (
                 <motion.li key={t.id} layout="position" exit={{ opacity: 0, scale: 0.95 }} transition={expressive.defaultSpatial}>
@@ -85,7 +89,17 @@ export function Backlog() {
   const [mine, setMine] = useState(false);
   const [unplanned, setUnplanned] = useState(false);
   const [moving, setMoving] = useState<Task | null>(null);
-  const [creating, setCreating] = useState(false);
+  // Which "New" was tapped, so the sheet opens on that kind.
+  const [creating, setCreating] = useState<'tasks' | 'list' | null>(null);
+  // A task group just made, brought into view once it's drawn, so it's plain where it went.
+  const [made, setMade] = useState<string | null>(null);
+  useEffect(() => {
+    if (!made) return;
+    const el = document.querySelector(`[data-group="${made}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setMade(null);
+  }, [made, groups]);
   const [tidying, setTidying] = useState(false);
   const { data: ai } = useAi();
   const { online } = useSyncState();
@@ -131,9 +145,23 @@ export function Backlog() {
         )}
       </ScrollRow>
 
-      {lists.length > 0 && !filtering && (
+      {/* Lists come first, always with a way to start one, so a new list is never hunted for
+          under every task. */}
+      {!filtering && (
         <>
-          <SectionTitle>Lists</SectionTitle>
+          <SectionTitle
+            action={
+              <button type="button" onClick={() => setCreating('list')} className={`${titleAction} flex items-center gap-1`}>
+                <Add className="size-5" aria-hidden />
+                New list
+              </button>
+            }
+          >
+            Lists
+          </SectionTitle>
+          {groups && lists.length === 0 && (
+            <p className="rounded-3xl bg-surface-low p-5 text-on-surface-variant">No lists yet. Groceries, packing, gift ideas and the like go on one.</p>
+          )}
           <ul className="flex flex-col gap-2">
             {lists.map((g) => (
               <li key={g.id}>
@@ -160,7 +188,18 @@ export function Backlog() {
         </>
       )}
 
-      <SectionTitle>Tasks</SectionTitle>
+      <SectionTitle
+        action={
+          !filtering && (
+            <button type="button" onClick={() => setCreating('tasks')} className={`${titleAction} flex items-center gap-1`}>
+              <Add className="size-5" aria-hidden />
+              New group
+            </button>
+          )
+        }
+      >
+        Tasks
+      </SectionTitle>
       {tasks && tasks.length === 0 && (
         <p className="rounded-3xl bg-surface-low p-5 text-on-surface-variant">
           {filtering ? 'Nothing matches.' : 'The backlog is empty. Add something with the plus button.'}
@@ -168,21 +207,18 @@ export function Backlog() {
       )}
       {taskGroups.map((g) => {
         const inGroup = tasks?.filter((t) => t.groupId === g.id) ?? [];
-        return inGroup.length > 0 && <GroupSection key={g.id} group={g} tasks={inGroup} render={render} />;
+        // Empty groups show too, unless it's a search or filter, so one just made doesn't seem to vanish.
+        return (inGroup.length > 0 || !filtering) && <GroupSection key={g.id} group={g} tasks={inGroup} render={render} />;
       })}
       {ungrouped.length > 0 && <GroupSection group={{ name: 'No group', icon: 'folder', color: 'teal' }} tasks={ungrouped} render={render} />}
 
-      <button
-        type="button"
-        onClick={() => setCreating(true)}
-        className="mt-6 flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-primary hover:bg-surface-high"
-      >
-        <Add className="size-5" aria-hidden />
-        New group or list
-      </button>
-
       <MoveSheet task={moving} today={today} onClose={() => setMoving(null)} />
-      <GroupSheet open={creating} onClose={() => setCreating(false)} />
+      <GroupSheet
+        open={creating !== null}
+        kind={creating ?? undefined}
+        onClose={() => setCreating(null)}
+        onMade={(g) => g.kind === 'tasks' && setMade(g.id)}
+      />
       <OrganizeSheet open={tidying} onClose={() => setTidying(false)} />
     </>
   );
