@@ -150,8 +150,7 @@ for (const v of variants) {
   // Making a list from a template.
   await page.goto(`${base}/backlog`);
   await page.waitForLoadState('networkidle');
-  await page.getByRole('button', { name: 'New group or list' }).click();
-  await page.getByRole('radio', { name: 'List', exact: true }).click();
+  await page.getByRole('button', { name: 'New list' }).locator('visible=true').click();
   await page.getByRole('radiogroup', { name: 'Kind of list' }).getByRole('radio').nth(1).click();
   await page.waitForTimeout(800);
   await shoot('new-list', false);

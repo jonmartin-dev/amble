@@ -67,11 +67,10 @@ const shots: Shot[] = [
   {
     name: 'lists',
     theme: light,
-    // The list templates, from the backlog's New group or list.
+    // The list templates, from the backlog's New list.
     open: async (page) => {
       await go('/backlog')(page);
-      await page.getByRole('button', { name: 'New group or list' }).locator('visible=true').first().click();
-      await page.getByRole('radio', { name: 'List', exact: true }).click();
+      await page.getByRole('button', { name: 'New list' }).locator('visible=true').first().click();
       await page.getByRole('radio', { name: 'Meal plan' }).click();
     },
   },

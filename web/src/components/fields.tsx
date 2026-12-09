@@ -73,19 +73,22 @@ export function WhenChips({ value, today, onChange }: { value: string | null; to
   );
 }
 
-export function GroupChips({ groups, value, onChange }: { groups: Group[]; value: string | null; onChange: (id: string | null) => void }) {
+/** The task groups to pick from, and with `lists`, the lists after them, past a thin line. */
+export function GroupChips({ groups, value, onChange, lists = false }: { groups: Group[]; value: string | null; onChange: (id: string | null) => void; lists?: boolean }) {
+  const chip = (g: Group) => (
+    <Chip key={g.id} selected={value === g.id} onClick={() => onChange(g.id)} icon={<GroupIcon name={g.icon} className="size-4" />}>
+      {g.name}
+    </Chip>
+  );
+  const shownLists = lists ? groups.filter((g) => g.kind === 'list') : [];
   return (
     <>
       <Chip selected={value === null} onClick={() => onChange(null)}>
         No group
       </Chip>
-      {groups
-        .filter((g) => g.kind === 'tasks')
-        .map((g) => (
-          <Chip key={g.id} selected={value === g.id} onClick={() => onChange(g.id)} icon={<GroupIcon name={g.icon} className="size-4" />}>
-            {g.name}
-          </Chip>
-        ))}
+      {groups.filter((g) => g.kind === 'tasks').map(chip)}
+      {shownLists.length > 0 && <span aria-hidden className="mx-1 w-px shrink-0 self-stretch bg-outline-variant" />}
+      {shownLists.map(chip)}
     </>
   );
 }
