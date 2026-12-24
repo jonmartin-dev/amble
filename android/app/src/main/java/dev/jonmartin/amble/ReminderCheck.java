@@ -208,7 +208,14 @@ public class ReminderCheck extends Worker {
     private static void settle(Context context, SharedPreferences prefs, JSONObject open) {
         ReminderNotification.dropChanged(context, read(prefs, SEEN), open);
         ReminderNotification.cleanupDelivered(context, open);
-        prefs.edit().putString(SEEN, open.toString()).apply();
+        // Once the household has a change made in the app too, one it later has for that time is new:
+        // a task opened again somewhere else.
+        JSONObject dropped = read(prefs, DROPPED);
+        for (Iterator<String> ids = dropped.keys(); ids.hasNext(); ) {
+            String id = ids.next();
+            if (open.optLong(id, -1) != dropped.optLong(id, -1)) ids.remove();
+        }
+        prefs.edit().putString(SEEN, open.toString()).putString(DROPPED, dropped.toString()).apply();
     }
 
     private static final class ServerReminders {
