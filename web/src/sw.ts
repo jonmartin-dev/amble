@@ -2,6 +2,7 @@
 // - Keeps every file of this build so the app opens without a connection. A new build installs in
 //   the background and waits; the app offers a reload rather than swapping code under someone.
 // - Handles the Done and Snooze buttons on the reminders the app shows.
+import { pageOrKept } from './lib/kept-page.ts';
 import { addOp } from './lib/outbox.ts';
 
 declare const __AMBLE_BUILD__: string;
@@ -96,17 +97,16 @@ sw.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     // Network-first so live server settings embedded in index.html (such as the server's AI model)
-    // stay fresh when online, falling back to the cached shell when offline.
-    event.respondWith(
-      fetch(request)
-        .then(async (res) => {
-          if (res.ok && res.headers.get('content-type')?.includes('text/html')) {
-            await (await caches.open(CACHE)).put(shell, res.clone());
-          }
-          return res;
-        })
-        .catch(async () => (await caches.match(shell)) ?? Response.error()),
-    );
+    // stay fresh when online, falling back to the cached shell when offline or left waiting.
+    const fresh = fetch(request).then(async (res) => {
+      if (res.ok && res.headers.get('content-type')?.includes('text/html')) {
+        await (await caches.open(CACHE)).put(shell, res.clone());
+      }
+      return res;
+    });
+    // An answer that comes too late to open still gets kept for next time.
+    event.waitUntil(fresh.catch(() => {}));
+    event.respondWith(pageOrKept(fresh, () => caches.match(shell)).catch(() => Response.error()));
     return;
   }
   event.respondWith(
