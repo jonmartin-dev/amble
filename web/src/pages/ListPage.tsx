@@ -25,7 +25,7 @@ import { ReminderSheet } from '../components/ReminderSheet.tsx';
 import { BackButton, Checkbox, Chip, ScrollRow, SectionToggle, useBack } from '../components/ui.tsx';
 import { ApiError, type ListItem } from '../lib/api.ts';
 import { ADD_TO_LIST } from '../lib/briefing.ts';
-import { dayLabel, isoWeekday, todayIso } from '../lib/dates.ts';
+import { dayLabel, isoWeekday } from '../lib/dates.ts';
 import { addListItem, checkListItem, editListItem, resetListItems } from '../lib/local.ts';
 import { expressive } from '../lib/motion.ts';
 import { useSend, useTaskActions } from '../lib/mutations.ts';
@@ -33,32 +33,33 @@ import { haptic } from '../lib/native.ts';
 import { useGroups, useList, useListHistory, useTasks } from '../lib/queries.ts';
 import { clearReminderArrival, useReminderArrival } from '../lib/reminder-arrival.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
+import { useToday } from '../lib/today.ts';
 import { onceSheetsClose } from '../lib/viewport.ts';
 
 // How long a press has to last to open an item instead of checking it off, and how far the finger
 // can drift before it counts as a scroll.
 const HOLD_MS = 450;
-const SLOP = 8;
 // The most the server takes; a longer name is cut, with all of it kept in the note.
 const ITEM_NAME_MAX = 200;
 const ITEM_NOTE_MAX = 300;
+const SLOP = 8;
 
 /** One item. Tap anywhere to check it off; hold (or right-click) to open it. */
 function ItemRow({ item, template, showStore, onCheck, onOpen }: { item: ListItem; template: ListTemplate; showStore: boolean; onCheck: () => void; onOpen: () => void }) {
   const [ticked, setTicked] = useState(false);
   const press = useRef<{ timer?: ReturnType<typeof setTimeout>; held: boolean; x: number; y: number }>({ held: false, x: 0, y: 0 });
   const checkTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(
   const checkOff = useRef(onCheck);
   checkOff.current = onCheck;
+  useEffect(
     () => () => {
       clearTimeout(press.current.timer);
-      clearTimeout(checkTimer.current);
       // Left the list with the check still drawing: it's checked off all the same.
       if (checkTimer.current === undefined) return;
-    },
+      clearTimeout(checkTimer.current);
       checkTimer.current = undefined;
       checkOff.current();
+    },
     [],
   );
   const tick = () => {
@@ -178,7 +179,7 @@ export function ListPage({ groupId }: { groupId: string }) {
 
   const group = data?.group;
   const template = listTemplate(group?.template);
-  const today = todayIso();
+  const today = useToday();
   const open = data?.open ?? [];
   const checked = data?.checked ?? [];
   const days = !!template.sections?.days;
@@ -227,11 +228,11 @@ export function ListPage({ groupId }: { groupId: string }) {
     checkListItem(qc, groupId, item.id, on);
     send('POST', `/lists/${groupId}/items/${item.id}/check`, { checked: on }, `${on ? 'Check off' : 'Put back'} ${item.name}`);
   };
-  const edit = (item: ListItem, patch: Partial<ListItem>) => {
   const checkOff = (item: ListItem) => {
     check(item, true);
     snack({ message: `Checked off ${item.name}`, action: { label: 'Undo', run: () => check(item, false) } });
   };
+  const edit = (item: ListItem, patch: Partial<ListItem>) => {
     editListItem(qc, groupId, item.id, patch);
     send('PATCH', `/lists/${groupId}/items/${item.id}`, patch, `Change ${item.name}`);
   };
@@ -254,8 +255,8 @@ export function ListPage({ groupId }: { groupId: string }) {
     [q, history],
   );
   const addItem = (item: { name: string; quantity?: string | null }) => {
-    // The section someone picked, else where it went last time, else a guess from its name.
     const { name, full } = fitName(item.name, ITEM_NAME_MAX);
+    // The section someone picked, else where it went last time, else a guess from its name.
     const known = history.find((h) => h.name.toLowerCase() === name.toLowerCase());
     const section = target ?? known?.section ?? guessAisle(name, order);
     add({ ...item, name, section, ...(store && { store }), ...(full && { note: full.slice(0, ITEM_NOTE_MAX) }) });
@@ -402,7 +403,6 @@ export function ListPage({ groupId }: { groupId: string }) {
           ref={input}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={placeholder}
           onPaste={(e) => {
             // A list copied from somewhere else is an item a line, not one long item.
             const lines = pastedLines(e.clipboardData.getData('text/plain'));
@@ -411,6 +411,7 @@ export function ListPage({ groupId }: { groupId: string }) {
             lines.forEach((line) => addItem({ name: line }));
             snack({ message: `Added ${lines.length} items` });
           }}
+          placeholder={placeholder}
           aria-label="Item"
           enterKeyHint="enter"
           autoComplete="off"
@@ -420,8 +421,8 @@ export function ListPage({ groupId }: { groupId: string }) {
           <input
             value={quantity}
             onChange={(e) => setQuantity(e.target.value)}
-            placeholder="Qty"
             maxLength={40}
+            placeholder="Qty"
             aria-label="Quantity"
             className="h-9 w-14 shrink-0 rounded-full bg-surface-highest text-center text-sm outline-none placeholder:text-on-surface-variant"
           />
@@ -522,8 +523,8 @@ export function ListPage({ groupId }: { groupId: string }) {
                 transition={expressive.defaultSpatial}
                 className="flex flex-wrap gap-2 overflow-hidden"
               >
-                {checked.map((item) => (
                 <p className="w-full px-1 text-sm text-on-surface-variant">Tap one to put it back on the list.</p>
+                {checked.map((item) => (
                   <button
                     key={item.id}
                     type="button"

@@ -37,6 +37,7 @@ import { expressive } from '../lib/motion.ts';
 import { useTaskActions, type TaskPatch } from '../lib/mutations.ts';
 import { useGroups, useMe, useMembers, useTask, useTaskActivity, useTaskGap } from '../lib/queries.ts';
 import { clearReminderArrival, useReminderArrival } from '../lib/reminder-arrival.ts';
+import { useToday } from '../lib/today.ts';
 
 function Field({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
@@ -60,9 +61,9 @@ const ROW_MOTION = {
   transition: expressive.defaultSpatial,
 } as const;
 
-function ChipRow({ children }: { children: ReactNode }) {
 const STEP_MAX = 300;
 
+function ChipRow({ children }: { children: ReactNode }) {
   return <ScrollRow className="-mr-4 -my-2 flex gap-2 overflow-x-auto pt-2 pr-4 pb-3">{children}</ScrollRow>;
 }
 
@@ -77,9 +78,8 @@ function useOnLeaving(flush: () => void) {
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, []);
     // Reads what's typed through a ref, so the first one always has the latest.
-  return { value: draft, onChange: (v: string) => setDraft(v), onBlur: flush };
+  }, []);
 }
 
 /** Saves free text on blur or on leaving. A `save` that turns it down (returns false) gets the old text back. */
@@ -101,9 +101,9 @@ function useDraft(value: string, save: (v: string) => void | false) {
     base.current = cur.value = cur.draft;
   };
   useOnLeaving(flush);
+  return { value: draft, onChange: (v: string) => setDraft(v), onBlur: flush };
 }
 
-function Detail({ task }: { task: Task }) {
 /** A box that adds what's typed in it (a step, a link) on Enter, and on leaving it half done too. `add` says whether it took it. */
 function useAddBox(add: (v: string) => boolean) {
   const [text, setText] = useState('');
@@ -119,13 +119,14 @@ function useAddBox(add: (v: string) => boolean) {
   return { text, setText, flush };
 }
 
+function Detail({ task }: { task: Task }) {
   const me = useMe();
   const navigate = useNavigate();
   const router = useRouter();
   const { data: groups } = useGroups();
   const { data: household } = useMembers();
   const actions = useTaskActions();
-  const today = todayIso();
+  const today = useToday();
   const [moving, setMoving] = useState(false);
   const [repeating, setRepeating] = useState(false);
   const [reminding, setReminding] = useState(false);
@@ -139,7 +140,6 @@ function useAddBox(add: (v: string) => boolean) {
   const patch = (p: TaskPatch) => actions.update(task.id, p);
   const title = useDraft(task.title, (v) => (v.trim() ? patch({ title: v.trim() }) : false));
   const notes = useDraft(task.notes ?? '', (v) => patch({ notes: v.trim() || null }));
-  const back = () => (window.history.length > 1 ? router.history.back() : void navigate({ to: '/' }));
   const step = useAddBox((v) => {
     patch({ addSubtasks: [v] });
     return true;
@@ -150,6 +150,7 @@ function useAddBox(add: (v: string) => boolean) {
     return url !== null;
   });
   const [badLink, setBadLink] = useState(false);
+  const back = () => (window.history.length > 1 ? router.history.back() : void navigate({ to: '/' }));
   const others = household?.members.filter((m) => m.id !== me?.id) ?? [];
   const done = task.status === 'done';
   // Only what's set on the task shows; everything else waits behind More details, opened task by
@@ -246,8 +247,8 @@ function useAddBox(add: (v: string) => boolean) {
           onBlur={title.onBlur}
           onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), e.currentTarget.blur())}
           rows={1}
-          aria-label="Title"
           maxLength={500}
+          aria-label="Title"
           className={`display field-sizing-content min-h-12 flex-1 resize-none bg-transparent text-[1.75rem] leading-tight font-medium outline-none ${
             done ? 'text-on-surface-variant line-through' : ''
           }`}
@@ -425,8 +426,8 @@ function useAddBox(add: (v: string) => boolean) {
                   <input
                     value={handOff.note}
                     onChange={(e) => setHandOff({ ...handOff, note: e.target.value })}
-                    placeholder="Add a note (optional)"
                     maxLength={500}
+                    placeholder="Add a note (optional)"
                     aria-label="Note"
                     className="mt-3 w-full rounded-2xl bg-surface-high px-4 py-3 outline-none placeholder:text-on-surface-variant"
                   />
@@ -490,8 +491,8 @@ function useAddBox(add: (v: string) => boolean) {
             value={notes.value}
             onChange={(e) => notes.onChange(e.target.value)}
             onBlur={notes.onBlur}
-            placeholder="Anything worth remembering"
             maxLength={20_000}
+            placeholder="Anything worth remembering"
             aria-label="Notes"
             className="field-sizing-content min-h-24 w-full resize-none rounded-[1.75rem] bg-surface-low px-5 py-4 outline-none placeholder:text-on-surface-variant"
           />
@@ -605,8 +606,8 @@ function useAddBox(add: (v: string) => boolean) {
                   inputMode="url"
                   className="w-full rounded-2xl bg-transparent px-3 py-2.5 outline-none placeholder:text-on-surface-variant"
                 />
-              </form>
                 {badLink && <p className="px-3 pb-2 text-sm text-error">That doesn't look like a web link.</p>}
+              </form>
             </motion.li>
           </ul>
         </div>

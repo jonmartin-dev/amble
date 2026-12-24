@@ -17,6 +17,7 @@ import { todayIso } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
 import { useAi, useGroups, useMe, useMembers, useTasks } from '../lib/queries.ts';
 import { useSyncState } from '../lib/sync.ts';
+import { useToday } from '../lib/today.ts';
 
 // A group shows this many tasks to begin with, and this many more at a time. Hundreds of rows at
 // once take seconds to build on a slow phone, and nobody reads that far down.
@@ -125,7 +126,7 @@ export function Backlog() {
   if (mine && me) params.assignee = me.id;
   if (unplanned) params.unplanned = '1';
   const { data: tasks } = useTasks(params);
-  const today = todayIso();
+  const today = useToday();
 
   const render = (t: Task) => <TaskRow task={t} today={today} meId={me?.id ?? ''} onMove={setMoving} showDay showGroup={false} />;
   // A search finds lists by name too. They have no person or day, so the filters leave them out.

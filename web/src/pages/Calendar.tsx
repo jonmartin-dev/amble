@@ -25,13 +25,13 @@ import {
   shortDate,
   startOfMonth,
   startOfWeek,
-  todayIso,
   weekdayName,
   weekStartDay,
 } from '../lib/dates.ts';
 import { expressive, standard } from '../lib/motion.ts';
 import { useTaskActions } from '../lib/mutations.ts';
 import { prefetchDays, useEvents, useGaps, useLoad, useMe, useMembers, useTasks } from '../lib/queries.ts';
+import { useToday } from '../lib/today.ts';
 
 type View = 'week' | 'month';
 const VIEW_KEY = 'almanac.calendarView';
@@ -305,7 +305,7 @@ export function Calendar() {
   const me = useMe();
   const { data: household } = useMembers();
   const others = household?.members.filter((m) => m.id !== me?.id) ?? [];
-  const today = todayIso();
+  const today = useToday();
   const weekStart = weekStartDay();
   const [view, setView] = useState<View>(savedView);
   const [who, setWho] = useState('me');
