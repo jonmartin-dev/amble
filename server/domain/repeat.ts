@@ -138,6 +138,17 @@ export function ruleDate(task: Pick<Task, 'plannedDate' | 'dueDate' | 'seriesDat
   return task.seriesDate ?? currentDate(task, rule);
 }
 
+const UNIT_DAYS = { day: 1, week: 7, month: 30, year: 365 };
+
+/**
+ * How many days before its deadline a repeating task is worth bringing up: the last quarter of the
+ * time between two, and a week at most. Sooner, and a chore just finished would be suggested again.
+ */
+export function leadDays(rule: Repeat) {
+  const between = (rule.every * UNIT_DAYS[rule.unit]) / Math.max(1, rule.weekdays?.length ?? 1);
+  return Math.min(7, Math.floor(between / 4));
+}
+
 /** A repeat rule as the API and the connector accept it. */
 export const repeatSchema = z.object({
   mode: z.enum(['schedule', 'after']).describe('"schedule" follows the calendar; "after" comes back a set time after the last one was done'),
