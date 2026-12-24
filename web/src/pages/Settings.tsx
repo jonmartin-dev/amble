@@ -129,7 +129,7 @@ export function Settings() {
               ? undefined
               : ai.available
                 ? `${ai.modelName}${ai.source === 'server' ? ', from your server' : ai.priced ? `, $${ai.monthSpendUsd.toFixed(2)} of $${ai.monthlyCapUsd} this month` : ''}`
-                : 'None yet, so quick add takes text as typed',
+                : 'None yet. Quick add still reads days and times',
             to: '/settings/ai',
           },
           // Smart add is each person's own choice, once there's a model to do it.
