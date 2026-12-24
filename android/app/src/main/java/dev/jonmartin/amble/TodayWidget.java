@@ -1,5 +1,6 @@
 package dev.jonmartin.amble;
 
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -24,12 +25,15 @@ import org.json.JSONObject;
  * The data lives in the app's WebView, which a widget can't read, so the app hands over a copy
  * whenever it changes (TodayWidgetPlugin), with its theme's colors for light and dark, and the
  * widget draws that until the day it's for is over. A task opens in the app; + opens quick add.
+ * Nothing about it changes by itself but the day ending, so that's the one time it asks to be
+ * drawn again, rather than every so often (which would wake a sleeping phone).
  */
 public class TodayWidget extends AppWidgetProvider {
 
     static final String PREFS = "amble-widget";
     static final String KEY = "today";
     static final String HIDDEN = "hidden";
+    private static final String DAY_ENDED = "dev.jonmartin.amble.DAY_ENDED";
     private static final String SCHEME = "dev.jonmartin.amble";
     // Before Android 12 the list can't scroll, so it shows what fits.
     private static final int ROWS_WITHOUT_SCROLLING = 4;
@@ -39,6 +43,18 @@ public class TodayWidget extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         for (int id : ids) manager.updateAppWidget(id, render(context));
+        drawAgainAfterToday(context);
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (DAY_ENDED.equals(intent.getAction())) refresh(context);
+        else super.onReceive(context, intent);
+    }
+
+    @Override
+    public void onDisabled(Context context) {
+        context.getSystemService(AlarmManager.class).cancel(dayEnded(context));
     }
 
     /** Draws every Amble widget again, after the app handed over a new day. */
@@ -46,6 +62,19 @@ public class TodayWidget extends AppWidgetProvider {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, TodayWidget.class));
         for (int id : ids) manager.updateAppWidget(id, render(context));
+        if (ids.length > 0) drawAgainAfterToday(context);
+    }
+
+    private static PendingIntent dayEnded(Context context) {
+        Intent intent = new Intent(context, TodayWidget.class).setAction(DAY_ENDED);
+        return PendingIntent.getBroadcast(context, 3, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** Once the day it shows is over, and the phone is awake anyway: an alarm that wakes nothing. */
+    private static void drawAgainAfterToday(Context context) {
+        JSONObject day = saved(context);
+        long over = day == null ? 0 : day.optLong("validUntil");
+        if (over > System.currentTimeMillis()) context.getSystemService(AlarmManager.class).set(AlarmManager.RTC, over + 1000, dayEnded(context));
     }
 
     /** Hides a task finished from the notification shade right away, before Amble next opens. */
