@@ -181,6 +181,25 @@ function groupNamed(groups: Group[], word: string) {
 /** Whether an @word is this person: their first name. */
 const sameName = (m: { name: string }, word: string) => firstName(m.name).toLowerCase() === word.toLowerCase();
 
+// What's typed and not sent yet, kept on the device: a tap outside the card, or Android closing Amble
+// while someone looks something up in another app, shouldn't lose it.
+const UNSENT = 'amble.unsent';
+function keepUnsent(text: string) {
+  try {
+    if (text.trim()) localStorage.setItem(UNSENT, text);
+    else localStorage.removeItem(UNSENT);
+  } catch {
+    // Nowhere to keep it; it lasts while the card is open.
+  }
+}
+function unsent() {
+  try {
+    return localStorage.getItem(UNSENT) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 // Browsers without `field-sizing` (Safari, for now) get the text box grown by hand.
 const sizesItself = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content');
 
@@ -204,7 +223,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   const members = household?.members ?? [];
   const { morphAdd } = useMotion();
 
-  const [text, setText] = useState('');
+  const [text, setText] = useState(unsent);
   const [planned, setPlanned] = useState<string | null>(() => (open && plannedByDefault ? today : null));
   const [due, setDue] = useState<string | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
@@ -231,20 +250,27 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   const list = groups.find((g) => g.kind === 'list' && g.id === groupId) ?? null;
 
   // Each time it opens it starts afresh, before it's first drawn: after a review or a "done", the
-  // text box has to be there already for the focus below to raise the keyboard.
+  // text box has to be there already for the focus below to raise the keyboard. What was typed and
+  // never sent is still there, with the chips set for it.
   const [wasOpen, setWasOpen] = useState(open);
+  // Text kept from before Amble was last closed comes without its chips.
+  const [chipsSet, setChipsSet] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setText('');
-      setPlanned(plannedByDefault ? today : null);
-      setDue(null);
-      setGroupId(null);
-      setAssignee(undefined);
-      setTime(null);
-      setMustDo(false);
-      setExplicit(new Set());
-      setDropped(new Set());
+      const unfinished = phase !== 'done' && text.trim() !== '';
+      if (!unfinished) setText('');
+      if (!unfinished || !chipsSet) {
+        setChipsSet(true);
+        setPlanned(plannedByDefault ? today : null);
+        setDue(null);
+        setGroupId(null);
+        setAssignee(undefined);
+        setTime(null);
+        setMustDo(false);
+        setExplicit(new Set());
+        setDropped(new Set());
+      } else if (planned && planned < today) setPlanned(today);
       setPicker(null);
       setPhase('compose');
       setDrafts([]);
@@ -260,12 +286,18 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
     clearTimeout(closing.current);
   }, [open]);
 
+  useEffect(() => keepUnsent(phase === 'done' ? '' : text), [text, phase]);
+
   // Grown out of the + that was tapped (Material's container transform), when it was.
   const origin = morphAdd && open ? peekOrigin('add') : null;
   // Focus while the tap that opened the sheet is still being handled, or phones won't raise the
   // keyboard. In the Android app the sheet then comes up with the keyboard (Sheet's `typing`).
   useLayoutEffect(() => {
-    if (open) input.current?.focus({ preventScroll: true });
+    const el = input.current;
+    if (!open || !el) return;
+    el.focus({ preventScroll: true });
+    // On from the end of what was there, not in front of it.
+    el.setSelectionRange(el.value.length, el.value.length);
   }, [open]);
 
   useLayoutEffect(() => {
@@ -283,6 +315,17 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
 
   const refresh = () => {
     for (const key of ['today', 'tasks', 'task', 'load', 'groups', 'activity', 'stats', 'list', 'ai']) void qc.invalidateQueries({ queryKey: [key] });
+  };
+
+  /** Asks to show reminders on this device the first time one's set here, and says so if they won't show. */
+  const askToRemind = (tell: (why: string) => void) => {
+    allowReminders().then(
+      (state) => {
+        const why = pushHint(state);
+        if (why) tell(why);
+      },
+      () => {},
+    );
   };
 
   /**
@@ -317,21 +360,11 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   const addAsTyped = (raw: string, why?: string) => {
     const lines = raw
       .split('\n')
-  /** Asks to show reminders on this device the first time one's set here, and says so if they won't show. */
-  const askToRemind = (tell: (why: string) => void) => {
-    allowReminders().then(
-      (state) => {
-        const why = pushHint(state);
-        if (why) tell(why);
-      },
-      () => {},
-    );
-  };
-
       .map((l) => l.trim())
       .filter(Boolean);
     const titles: string[] = [];
     const ids: string[] = [];
+    let reminding = false;
     for (const line of lines) {
       const { remindAt, ...t } = readLine(line);
       titles.push(t.title);
@@ -368,7 +401,6 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
       const outcome = addListItem(qc, to.id, { id, name });
       send('POST', `/lists/${to.id}/items`, { id, name }, `Add ${name}`);
       return outcome;
-    let reminding = false;
     });
     setAdded(null);
     setText('');
