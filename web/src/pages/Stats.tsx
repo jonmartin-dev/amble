@@ -6,6 +6,7 @@ import { PageHeader } from '../components/PageHeader.tsx';
 import type { Stats as StatsData, TimeOfDayBucket } from '../lib/api.ts';
 import { firstName, monthShort, shortDate, weekdayName } from '../lib/dates.ts';
 import { useStats } from '../lib/queries.ts';
+import { PATTERN_AFTER, piles, standsOut, usualWeek } from '../lib/stats-patterns.ts';
 
 // Alternate primary-side and tertiary-side slots so neighboring household members contrast well in dark mode.
 const PALETTE = ['green', 'orange', 'blue', 'rose', 'violet', 'lime', 'teal'];
@@ -76,13 +77,13 @@ function Weekly({ data, colors }: { data: StatsData; colors: Map<string, string>
 
 function Weekdays({ data }: { data: StatsData }) {
   const max = Math.max(1, ...data.weekdays.map((d) => d.count));
-  const top = data.weekdays.reduce((a, b) => (b.count > a.count ? b : a));
+  const top = standsOut(data.weekdays);
   return (
     <div className="flex h-28 items-end gap-2">
       {data.weekdays.map((d, i) => (
         <div key={d.day} className="flex h-full flex-1 flex-col items-center justify-end gap-1.5">
           <span
-            className={`grow-up w-full max-w-8 rounded-lg ${d.day === top.day && top.count > 0 ? 'bg-primary' : 'bg-primary/40'}`}
+            className={`grow-up w-full max-w-8 rounded-lg ${d.day === top?.day ? 'bg-primary' : 'bg-primary/40'}`}
             style={{ height: `${Math.max((d.count / max) * 100, d.count ? 6 : 3)}%`, animationDelay: `${i * 30}ms` }}
           />
           <span className="text-xs text-on-surface-variant">{weekdayName(d.day, 'narrow')}</span>
@@ -127,12 +128,13 @@ function TimesOfDay({ data }: { data: StatsData }) {
 }
 
 function PilingUp({ data }: { data: StatsData }) {
-  if (data.pilingUp.length === 0) return <p className="text-on-surface-variant">Nothing's piling up.</p>;
-  const max = Math.max(...data.pilingUp.map((g) => g.open));
+  const waiting = piles(data.pilingUp);
+  if (waiting.length === 0) return <p className="text-on-surface-variant">Nothing's piling up.</p>;
+  const max = Math.max(...waiting.map((g) => g.open));
   return (
     <ul className="flex flex-col gap-3">
-      {data.pilingUp.map((g) => {
-        const net = g.added - g.done;
+      {waiting.map((g) => {
+        const { net } = g;
         return (
           <li key={g.groupId ?? 'none'} className="flex items-center gap-3">
             <span className={`grid size-10 shrink-0 place-items-center rounded-2xl ${tone(g.color)}`}>
@@ -147,7 +149,7 @@ function PilingUp({ data }: { data: StatsData }) {
                 <span className="enter-right block h-full rounded-full bg-primary" style={{ transform: `translateX(${(g.open / max) * 100 - 100}%)` }} />
               </span>
               <span className="mt-1 block text-xs text-on-surface-variant">
-                {g.oldestDays > 0 ? `Oldest has waited ${plural(g.oldestDays, 'day')}` : 'All added today'}
+                Oldest has waited {plural(g.oldestDays, 'day')}
                 {net > 0 ? ` · ${net} more open than a month ago` : net < 0 ? ` · ${-net} fewer open than a month ago` : ''}
               </span>
             </span>
@@ -241,11 +243,10 @@ export function Stats() {
   }
   const colors = seriesColors(data.members);
   const thisWeek = data.weeks.at(-1)!;
-  const earlier = data.weeks.slice(0, -1);
   const windowTotal = data.weeks.reduce((n, w) => n + w.total, 0);
-  const usual = earlier.length ? Math.round(earlier.reduce((n, w) => n + w.total, 0) / earlier.length) : 0;
-  const top = data.weekdays.reduce((a, b) => (b.count > a.count ? b : a));
-  const when = data.timesOfDay.reduce((a, b) => (b.count > a.count ? b : a));
+  const usual = usualWeek(data.weeks);
+  const top = standsOut(data.weekdays);
+  const when = standsOut(data.timesOfDay);
 
   return (
     <>
@@ -267,18 +268,20 @@ export function Stats() {
             ))}
           </ul>
         )}
-        <p className="mt-3 text-sm">{windowTotal === 0 ? 'Patterns fill in here as things get done.' : `A usual week lately: about ${usual}.`}</p>
+        <p className="mt-3 text-sm">{usual ? `A usual week lately: about ${usual}.` : 'Patterns fill in here as things get done.'}</p>
       </section>
 
       {windowTotal > 0 && (
+        <Card title="Done each week">
+          <Weekly data={data} colors={colors} />
+        </Card>
+      )}
+      {windowTotal >= PATTERN_AFTER && (
         <>
-          <Card title="Done each week">
-            <Weekly data={data} colors={colors} />
-          </Card>
-          <Card title="Busiest days" footer={top.count ? `Most gets done on ${weekdayName(top.day, 'long')}s.` : undefined}>
+          <Card title="Busiest days" footer={top ? `Most gets done on ${weekdayName(top.day, 'long')}s.` : undefined}>
             <Weekdays data={data} />
           </Card>
-          <Card title="When things get done" footer={when.count ? `Mostly in the ${timeWords[when.key].toLowerCase()}.` : undefined}>
+          <Card title="When things get done" footer={when ? `Mostly in the ${timeWords[when.key].toLowerCase()}.` : undefined}>
             <TimesOfDay data={data} />
           </Card>
         </>
