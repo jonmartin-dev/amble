@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { dayLine, factsNow, loadFacts } from '../lib/almanac.ts';
 import { useMotion } from '../lib/motion-settings.ts';
+import { useGroups, useTasks } from '../lib/queries.ts';
 import { HEIGHT, view, WIDTH, type Bit, type View } from '../lib/scene.ts';
 import { SectionToggle } from './ui.tsx';
 
@@ -235,12 +236,16 @@ export function DayScene({ made, arrive = false, className = '' }: { made: View;
  */
 export function DayEnd({ finished, arrive, open, onToggle }: { finished: number; arrive: boolean; open: boolean; onToggle: () => void }) {
   const { made, line } = useDayView();
+  // Before there's anything in Amble at all, where to start says more than a fact does.
+  const { data: any } = useTasks({ status: 'all', limit: '1' });
+  const { data: groups } = useGroups();
+  const unused = any?.length === 0 && groups?.every((g) => g.open === 0);
   return (
     <>
       <DayScene made={made} arrive={arrive} className="max-w-lg" />
       <p className="display mt-6 text-[1.625rem] leading-tight font-medium">{finished ? 'Done for today' : 'A clear day'}</p>
       {/* A line's height is kept for it, for the moment before the lines arrive. */}
-      <p className="mt-1.5 min-h-6 max-w-88 text-on-surface-variant">{line}</p>
+      <p className="mt-1.5 min-h-6 max-w-88 text-on-surface-variant">{unused ? 'Tap the plus to add a task or start a list.' : line}</p>
       {finished > 0 && (
         <SectionToggle open={open} onToggle={onToggle} className="mt-4 mb-4 justify-center">
           {finished} finished
