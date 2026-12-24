@@ -7,6 +7,7 @@ import Sun from '~icons/material-symbols/wb-sunny-outline-rounded';
 import { EventList } from '../components/Events.tsx';
 import { MoveSheet } from '../components/MoveSheet.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
+import { ReminderNudge } from '../components/ReminderNudge.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
 import { Chip, LoadRing, loadWord, minutesLabel, ScrollRow, SectionTitle, SectionToggle, titleAction } from '../components/ui.tsx';
 import type { DayLoad, Task, TimeOfDay } from '../lib/api.ts';
@@ -122,7 +123,6 @@ export function Today() {
   useEffect(() => {
     if (onToday && briefing.isFetchedAfterMount && briefingDue(briefing.data)) void navigate({ to: '/briefing' });
   }, [onToday, briefing.data, briefing.isFetchedAfterMount, navigate]);
-
   useEffect(() => {
     if (!onToday) return;
     const using = () => rememberShown(todayIso());
@@ -133,6 +133,7 @@ export function Today() {
       window.removeEventListener('keydown', using, true);
     };
   }, [onToday]);
+
   const today = data?.today ?? '';
   const row = (t: Task, { showDay = false, showTime = true } = {}) => (
     <TaskRow task={t} today={today} meId={me?.id ?? ''} onMove={setMoving} showDay={showDay} showTime={showTime} />
@@ -178,6 +179,8 @@ export function Today() {
 
       {/* A finished day has no load left to show, and nothing more to pick. */}
       {data && !allDone && <LoadCard load={data.load} whose={whose} picks={who === 'me' ? briefing.data?.suggestions.length : undefined} />}
+
+      {who === 'me' && <ReminderNudge />}
 
       {who === 'me' && events && events.length > 0 && (
         <>

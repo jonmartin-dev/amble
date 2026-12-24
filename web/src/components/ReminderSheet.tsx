@@ -7,7 +7,7 @@ import { addDays, dayLabel, isoDate, reminderLabel, reminderPhrase, todayIso } f
 import { expressive } from '../lib/motion.ts';
 import { native } from '../lib/native.ts';
 import { useTaskActions } from '../lib/mutations.ts';
-import { enablePush, usePushState, type PushState } from '../lib/push.ts';
+import { allowReminders, enablePush, usePushState, type PushState } from '../lib/push.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
 import { Chip, ScrollRow, Sheet } from './ui.tsx';
 
@@ -40,7 +40,7 @@ export function reminderChoices(task: Pick<Task, 'plannedDate' | 'dueDate'>, now
 export function pushHint(state: PushState | null) {
   switch (state) {
     case 'off':
-      return 'Notifications are off on this device.';
+      return "Notifications are off on this device, so reminders won't show here.";
     case 'blocked':
       return native
         ? "Notifications are off for Amble in Android's settings, so reminders can't show here."
@@ -68,11 +68,7 @@ export function useSetReminder() {
       return;
     }
     actions.remind(task, when);
-    if (when && push.state === 'off') {
-      enablePush()
-        .catch((e: Error) => snack({ message: e.message }))
-        .finally(() => void push.check());
-    }
+    if (when) allowReminders().catch((e: Error) => snack({ message: e.message }));
   };
   return { set, push };
 }
