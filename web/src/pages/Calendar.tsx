@@ -11,7 +11,7 @@ import { PlanWeekSheet } from '../components/PlanWeekSheet.tsx';
 import { MoveSheet } from '../components/MoveSheet.tsx';
 import { PageHeader } from '../components/PageHeader.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
-import { ButtonGroup, Chip, CLOSED_FILL, closedDay, loadRatio, loadWord, minutesLabel, ScrollRow, titleAction } from '../components/ui.tsx';
+import { ButtonGroup, Chip, CLOSED_FILL, closedDay, loadRatio, loadWord, minutesLabel, ScrollRow, SectionToggle, titleAction } from '../components/ui.tsx';
 import type { CalendarEvent, DayLoad, DayPick, Task } from '../lib/api.ts';
 import {
   addDays,
@@ -81,7 +81,7 @@ function WeekBars({ dates, loads, today, onPick }: { dates: string[]; loads: Map
             </span>
             <span className={`text-xs ${isToday ? 'font-medium text-primary' : 'text-on-surface-variant'}`}>{weekdayName(isoWeekday(date), 'narrow')}</span>
             <span
-              className={`-mt-1.5 grid size-7 place-items-center rounded-full text-sm ${isToday ? 'bg-primary font-medium text-on-primary' : ''}`}
+              className={`-mt-1.5 grid min-h-7 min-w-7 place-items-center rounded-full px-1 text-sm ${isToday ? 'bg-primary font-medium text-on-primary' : ''}`}
             >
               {dayOfMonth(date)}
             </span>
@@ -164,66 +164,78 @@ function WeekList({
   onOpen: (d: string) => void;
   onMove: (t: Task) => void;
 }) {
+  // This week starts from today. Its days gone by wait under a title at the end, rather than
+  // pushing today off the bottom of the screen by the weekend.
+  const [showGone, setShowGone] = useState(false);
+  const from = Math.max(0, dates.indexOf(today));
+  const gone = dates.slice(0, from);
+  const day = (date: string) => {
+    const load = loads.get(date);
+    const tasks = byDay.get(date) ?? [];
+    const dayEvents = eventsOn(events, date);
+    const isToday = date === today;
+    const done = tasks.filter((t) => t.status === 'done').length;
+    // Past days say what got done; today and later say how full they are.
+    const summary =
+      date < today
+        ? tasks.length
+          ? `${done} done${done < tasks.length ? ` · ${tasks.length - done} left` : ''}`
+          : null
+        : load && `${loadWord(load)}${load.tasks ? ` · ${minutesLabel(load.plannedMinutes)}` : ''}`;
+    return (
+      <section key={date} className="mt-6">
+        {/* A row as tall as a finger, its text where a 24px line would put it; pressed, it tints round. */}
+        <button
+          type="button"
+          onClick={() => onOpen(date)}
+          className="-mx-3 -my-3 flex min-h-12 w-[calc(100%+1.5rem)] flex-wrap items-baseline justify-between gap-x-3 rounded-3xl px-4 py-3 text-left"
+        >
+          <span>
+            <span className={`font-medium ${isToday ? 'text-primary' : ''}`}>{isToday ? 'Today' : weekdayName(isoWeekday(date), 'long')}</span>
+            <span className="text-on-surface-variant"> · {shortDate(date)}</span>
+          </span>
+          {summary && (
+            <span className={`shrink-0 text-sm ${date >= today && heavy(load) ? 'text-warm' : 'text-on-surface-variant'}`}>{summary}</span>
+          )}
+        </button>
+        {dayEvents.length > 0 && (
+          <div className="mt-2">
+            <EventList events={dayEvents} date={date} />
+          </div>
+        )}
+        {tasks.length > 0 ? (
+          <ul className="mt-2 flex flex-col gap-2">
+            <AnimatePresence initial={false} mode="popLayout">
+              {tasks.map((t) => (
+                <motion.li key={t.id} layout="position" exit={{ opacity: 0, scale: 0.95 }} transition={expressive.defaultSpatial}>
+                  <TaskRow task={t} today={today} meId={meId} onMove={onMove} />
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ul>
+        ) : date < today ? (
+          dayEvents.length === 0 && <p className="mt-1 px-1 text-sm text-on-surface-variant">Nothing was planned.</p>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onOpen(date)}
+            className="mt-2 min-h-12 w-full rounded-3xl border border-dashed border-outline-variant px-4 py-3 text-left text-sm text-on-surface-variant"
+          >
+            Nothing planned. Pull something in from the backlog
+          </button>
+        )}
+      </section>
+    );
+  };
   return (
     <>
-      {dates.map((date) => {
-        const load = loads.get(date);
-        const tasks = byDay.get(date) ?? [];
-        const dayEvents = eventsOn(events, date);
-        const isToday = date === today;
-        const done = tasks.filter((t) => t.status === 'done').length;
-        // Past days say what got done; today and later say how full they are.
-        const summary =
-          date < today
-            ? tasks.length
-              ? `${done} done${done < tasks.length ? ` · ${tasks.length - done} left` : ''}`
-              : null
-            : load && `${loadWord(load)}${load.tasks ? ` · ${minutesLabel(load.plannedMinutes)}` : ''}`;
-        return (
-          <section key={date} className="mt-6">
-            {/* A row as tall as a finger, its text where a 24px line would put it; pressed, it tints round. */}
-            <button
-              type="button"
-              onClick={() => onOpen(date)}
-              className="-mx-3 -my-3 flex h-12 w-[calc(100%+1.5rem)] items-baseline justify-between gap-3 rounded-3xl px-4 pt-3 text-left"
-            >
-              <span>
-                <span className={`font-medium ${isToday ? 'text-primary' : ''}`}>{isToday ? 'Today' : weekdayName(isoWeekday(date), 'long')}</span>
-                <span className="text-on-surface-variant"> · {shortDate(date)}</span>
-              </span>
-              {summary && (
-                <span className={`shrink-0 text-sm ${date >= today && heavy(load) ? 'text-warm' : 'text-on-surface-variant'}`}>{summary}</span>
-              )}
-            </button>
-            {dayEvents.length > 0 && (
-              <div className="mt-2">
-                <EventList events={dayEvents} date={date} />
-              </div>
-            )}
-            {tasks.length > 0 ? (
-              <ul className="mt-2 flex flex-col gap-2">
-                <AnimatePresence initial={false} mode="popLayout">
-                  {tasks.map((t) => (
-                    <motion.li key={t.id} layout="position" exit={{ opacity: 0, scale: 0.95 }} transition={expressive.defaultSpatial}>
-                      <TaskRow task={t} today={today} meId={meId} onMove={onMove} />
-                    </motion.li>
-                  ))}
-                </AnimatePresence>
-              </ul>
-            ) : date < today ? (
-              dayEvents.length === 0 && <p className="mt-1 px-1 text-sm text-on-surface-variant">Nothing was planned.</p>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onOpen(date)}
-                className="mt-2 min-h-12 w-full rounded-3xl border border-dashed border-outline-variant px-4 py-3 text-left text-sm text-on-surface-variant"
-              >
-                Nothing planned. Pull something in from the backlog
-              </button>
-            )}
-          </section>
-        );
-      })}
+      {dates.slice(from).map(day)}
+      {gone.length > 0 && (
+        <SectionToggle open={showGone} onToggle={() => setShowGone((v) => !v)}>
+          Earlier this week
+        </SectionToggle>
+      )}
+      {showGone && gone.map(day)}
     </>
   );
 }
@@ -268,9 +280,9 @@ function MonthGrid({
               type="button"
               onClick={() => onOpen(date)}
               aria-label={`${fullDate(date)}${past ? (done ? `, ${done} done` : '') : load ? `, ${loadWord(load)}` : ''}${open ? `, ${open} open` : ''}`}
-              className={`flex aspect-[4/5] flex-col items-center rounded-2xl pt-1 pb-2 transition-colors hover:bg-surface-high ${inMonth ? '' : 'opacity-35'}`}
+              className={`flex aspect-[4/5] flex-col items-center rounded-2xl pt-1 pb-2 transition-colors hover:bg-surface-high ${inMonth ? '' : 'opacity-75'}`}
             >
-              <span className={`grid size-8 place-items-center rounded-full text-sm ${isToday ? 'bg-primary font-medium text-on-primary' : date < today ? 'text-on-surface-variant' : ''}`}>
+              <span className={`grid min-h-8 min-w-8 place-items-center rounded-full px-1 text-sm ${isToday ? 'bg-primary font-medium text-on-primary' : date < today || !inMonth ? 'text-on-surface-variant' : ''}`}>
                 {dayOfMonth(date)}
               </span>
               {past ? (
