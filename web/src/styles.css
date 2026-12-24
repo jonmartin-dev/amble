@@ -338,6 +338,11 @@ body::after {
  * In the components layer, so a utility on the same element still wins.
  */
 @layer components {
+  /* A date box is out of sight under its chip or button, which shows a keyboard's focus for it. */
+  label:has(> input[type='date']:focus-visible) {
+    outline: 2px solid var(--md-primary);
+    outline-offset: 2px;
+  }
   .chip {
     position: relative;
     display: flex;

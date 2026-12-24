@@ -18,6 +18,34 @@ export function ChipRow({ label, children, tight }: { label?: string; children: 
 }
 
 /** A chip that opens the date picker. */
+/**
+ * The date box under a chip or a button. Typed on a keyboard, a year comes one digit at a time, and
+ * the browser reports each as a date (year 0002, then 0020), so only one someone could mean counts.
+ */
+export function DateInput({ value = null, min = '2000-01-01', label, onPick, className = 'absolute inset-0 opacity-0' }: { value?: string | null; min?: string; label: string; onPick: (d: string | null) => void; className?: string }) {
+  return (
+    <input
+      // Left to the browser while it's being typed; a new value from elsewhere starts it afresh.
+      key={value ?? ''}
+      type="date"
+      min={min}
+      max="2099-12-31"
+      defaultValue={value ?? ''}
+      onChange={(e) => {
+        const typed = e.target.value;
+        if (typed ? typed >= min && typed <= '2099-12-31' : value) onPick(typed || null);
+      }}
+      onClick={(e) => {
+        try {
+          e.currentTarget.showPicker?.();
+        } catch {}
+      }}
+      className={className}
+      aria-label={label}
+    />
+  );
+}
+
 export function DateChip({
   value,
   label,
@@ -38,19 +66,7 @@ export function DateChip({
     >
       <Event aria-hidden />
       {label}
-      <input
-        type="date"
-        min={min}
-        value={value ?? ''}
-        onChange={(e) => onPick(e.target.value || null)}
-        onClick={(e) => {
-          try {
-            (e.target as HTMLInputElement).showPicker?.();
-          } catch {}
-        }}
-        className="absolute inset-0 opacity-0"
-        aria-label={label}
-      />
+      <DateInput value={value} min={min} label={label} onPick={onPick} />
     </label>
   );
 }

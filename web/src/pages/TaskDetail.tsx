@@ -25,9 +25,11 @@ import { ReminderField, ReminderSheet } from '../components/ReminderSheet.tsx';
 import { RepeatSheet } from '../components/RepeatSheet.tsx';
 import { TaskFiles } from '../components/TaskFiles.tsx';
 import { TripCard } from '../components/TripList.tsx';
+import { fitName, pastedLines } from '../../../shared/pasted.ts';
 import { webLink } from '../../../shared/links.ts';
 import { describeRepeat, repeatOn } from '../../../shared/repeat.ts';
-import { BackButton, Checkbox, Chip, minutesLabel, ScrollRow, SectionTitle, titleAction } from '../components/ui.tsx';
+import { DateInput } from '../components/fields.tsx';
+import { BackButton, Checkbox, Chip, minutesLabel, ScrollRow, SectionTitle, titleAction, useBack } from '../components/ui.tsx';
 import type { Task, TimeOfDay } from '../lib/api.ts';
 import { dayLabel, firstName, shortDateOf, todayIso } from '../lib/dates.ts';
 import { unfold } from '../lib/morph.ts';
@@ -59,22 +61,13 @@ const ROW_MOTION = {
 } as const;
 
 function ChipRow({ children }: { children: ReactNode }) {
+const STEP_MAX = 300;
+
   return <ScrollRow className="-mr-4 -my-2 flex gap-2 overflow-x-auto pt-2 pr-4 pb-3">{children}</ScrollRow>;
 }
 
-/** Saves free text on blur, unmount, or backgrounding so swipe-back and pull-down never drop edits. */
-function useDraft(value: string, save: (v: string) => void) {
-  const [draft, setDraft] = useState(value);
-  const latest = useRef({ draft: value, value, save });
-  latest.current = { draft, value, save };
-  useEffect(() => setDraft(value), [value]);
-  const flush = () => {
-    const cur = latest.current;
-    if (cur.draft !== cur.value) {
-      cur.value = cur.draft;
-      cur.save(cur.draft);
-    }
-  };
+/** Runs `flush` when the page is left, or Amble is, so swipe-back and pull-down never drop what's typed. */
+function useOnLeaving(flush: () => void) {
   useEffect(() => {
     const onHide = () => document.visibilityState === 'hidden' && flush();
     document.addEventListener('visibilitychange', onHide);
@@ -85,10 +78,47 @@ function useDraft(value: string, save: (v: string) => void) {
       flush();
     };
   }, []);
+    // Reads what's typed through a ref, so the first one always has the latest.
   return { value: draft, onChange: (v: string) => setDraft(v), onBlur: flush };
 }
 
+/** Saves free text on blur or on leaving. A `save` that turns it down (returns false) gets the old text back. */
+function useDraft(value: string, save: (v: string) => void | false) {
+  const [draft, setDraft] = useState(value);
+  const latest = useRef({ draft: value, value, save });
+  latest.current = { draft, value, save };
+  // What the box last had in common with the task. While someone's partway through typing, a change
+  // from another phone waits rather than taking their words away.
+  const base = useRef(value);
+  useEffect(() => {
+    setDraft((d) => (d === base.current ? value : d));
+    base.current = value;
+  }, [value]);
+  const flush = () => {
+    const cur = latest.current;
+    if (cur.draft === cur.value) return;
+    if (cur.save(cur.draft) === false) return setDraft(cur.value);
+    base.current = cur.value = cur.draft;
+  };
+  useOnLeaving(flush);
+}
+
 function Detail({ task }: { task: Task }) {
+/** A box that adds what's typed in it (a step, a link) on Enter, and on leaving it half done too. `add` says whether it took it. */
+function useAddBox(add: (v: string) => boolean) {
+  const [text, setText] = useState('');
+  const latest = useRef({ text, add });
+  latest.current = { text, add };
+  const flush = () => {
+    const cur = latest.current;
+    if (!cur.text.trim() || !cur.add(cur.text.trim())) return;
+    cur.text = '';
+    setText('');
+  };
+  useOnLeaving(flush);
+  return { text, setText, flush };
+}
+
   const me = useMe();
   const navigate = useNavigate();
   const router = useRouter();
@@ -102,16 +132,24 @@ function Detail({ task }: { task: Task }) {
   const arrival = useReminderArrival();
   const fromReminder = arrival?.taskId === task.id && task.status === 'open';
   const [handOff, setHandOff] = useState<{ id: string | null; note: string } | null>(null);
-  const [newSubtask, setNewSubtask] = useState('');
-  const [newLink, setNewLink] = useState('');
   // Removed from here, the page is on its way out and has nothing to offer.
   const [leaving, setLeaving] = useState(false);
   const removed = task.status === 'archived' && !leaving;
 
   const patch = (p: TaskPatch) => actions.update(task.id, p);
-  const title = useDraft(task.title, (v) => v.trim() && patch({ title: v.trim() }));
+  const title = useDraft(task.title, (v) => (v.trim() ? patch({ title: v.trim() }) : false));
   const notes = useDraft(task.notes ?? '', (v) => patch({ notes: v.trim() || null }));
   const back = () => (window.history.length > 1 ? router.history.back() : void navigate({ to: '/' }));
+  const step = useAddBox((v) => {
+    patch({ addSubtasks: [v] });
+    return true;
+  });
+  const link = useAddBox((v) => {
+    const url = webLink(v);
+    if (url) patch({ addLinks: [{ url }] });
+    return url !== null;
+  });
+  const [badLink, setBadLink] = useState(false);
   const others = household?.members.filter((m) => m.id !== me?.id) ?? [];
   const done = task.status === 'done';
   // Only what's set on the task shows; everything else waits behind More details, opened task by
@@ -209,6 +247,7 @@ function Detail({ task }: { task: Task }) {
           onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), e.currentTarget.blur())}
           rows={1}
           aria-label="Title"
+          maxLength={500}
           className={`display field-sizing-content min-h-12 flex-1 resize-none bg-transparent text-[1.75rem] leading-tight font-medium outline-none ${
             done ? 'text-on-surface-variant line-through' : ''
           }`}
@@ -293,18 +332,7 @@ function Detail({ task }: { task: Task }) {
             <div className="flex items-center gap-2">
               <label className="relative cursor-pointer rounded-full bg-surface-high px-4 py-2 text-sm font-medium">
                 {task.dueDate ? dayLabel(task.dueDate, today, true).replace(/^./, (c) => c.toUpperCase()) : 'No deadline'}
-                <input
-                  type="date"
-                  value={task.dueDate ?? ''}
-                  onChange={(e) => patch({ dueDate: e.target.value || null })}
-                  onClick={(e) => {
-                    try {
-                      (e.target as HTMLInputElement).showPicker?.();
-                    } catch {}
-                  }}
-                  className="absolute inset-0 opacity-0"
-                  aria-label="Due date"
-                />
+                <DateInput value={task.dueDate} label="Due date" onPick={(dueDate) => patch({ dueDate })} />
               </label>
               {task.dueDate && (
                 <button type="button" onClick={() => patch({ dueDate: null })} aria-label="Clear due date" className="grid size-9 place-items-center rounded-full hover:bg-surface-high">
@@ -339,18 +367,7 @@ function Detail({ task }: { task: Task }) {
                   ) : (
                     <label className="relative cursor-pointer rounded-full px-3 py-2 text-sm font-medium text-primary hover:bg-surface-high">
                       Pause
-                      <input
-                        type="date"
-                        min={today}
-                        onChange={(e) => e.target.value && patch({ pausedUntil: e.target.value })}
-                        onClick={(e) => {
-                    try {
-                      (e.target as HTMLInputElement).showPicker?.();
-                    } catch {}
-                  }}
-                        className="absolute inset-0 opacity-0"
-                        aria-label="Pause until"
-                      />
+                      <DateInput min={today} label="Pause until" onPick={(pausedUntil) => pausedUntil && patch({ pausedUntil })} />
                     </label>
                   )}
                 </>
@@ -409,6 +426,7 @@ function Detail({ task }: { task: Task }) {
                     value={handOff.note}
                     onChange={(e) => setHandOff({ ...handOff, note: e.target.value })}
                     placeholder="Add a note (optional)"
+                    maxLength={500}
                     aria-label="Note"
                     className="mt-3 w-full rounded-2xl bg-surface-high px-4 py-3 outline-none placeholder:text-on-surface-variant"
                   />
@@ -473,6 +491,7 @@ function Detail({ task }: { task: Task }) {
             onChange={(e) => notes.onChange(e.target.value)}
             onBlur={notes.onBlur}
             placeholder="Anything worth remembering"
+            maxLength={20_000}
             aria-label="Notes"
             className="field-sizing-content min-h-24 w-full resize-none rounded-[1.75rem] bg-surface-low px-5 py-4 outline-none placeholder:text-on-surface-variant"
           />
@@ -492,7 +511,7 @@ function Detail({ task }: { task: Task }) {
                     label={s.title}
                     onChange={() => patch(s.done ? { uncheckSubtasks: [s.id] } : { checkSubtasks: [s.id] })}
                   />
-                  <span className={`flex-1 ${s.done ? 'text-on-surface-variant line-through' : ''}`}>{s.title}</span>
+                  <span className={`min-w-0 flex-1 wrap-anywhere ${s.done ? 'text-on-surface-variant line-through' : ''}`}>{s.title}</span>
                   <button type="button" onClick={() => patch({ removeSubtasks: [s.id] })} aria-label={`Remove ${s.title}`} className="grid size-9 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high">
                     <Close className="size-5" aria-hidden />
                   </button>
@@ -503,13 +522,20 @@ function Detail({ task }: { task: Task }) {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (newSubtask.trim()) patch({ addSubtasks: [newSubtask.trim()] });
-                  setNewSubtask('');
+                  step.flush();
                 }}
               >
                 <input
-                  value={newSubtask}
-                  onChange={(e) => setNewSubtask(e.target.value)}
+                  value={step.text}
+                  onChange={(e) => step.setText(e.target.value)}
+                  onBlur={step.flush}
+                  onPaste={(e) => {
+                    const lines = pastedLines(e.clipboardData.getData('text/plain'));
+                    if (lines.length < 2) return;
+                    e.preventDefault();
+                    patch({ addSubtasks: lines.slice(0, 50).map((l) => fitName(l, STEP_MAX).name) });
+                  }}
+                  maxLength={STEP_MAX}
                   placeholder="Add a step"
                   aria-label="Add a step"
                   className="w-full rounded-2xl bg-transparent px-3 py-2.5 outline-none placeholder:text-on-surface-variant"
@@ -558,20 +584,29 @@ function Detail({ task }: { task: Task }) {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const url = newLink.trim();
-                  if (url) patch({ addLinks: [{ url: /^https?:\/\//i.test(url) ? url : `https://${url}` }] });
-                  setNewLink('');
+                  link.flush();
+                  setBadLink(link.text.trim() !== '' && !webLink(link.text));
                 }}
               >
                 <input
-                  value={newLink}
-                  onChange={(e) => setNewLink(e.target.value)}
+                  value={link.text}
+                  onChange={(e) => {
+                    link.setText(e.target.value);
+                    setBadLink(false);
+                  }}
+                  onBlur={() => {
+                    link.flush();
+                    setBadLink(link.text.trim() !== '' && !webLink(link.text));
+                  }}
+                  maxLength={2000}
+                  aria-invalid={badLink}
                   placeholder="Paste a link"
                   aria-label="Add a link"
                   inputMode="url"
                   className="w-full rounded-2xl bg-transparent px-3 py-2.5 outline-none placeholder:text-on-surface-variant"
                 />
               </form>
+                {badLink && <p className="px-3 pb-2 text-sm text-error">That doesn't look like a web link.</p>}
             </motion.li>
           </ul>
         </div>
@@ -658,7 +693,15 @@ function History({ task }: { task: Task }) {
 
 export function TaskDetail({ taskId }: { taskId: string }) {
   const { data: task, error } = useTask(taskId);
-  if (error) return <p className="mt-10 text-center text-on-surface-variant">That task isn't here anymore.</p>;
+  const goBack = useBack();
+  if (error) {
+    return (
+      <>
+        <BackButton onClick={goBack} />
+        <p className="mt-10 text-center text-on-surface-variant">That task isn't here anymore.</p>
+      </>
+    );
+  }
   if (!task) return <div className="h-40" />;
   return <Detail task={task} />;
 }
