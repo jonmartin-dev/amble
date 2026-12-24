@@ -26,6 +26,7 @@ const SWIPE = 96;
 const FOLLOW = 0.5;
 // Movement that decides between a swipe, a scroll, and a press.
 const SLOP = 8;
+const DOUBLE_TAP_MS = 300;
 
 interface Props {
   task: Task;
@@ -66,11 +67,28 @@ export function TaskRow({ task, today, meId, onMove, showDay = false, showGroup 
   // Which side's line the swipe is past, so crossing it pops the icon and ticks once.
   const past = useRef<'done' | 'move' | null>(null);
 
+  // A tap still drawing its check, and not saved yet.
+  const saving = useRef<{ timer: ReturnType<typeof setTimeout>; at: number } | null>(null);
+
   const toggle = () => {
+    const waiting = saving.current;
+    // The second half of a double tap is the same tap.
+    if (waiting && Date.now() - waiting.at < DOUBLE_TAP_MS) return;
     const next = !checked;
+    if (waiting) {
+      // Changed their mind before it saved, so there's nothing to save.
+      clearTimeout(waiting.timer);
+      saving.current = null;
+      setTapped(null);
+      return;
+    }
     setTapped({ done: next, version: task.updatedAt });
     // Let the check animation play before the row moves to its new section.
-    setTimeout(() => actions.complete(task, next), next && motionChoices().finish ? 520 : 320);
+    const save = () => {
+      saving.current = null;
+      actions.complete(task, next);
+    };
+    saving.current = { at: Date.now(), timer: setTimeout(save, next && motionChoices().finish ? 520 : 320) };
   };
 
   const startPress = (e: React.PointerEvent) => {
