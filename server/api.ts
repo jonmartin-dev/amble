@@ -130,7 +130,12 @@ export const imageType = sniffImage;
 /** Parses a JSON body, answering 400 with a readable message when it doesn't fit. */
 async function body<T extends z.ZodType>(c: Context<Env>, schema: T): Promise<z.output<T>> {
   const parsed = schema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) throw new DomainError(`That request doesn't look right: ${z.prettifyError(parsed.error).split('\n')[0]}`);
+  if (!parsed.success) {
+    // The one a person can run into by typing, said to them; the rest are for whoever's calling it.
+    const [issue] = parsed.error.issues;
+    if (issue?.code === 'too_big' && issue.origin === 'string') throw new DomainError(`That's too long. It can be up to ${issue.maximum} characters.`);
+    throw new DomainError(`That request doesn't look right: ${z.prettifyError(parsed.error).split('\n')[0]}`);
+  }
   return parsed.data;
 }
 

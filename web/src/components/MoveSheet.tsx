@@ -6,6 +6,7 @@ import { addDays, dayLabel, dayOfMonth, weekdayShort } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
 import { useTaskActions } from '../lib/mutations.ts';
 import { useLoad, useTaskGap } from '../lib/queries.ts';
+import { DateInput } from './fields.tsx';
 import { LoadBar, loadWord, Sheet } from './ui.tsx';
 
 /** Pick a day for a task, seeing how full each of the next two weeks already is. */
@@ -116,17 +117,7 @@ export function DaySheet({
         <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-surface-high py-3 text-sm font-medium">
           <Today className="size-5" aria-hidden />
           Another day
-          <input
-            type="date"
-            min={today}
-            className="sr-only"
-            onChange={(e) => e.target.value && pick(e.target.value)}
-            onClick={(e) => {
-              try {
-                (e.target as HTMLInputElement).showPicker?.();
-              } catch {}
-            }}
-          />
+          <DateInput min={today} label="Another day" onPick={(date) => date && pick(date)} className="sr-only" />
         </label>
         <button type="button" onClick={() => pick(null)} className="flex flex-1 items-center justify-center gap-2 rounded-full bg-surface-high py-3 text-sm font-medium">
           <Inbox className="size-5" aria-hidden />
