@@ -1,5 +1,6 @@
 // Chip pickers for a task's fields, shared by quick add and the smart add review cards.
 import type { ReactNode } from 'react';
+import Add from '~icons/material-symbols/add-rounded';
 import Event from '~icons/material-symbols/event-outline-rounded';
 import Flag from '~icons/material-symbols/flag-rounded';
 import type { Group, HouseholdMember, TimeOfDay } from '../lib/api.ts';
@@ -17,7 +18,6 @@ export function ChipRow({ label, children, tight }: { label?: string; children: 
   );
 }
 
-/** A chip that opens the date picker. */
 /**
  * The date box under a chip or a button. Typed on a keyboard, a year comes one digit at a time, and
  * the browser reports each as a date (year 0002, then 0020), so only one someone could mean counts.
@@ -46,6 +46,7 @@ export function DateInput({ value = null, min = '2000-01-01', label, onPick, cla
   );
 }
 
+/** A chip that opens the date picker. */
 export function DateChip({
   value,
   label,
@@ -89,22 +90,28 @@ export function WhenChips({ value, today, onChange }: { value: string | null; to
   );
 }
 
-/** The task groups to pick from, and with `lists`, the lists after them, past a thin line. */
-export function GroupChips({ groups, value, onChange, lists = false }: { groups: Group[]; value: string | null; onChange: (id: string | null) => void; lists?: boolean }) {
+/** The task groups to pick from. With `onNewList`, the lists come before them, with a way to start one, then a thin line. */
+export function GroupChips({ groups, value, onChange, onNewList }: { groups: Group[]; value: string | null; onChange: (id: string | null) => void; onNewList?: () => void }) {
   const chip = (g: Group) => (
     <Chip key={g.id} selected={value === g.id} onClick={() => onChange(g.id)} icon={<GroupIcon name={g.icon} className="size-4" />}>
       {g.name}
     </Chip>
   );
-  const shownLists = lists ? groups.filter((g) => g.kind === 'list') : [];
   return (
     <>
       <Chip selected={value === null} onClick={() => onChange(null)}>
         No group
       </Chip>
+      {onNewList && (
+        <>
+          {groups.filter((g) => g.kind === 'list').map(chip)}
+          <Chip onClick={onNewList} icon={<Add aria-hidden />}>
+            New list
+          </Chip>
+          <span aria-hidden className="mx-1 w-px shrink-0 self-stretch bg-outline-variant" />
+        </>
+      )}
       {groups.filter((g) => g.kind === 'tasks').map(chip)}
-      {shownLists.length > 0 && <span aria-hidden className="mx-1 w-px shrink-0 self-stretch bg-outline-variant" />}
-      {shownLists.map(chip)}
     </>
   );
 }

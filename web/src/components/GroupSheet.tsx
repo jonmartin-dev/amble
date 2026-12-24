@@ -10,6 +10,7 @@ import { api, type Group } from '../lib/api.ts';
 import { expressive } from '../lib/motion.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
 import { wrote } from '../lib/sync.ts';
+import { onceSheetsClose } from '../lib/viewport.ts';
 import { ChipRow } from './fields.tsx';
 import { GROUP_ICON_NAMES, GroupIcon, tone } from './icons.tsx';
 import { Chip, Sheet, Switch } from './ui.tsx';
@@ -32,6 +33,7 @@ export function GroupSheet({
   onClose,
   group,
   kind: startKind = 'tasks',
+  stay = false,
   onMade,
   onArchived,
 }: {
@@ -39,6 +41,8 @@ export function GroupSheet({
   onClose: () => void;
   group?: Group | null;
   kind?: 'tasks' | 'list';
+  /** Stays where it was opened instead of going to a new list. */
+  stay?: boolean;
   /** Called with a group or list once it's made. */
   onMade?: (made: Group) => void;
   /** Called once the group or list is archived, for a page that's showing it to leave. */
@@ -106,13 +110,14 @@ export function GroupSheet({
             body: JSON.stringify({ name, kind, color, icon, private: isPrivate, ...(kind === 'list' && { template, kit }) }),
           }),
     onSuccess: ({ group: made }) => {
-      snack({ message: editing ? `Saved ${name}` : `Made ${name}` });
+      // Where it stays put, whatever opened it shows the new one, and a message would cover that.
+      if (!stay) snack({ message: editing ? `Saved ${name}` : `Made ${name}` });
       onClose();
       if (editing) return;
       onMade?.(made);
       // Straight to it, so it's plain where it went and the next thing is adding to it. A new task
       // group shows on the backlog, empty, where it was made.
-      if (made.kind === 'list') void navigate({ to: '/list/$groupId', params: { groupId: made.id } });
+      if (made.kind === 'list' && !stay) onceSheetsClose(() => void navigate({ to: '/list/$groupId', params: { groupId: made.id } }));
     },
     onError,
     onSettled: refresh,
@@ -251,6 +256,7 @@ export function GroupSheet({
             setName(e.target.value);
             setNamed(true);
           }}
+          maxLength={60}
           placeholder={kind === 'list' ? 'Name the list' : 'Garden, Car, Taxes…'}
           aria-label="Name"
           className="mt-3 w-full rounded-2xl bg-surface-high px-4 py-3.5 text-lg outline-none placeholder:text-on-surface-variant"
@@ -311,6 +317,7 @@ export function GroupSheet({
           </>
         )}
 
+        {editing && group.privateTo && <p className="mt-3 px-1 text-sm text-on-surface-variant">Only you can see this {noun}.</p>}
         {!editing && (
           <div className="mt-4 flex items-center gap-3 rounded-3xl bg-surface-high px-4 py-3">
             <span className="min-w-0 flex-1">

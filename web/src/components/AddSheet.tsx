@@ -17,6 +17,7 @@ import Folder from '~icons/material-symbols/folder-outline-rounded';
 import Bell from '~icons/material-symbols/notifications-outline-rounded';
 import RepeatIcon from '~icons/material-symbols/repeat-rounded';
 import type { AddHints } from '../../../shared/proposals.ts';
+import { fitName, pastedLines } from '../../../shared/pasted.ts';
 import { parseQuick, quickTitle, type QuickField } from '../../../shared/quick.ts';
 import { describeRepeat } from '../../../shared/repeat.ts';
 import { listTemplate } from '../../../shared/templates.ts';
@@ -31,6 +32,7 @@ import { allowReminders } from '../lib/push.ts';
 import { useAi, useGroups, useMe, useMembers } from '../lib/queries.ts';
 import { useSyncState, wrote } from '../lib/sync.ts';
 import { DateChip, GroupChips, PersonChips, TimeChips, WhenChips } from './fields.tsx';
+import { GroupSheet } from './GroupSheet.tsx';
 import { GroupIcon } from './icons.tsx';
 import { ProposalCard, type Draft } from './ProposalCard.tsx';
 import { pushHint } from './ReminderSheet.tsx';
@@ -181,6 +183,12 @@ function groupNamed(groups: Group[], word: string) {
 /** Whether an @word is this person: their first name. */
 const sameName = (m: { name: string }, word: string) => firstName(m.name).toLowerCase() === word.toLowerCase();
 
+// The most the server takes. Something longer is cut to fit, with all of it kept in the notes.
+const TITLE_MAX = 500;
+const NOTES_MAX = 20_000;
+const ITEM_NAME_MAX = 200;
+const ITEM_NOTE_MAX = 300;
+
 // What's typed and not sent yet, kept on the device: a tap outside the card, or Android closing Amble
 // while someone looks something up in another app, shouldn't lose it.
 const UNSENT = 'amble.unsent';
@@ -234,6 +242,8 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   // A reminder or repeat read from the text that the person took off again.
   const [dropped, setDropped] = useState<Set<'remindAt' | 'repeat'>>(new Set());
   const [picker, setPicker] = useState<Picker>(null);
+  // Off making a list to put it on. The card steps aside for that, and comes back with it picked.
+  const [makingList, setMakingList] = useState(false);
   const [phase, setPhase] = useState<Phase>('compose');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   // While the model is still writing: the cards so far are up, and how many came that way.
@@ -294,11 +304,11 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   // keyboard. In the Android app the sheet then comes up with the keyboard (Sheet's `typing`).
   useLayoutEffect(() => {
     const el = input.current;
-    if (!open || !el) return;
+    if (!open || makingList || !el) return;
     el.focus({ preventScroll: true });
     // On from the end of what was there, not in front of it.
     el.setSelectionRange(el.value.length, el.value.length);
-  }, [open]);
+  }, [open, makingList]);
 
   useLayoutEffect(() => {
     const el = input.current;
@@ -358,21 +368,19 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
 
   // Without smart add (or when it can't help), each line becomes a task, read for its day and the rest.
   const addAsTyped = (raw: string, why?: string) => {
-    const lines = raw
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
+    const lines = pastedLines(raw);
     const titles: string[] = [];
     const ids: string[] = [];
     let reminding = false;
     for (const line of lines) {
-      const { remindAt, ...t } = readLine(line);
-      titles.push(t.title);
+      const { remindAt, title, ...t } = readLine(line);
+      const { name, full } = fitName(title, TITLE_MAX);
+      titles.push(name);
       // The parser moves a reminder that's gone by; this is for one that went by while the sheet was open.
       const at = remindAt ? localTime(remindAt.date, remindAt.minutes) : null;
       const coming = at !== null && at > new Date();
       reminding ||= coming;
-      ids.push(actions.create({ ...t, remindAt: coming ? at.toISOString() : null }).id);
+      ids.push(actions.create({ ...t, title: name, ...(full && { notes: full.slice(0, NOTES_MAX) }), remindAt: coming ? at.toISOString() : null }).id);
     }
     setAdded({ ids, typed: raw });
     setText('');
@@ -392,14 +400,12 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   // list's own add box (server/domain/lists.ts). Items have no undo there either; one added by
   // mistake is checked off.
   const addToList = (raw: string, to: Group) => {
-    const names = raw
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const outcomes = names.map((name) => {
-      const id = crypto.randomUUID();
-      const outcome = addListItem(qc, to.id, { id, name });
-      send('POST', `/lists/${to.id}/items`, { id, name }, `Add ${name}`);
+    const items = pastedLines(raw).map((line) => fitName(line, ITEM_NAME_MAX));
+    const names = items.map((i) => i.name);
+    const outcomes = items.map(({ name, full }) => {
+      const item = { id: crypto.randomUUID(), name, ...(full && { note: full.slice(0, ITEM_NOTE_MAX) }) };
+      const outcome = addListItem(qc, to.id, item);
+      send('POST', `/lists/${to.id}/items`, item, `Add ${name}`);
       return outcome;
     });
     setAdded(null);
@@ -551,7 +557,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   // The row under the text: the options, or one option's choices in their place.
   const groupChip = (
     <OptionChip on={!!group} icon={group ? <GroupIcon name={group.icon} className={icon} /> : <Folder className={icon} aria-hidden />} onClick={toggle('group')}>
-      {group?.name ?? 'Group'}
+      {group?.name ?? 'Group or list'}
     </OptionChip>
   );
   // A list's items have no day, person or time, so with a list picked only the list stays.
@@ -594,7 +600,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
         <Close className="size-5" aria-hidden />
       </button>
       {picker === 'when' && <WhenChips value={shown.plannedDate} today={today} onChange={pick('plannedDate', setPlanned)} />}
-      {picker === 'group' && <GroupChips lists groups={groups} value={shown.groupId} onChange={pick('groupId', setGroupId)} />}
+      {picker === 'group' && <GroupChips groups={groups} value={shown.groupId} onChange={pick('groupId', setGroupId)} onNewList={() => setMakingList(true)} />}
       {picker === 'for' && (
         <PersonChips
           members={members}
@@ -792,8 +798,10 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   const bodyKey = phase === 'compose' || phase === 'thinking' ? `compose-${notice ?? ''}` : phase;
   const footer = phase === 'done' ? null : phase === 'review' ? reviewFooter : composer;
   return (
+    <>
+    <GroupSheet open={open && makingList} kind="list" stay onClose={() => setMakingList(false)} onMade={(made) => pick('groupId', setGroupId)(made.id)} />
     <Sheet
-      open={open}
+      open={open && !makingList}
       onClose={onClose}
       origin={origin}
       typing
@@ -822,5 +830,6 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
         </AnimatePresence>
       </div>
     </Sheet>
+    </>
   );
 }
