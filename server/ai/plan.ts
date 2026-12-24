@@ -308,6 +308,7 @@ export async function organizeBacklog(db: Db, ai: Ai, me: Member, timezone: stri
 At most ${ORGANIZE_MAX} suggestions, the most useful first, and none at all if the tasks are already tidy. Each reason is one short sentence. ${VOICE}`,
     content,
   });
+  const isPrivate = (t: TaskDetail) => !!groups.find((g) => g.id === t.groupId)?.privateTo;
   const result: OrganizeSuggestion[] = [];
   const used = new Set<string>();
   for (const s of out.suggestions) {
@@ -321,14 +322,18 @@ At most ${ORGANIZE_MAX} suggestions, the most useful first, and none at all if t
       result.push({ kind: 'regroup', taskId: t.id, title: t.title, groupId: g.id, groupName: g.name, reason });
     } else if (s.kind === 'merge') {
       const ts = [...new Set(s.tasks)].map((r) => refs.get(r)).filter((t): t is TaskDetail => !!t && !used.has(t.id));
+      // The first is kept and the rest are archived: that would end a second one's repeat, and put a
+      // private one's notes where everyone sees them.
+      ts.sort((a, b) => Number(!!b.repeat) - Number(!!a.repeat));
       const title = s.title.trim();
-      if (ts.length < 2 || !title) continue;
+      if (ts.length < 2 || !title || ts[1]!.repeat || new Set(ts.map(isPrivate)).size > 1) continue;
       ts.forEach((t) => used.add(t.id));
       result.push({ kind: 'merge', taskIds: ts.map((t) => t.id), titles: ts.map((t) => t.title), title, reason });
     } else {
       const t = refs.get(s.task);
       const into = s.into.map((x) => x.trim()).filter(Boolean).slice(0, 6);
-      if (!t || into.length < 2 || used.has(t.id)) continue;
+      // The jobs it's split into wouldn't repeat, so one that does stays whole.
+      if (!t || into.length < 2 || used.has(t.id) || t.repeat) continue;
       used.add(t.id);
       result.push({ kind: 'split', taskId: t.id, title: t.title, into, reason });
     }
