@@ -51,6 +51,36 @@ export function useDayView(): { made: View; line: string } {
   }, [now, tag, facts]);
 }
 
+// Every moving piece wakes the screen for each frame it draws, for as long as it moves. Someone who
+// leaves the app open on this page has long stopped looking, so it settles after a while, just where
+// it is, and stirs again when they touch the screen or come back.
+const STIRS_MS = 30_000;
+
+function useStirring(moving: boolean) {
+  const [stirring, setStirring] = useState(true);
+  useEffect(() => {
+    if (!moving) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const stir = () => {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      setStirring(true);
+      timer = setTimeout(() => setStirring(false), STIRS_MS);
+    };
+    stir();
+    window.addEventListener('pointerdown', stir, { passive: true });
+    window.addEventListener('scroll', stir, { passive: true });
+    document.addEventListener('visibilitychange', stir);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', stir);
+      window.removeEventListener('scroll', stir);
+      document.removeEventListener('visibilitychange', stir);
+    };
+  }, [moving]);
+  return stirring;
+}
+
 const share = (n: number, of: number) => `${(n / of) * 100}%`;
 
 const TWINKLE_BUCKETS = [
@@ -156,6 +186,7 @@ function Piece({ bit }: { bit: Bit }) {
  */
 export function DayScene({ made, arrive = false, className = '' }: { made: View; arrive?: boolean; className?: string }) {
   const moving = useMotion().scene;
+  const stirring = useStirring(moving);
   const rootRef = useRef<HTMLDivElement>(null);
   const [onScreen, setOnScreen] = useState(true);
   const [tabVisible, setTabVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
@@ -179,7 +210,7 @@ export function DayScene({ made, arrive = false, className = '' }: { made: View;
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
   const bits = useMemo(() => batchBits(made.bits), [made.bits]);
-  const paused = !onScreen || !tabVisible;
+  const paused = !onScreen || !tabVisible || !stirring;
   const frame = `0 0 ${WIDTH} ${HEIGHT}`;
   return (
     <div
