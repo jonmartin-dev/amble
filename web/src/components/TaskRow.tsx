@@ -203,7 +203,7 @@ export function TaskRow({ task, today, meId, onMove, showDay = false, showGroup 
           <Checkbox checked={checked} onChange={toggle} label={checked ? `Mark ${task.title} not done` : `Complete ${task.title}`} />
         </div>
         <div className="min-w-0 flex-1">
-          <p className={`leading-snug transition-colors ${checked ? 'text-on-surface-variant' : ''}`}>
+          <p className={`leading-snug wrap-anywhere transition-colors ${checked ? 'text-on-surface-variant' : ''}`}>
             {/* The title is what a keyboard or a screen reader opens the task with. A tap goes on to
                 the row, which tells it from a swipe or a long press; a key or a screen reader's
                 double tap (no pointer, so detail 0) opens it here. The line through a done one is
@@ -267,7 +267,7 @@ export function TaskRow({ task, today, meId, onMove, showDay = false, showGroup 
             {fromSomeoneElse && <span className="text-primary">From {firstName(task.createdByName ?? '')}</span>}
           </div>
           {task.handedBackNote && task.assigneeId === meId && (
-            <p className="mt-1.5 rounded-xl bg-surface-high px-3 py-1.5 text-sm text-on-surface-variant">"{task.handedBackNote}"</p>
+            <p className="mt-1.5 rounded-xl bg-surface-high px-3 py-1.5 text-sm wrap-anywhere text-on-surface-variant">"{task.handedBackNote}"</p>
           )}
         </div>
       </div>
