@@ -53,7 +53,10 @@ export function daysFrom(today: string, iso: string) {
   return Math.round((parse(iso).getTime() - parse(today).getTime()) / 86_400_000);
 }
 
-/** "Today", "Tomorrow", "Thu" (or "Thursday" when long) within the week ahead, otherwise "Oct 21". */
+/**
+ * "Today", "Tomorrow", "Thu" (or "Thursday" when long) within the week ahead, otherwise "Oct 21". One
+ * in another year says which once it's far enough off to be mistaken: in December, "Dec 5, 2027".
+ */
 export function dayLabel(iso: string, today: string, long = false) {
   const diff = daysFrom(today, iso);
   if (diff === 0) return long ? 'today' : 'Today';
@@ -61,7 +64,8 @@ export function dayLabel(iso: string, today: string, long = false) {
   if (diff === -1) return long ? 'yesterday' : 'Yesterday';
   const d = parse(iso);
   if (diff > 1 && diff < 7) return format(d, { weekday: long ? 'long' : 'short' });
-  return format(d, { month: 'short', day: 'numeric' });
+  const far = Math.abs(diff) > 180 && iso.slice(0, 4) !== today.slice(0, 4);
+  return format(d, { month: 'short', day: 'numeric', ...(far && { year: 'numeric' }) });
 }
 
 export function weekdayShort(iso: string) {
