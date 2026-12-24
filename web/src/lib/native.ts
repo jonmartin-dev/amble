@@ -580,8 +580,13 @@ export function startPhone({ open, changed, resumed }: { open: (path: string) =>
       if (!stageGesture()?.end(true)) history.back();
     }),
   ];
-  // Opened from the widget or a notification: the link that opened it.
-  void App.getLaunchUrl().then((launch) => launch?.url && followLink(launch.url, open, changed));
+  // Opened from the widget or a notification: the link that opened it. Android gives the same one
+  // again after the page reloads, and by then it's been followed.
+  void App.getLaunchUrl().then((launch) => {
+    if (!launch?.url || sessionStorage.getItem(FOLLOWED_KEY) === launch.url) return;
+    sessionStorage.setItem(FOLLOWED_KEY, launch.url);
+    followLink(launch.url, open, changed);
+  });
   return () => {
     onShadeChange = null;
     for (const l of listeners) void l.then((h) => h.remove());

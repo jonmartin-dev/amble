@@ -1,6 +1,7 @@
 package dev.jonmartin.amble;
 
 import android.animation.ValueAnimator;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,6 +29,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        followLinkOnce(savedInstanceState != null);
         // The app's own plugins go in before Capacitor starts.
         registerPlugin(GoogleDrivePlugin.class);
         registerPlugin(TodayWidgetPlugin.class);
@@ -41,6 +43,16 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(TouchFeedbackPlugin.class);
         super.onCreate(savedInstanceState);
         keyboardOverPage();
+    }
+
+    /**
+     * Opened again from Recents, or put back after Android cleared it away, the app gets the intent
+     * that first started it. Its link (a reminder's task, the widget's +) was followed back then.
+     */
+    private void followLinkOnce(boolean restored) {
+        Intent intent = getIntent();
+        if (intent == null || intent.getData() == null) return;
+        if (restored || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) setIntent(new Intent(intent).setData(null));
     }
 
     /**
