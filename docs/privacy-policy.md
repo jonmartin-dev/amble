@@ -1,12 +1,12 @@
 # Amble privacy policy
 
-Last updated November 29, 2026
+Last updated December 23, 2026
 
-This covers the Amble app for Android. Amble keeps everything you put in it (tasks, lists, notes, links, photos and files) in its own storage on your phone, and nothing leaves the phone unless you turn on or use one of the things below, or your phone's own backup is on. There's no account to make, no ads and no analytics. Amble has no servers of its own, and its developer never receives your data.
+This covers the Amble app for Android. Amble keeps everything you put in it (tasks, lists, notes, links, photos and files) in its own storage on your phone, and nothing leaves the phone unless you turn on or use one of the things below. There's no account to make, no ads and no analytics. Amble has no servers of its own, and its developer never receives your data.
 
 ## Your phone's own backup
 
-If backup is on in your phone's settings, Android includes Amble's data in the backup it keeps in your own Google account, as it does for most apps, and can bring it back when you set up a new phone. That's between your phone and Google, under [Google's privacy policy](https://policies.google.com/privacy). Amble's developer never sees it. Backup is turned on and off in the phone's Settings, under Google.
+Amble leaves itself out of the backup Android keeps in your Google account and out of moving to a new phone by cable or Wi-Fi, since what it holds can include an AI key or a sign-in to your household's server. So a new phone starts empty unless you bring your things along: turn on sync, or use Save a copy in Settings, Sync and backup and restore it on the new phone.
 
 ## Sync with Google Drive
 
@@ -20,7 +20,7 @@ If your household runs an Amble server and you sync with it, the server keeps a 
 
 ## Calendars
 
-If you turn on Calendars, Amble reads the calendars on your phone that you choose, through Android's calendar permission, to work out how busy your days are and plan around them. The events from 12 weeks back to 6 months ahead stay on the phone and are read again whenever Amble opens. Only how many minutes of each day are busy goes into the household's copy, so everyone else (and any Amble server) sees that a day is busier but never what's on it. Amble only reads. It never adds or edits or deletes events. Turning Calendars off removes the events from Amble.
+If you turn on Calendars, Amble reads the calendars on your phone that you choose, through Android's calendar permission, to work out how busy your days are and plan around them. The events from 12 weeks back to 6 months ahead stay on the phone, apart from what the AI features below use if you set up a model, and are read again whenever Amble opens. Only how many minutes of each day are busy goes into the household's copy, so everyone else (and any Amble server) sees that a day is busier but never what's on it. Amble only reads. It never adds or edits or deletes events. Turning Calendars off removes the events from Amble.
 
 ## Joining a server by its code
 
@@ -54,7 +54,7 @@ Amble never sells your data or shares it with anyone besides the services above 
 
 ## Removing your data
 
-Stop syncing in Settings, then uninstall Amble or clear its storage in Android's settings to remove everything from your phone. A backup your phone made is managed in the phone's Settings, under Google. A household file in Google Drive is removed like any other file there. Amble's hidden copy goes when you disconnect Amble at myaccount.google.com/connections. Whoever runs your household's server can remove your account and its copy there.
+Stop syncing in Settings, then uninstall Amble or clear its storage in Android's settings to remove everything from your phone. A household file in Google Drive is removed like any other file there. Amble's hidden copy goes when you disconnect Amble at myaccount.google.com/connections. Whoever runs your household's server can remove your account and its copy there.
 
 ## Changes and questions
 

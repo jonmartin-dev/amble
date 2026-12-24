@@ -89,7 +89,7 @@ export function CalendarsPage() {
         </div>
         <p className="mt-2">
           {native
-            ? "Amble reads the calendars on this phone, so a day with more on it than usual has less room for tasks and suggestions steer around it. It only reads, and your events stay on this phone. Everyone else just sees that a day is busier."
+            ? "Amble reads the calendars on this phone, so a day with more on it than usual has less room for tasks and suggestions steer around it. It only reads, and your events stay on this phone. If you set up an AI model, their titles and times go to it for the morning's suggestions and planning your week. Everyone else just sees that a day is busier."
             : 'A day with more on your calendar than usual has less room for tasks. The Amble app on your phone reads your calendars and shares how busy each day is, never what the events are.'}
         </p>
       </section>
