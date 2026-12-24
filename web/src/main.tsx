@@ -35,6 +35,7 @@ import { get, useBriefing, useSession } from './lib/queries.ts';
 import { todayIso } from './lib/dates.ts';
 import { SnackbarProvider, useSnackbar } from './lib/snackbar.tsx';
 import { startSync } from './lib/sync.ts';
+import { useToday } from './lib/today.ts';
 import { applyBootTheme } from './lib/theme-boot.ts';
 import { useSyncMemberTheme } from './lib/theme-sync.ts';
 import { DeviceBlocked, PageError, StartFailed, Welcome } from './pages/Welcome.tsx';
@@ -45,6 +46,7 @@ import { onDeviceChange, OPEN_PATH, useDeviceState } from './lib/device.ts';
 import { native, QUICK_ADD, startPhone, updateTodayWidget } from './lib/native.ts';
 import { readInitialReminderArrival, setReminderArrival } from './lib/reminder-arrival.ts';
 import { startTouch } from './lib/touch.ts';
+import './lib/radio-keys.ts';
 import { Today } from './pages/Today.tsx';
 
 // Secondary pages and non-default tabs load on demand so cold start only parses the shell and Today.

@@ -31,6 +31,14 @@ export function isoDate(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** How long until the planning day turns over. */
+export function untilNextDay(now = new Date(), cutoffHour = 4) {
+  const next = planningDate(now, cutoffHour);
+  next.setDate(next.getDate() + 1);
+  next.setHours(cutoffHour, 0, 0, 0);
+  return next.getTime() - now.getTime();
+}
+
 export function todayIso() {
   return isoDate(planningDate());
 }
