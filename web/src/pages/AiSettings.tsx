@@ -456,7 +456,7 @@ export function AiSettings() {
       <SubpageHeader title="AI" />
       <p className="px-1 text-on-surface-variant">
         Smart add, size guesses, the morning's suggestions, Plan my week and Tidy up all use one fast AI model, from whichever provider you like. Without
-        one, quick add takes text as typed, the planner words things itself, and everything else works the same.
+        one, quick add still reads days and times, the planner words things itself, and everything else works the same.
       </p>
 
       <section aria-label="Model in use" className="mt-5 rounded-[2rem] bg-surface-low p-5">
