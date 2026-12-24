@@ -141,6 +141,8 @@ body {
   color: var(--md-on-surface);
   font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
+  /* A long link pasted as a task mustn't widen the page and push everything else off its edge. */
+  overflow-wrap: break-word;
 }
 
 /*
