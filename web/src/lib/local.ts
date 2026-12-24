@@ -126,14 +126,16 @@ const moveLoad = (day: DayLoad, before: Task | null, after: Task | null, person:
 
 // ---- applying ---------------------------------------------------------------------------------
 
-const VIEWS = new Set(['today', 'tasks', 'task', 'load', 'groups', 'list']);
+const TASK_CHANGES = new Set(['today', 'tasks', 'task', 'load', 'groups']);
+const LIST_CHANGES = new Set(['list', 'groups']);
 
 /**
  * Drops reads of these views that are still on their way, so an answer from before this change
- * can't paint over it. They're read again once the change reaches the server.
+ * can't paint over it. They're read again once the change is written, so it must only be ones that
+ * kind of change refreshes (viewsFor in mutations.ts): any other would be left without its answer.
  */
-function holdReads(qc: QueryClient) {
-  void qc.cancelQueries({ predicate: (q) => VIEWS.has(String(q.queryKey[0])) && q.state.fetchStatus === 'fetching' }, { revert: false, silent: true });
+function holdReads(qc: QueryClient, views: Set<string>) {
+  void qc.cancelQueries({ predicate: (q) => views.has(String(q.queryKey[0])) && q.state.fetchStatus === 'fetching' }, { revert: false, silent: true });
 }
 
 /** Swaps a task's old copy for its new one in a sorted list, adding or dropping it as it matches. */
@@ -147,7 +149,7 @@ function place(list: Task[], id: string, after: Task | null, order: (a: Task, b:
  * state those views last had (`before`, or null for a new task).
  */
 export function putTask(qc: QueryClient, before: Task | null, after: Task | null) {
-  holdReads(qc);
+  holdReads(qc, TASK_CHANGES);
   const id = (after ?? before)!.id;
   const me = meId(qc);
 
@@ -251,7 +253,7 @@ function putListCount(qc: QueryClient, groupId: string, delta: number) {
 }
 
 function editList(qc: QueryClient, groupId: string, change: (data: ListData) => ListData) {
-  holdReads(qc);
+  holdReads(qc, LIST_CHANGES);
   const data = qc.getQueryData<ListData>(['list', groupId]);
   if (!data) return;
   const next = change(data);
