@@ -3,8 +3,10 @@
 // its own.
 import { and, asc, eq, gt, inArray, isNull, lte, or } from 'drizzle-orm';
 import type { Db } from '../db/index.ts';
-import { attachments, groups, listItems, members, reminders, subtasks, taskLinks, tasks, type Member, type Task } from '../db/schema.ts';
+import { attachments, groups, listItems, members, reminders, series, subtasks, taskLinks, tasks, type Member, type Task } from '../db/schema.ts';
 import { DomainError } from './household.ts';
+import { currentDate } from './repeat.ts';
+import { daysBetween } from '../lib/dates.ts';
 import { reminderId } from '../lib/ids.ts';
 
 export interface ReminderView {
@@ -42,10 +44,27 @@ export function setReminder(db: Db, member: Member, taskId: string, at: Date | n
   const now = Date.now();
   if (!late && at.getTime() < now - GRACE_MS) throw new DomainError('That time has already passed. Pick a later one.');
   if (at.getTime() > now + MAX_AHEAD_MS) throw new DomainError('A reminder can be at most two years ahead.');
+  const usualAt = usualTime(db, member, taskId, at);
   db.insert(reminders)
-    .values({ id: reminderId(taskId, member.id), taskId, memberId: member.id, fireAt: at })
-    .onConflictDoUpdate({ target: [reminders.taskId, reminders.memberId], set: { fireAt: at, sentAt: null, outcome: null } })
+    .values({ id: reminderId(taskId, member.id), taskId, memberId: member.id, fireAt: at, usualAt })
+    .onConflictDoUpdate({ target: [reminders.taskId, reminders.memberId], set: { fireAt: at, usualAt, sentAt: null, outcome: null } })
     .run();
+}
+
+/**
+ * What a new time on a repeating task's reminder means for the ones after it. Picked once this one
+ * has gone out, it's a snooze, and they keep the time they had. Otherwise it's the time from now
+ * on, counted from the day the task would be on if nobody had moved it.
+ */
+function usualTime(db: Db, member: Member, taskId: string, at: Date): Date | null {
+  const row = db.select({ task: tasks, rule: series.rule }).from(tasks).innerJoin(series, eq(tasks.seriesId, series.id)).where(eq(tasks.id, taskId)).get();
+  if (!row) return null;
+  const had = db.select().from(reminders).where(and(eq(reminders.taskId, taskId), eq(reminders.memberId, member.id))).get();
+  const usual = had && (had.usualAt ?? had.fireAt);
+  if (usual && usual.getTime() <= Date.now()) return usual;
+  const on = currentDate(row.task, row.rule);
+  const { seriesDate } = row.task;
+  return on && seriesDate && on !== seriesDate ? laterBy(at, daysBetween(on, seriesDate), member.timezone) : null;
 }
 
 /**
@@ -65,7 +84,7 @@ export function snoozeReminder(db: Db, member: Member, id: string, target: numbe
   if (!late && fireAt.getTime() < now - GRACE_MS) throw new DomainError('That time has already passed. Pick a later one.');
   if (fireAt.getTime() > now + MAX_AHEAD_MS) throw new DomainError('A reminder can be at most two years ahead.');
   db.update(reminders)
-    .set({ fireAt, sentAt: null, outcome: null })
+    .set({ fireAt, usualAt: row.usualAt ?? row.fireAt, sentAt: null, outcome: null })
     .where(eq(reminders.id, id))
     .run();
   return row.taskId;
@@ -271,26 +290,29 @@ function withZones(db: Db, taskId: string) {
 }
 
 /**
+ * A reminder's time once its repeating task is some days on, whatever it was snoozed to. One already
+ * past stays quiet this time, but it's kept, so the one after still has it.
+ */
+function onBy({ reminder, timezone }: ReturnType<typeof withZones>[number], days: number) {
+  const fireAt = laterBy(reminder.usualAt ?? reminder.fireAt, days, timezone);
+  const past = fireAt.getTime() <= Date.now();
+  return { fireAt, usualAt: null, sentAt: past ? new Date() : null, outcome: past ? ('skipped' as const) : null };
+}
+
+/**
  * A repeating task's next one gets the reminders the last one had, as many days on as the task
  * moved: "the evening before bin day" stays the evening before.
  */
 export function carryReminders(db: Db, fromTaskId: string, toTaskId: string, days: number) {
-  const now = Date.now();
-  for (const { reminder, timezone } of withZones(db, fromTaskId)) {
-    const at = laterBy(reminder.fireAt, days, timezone);
-    if (at.getTime() <= now) continue;
-    db.insert(reminders).values({ id: reminderId(toTaskId, reminder.memberId), taskId: toTaskId, memberId: reminder.memberId, fireAt: at }).onConflictDoNothing().run();
+  for (const row of withZones(db, fromTaskId)) {
+    const { memberId } = row.reminder;
+    db.insert(reminders).values({ id: reminderId(toTaskId, memberId), taskId: toTaskId, memberId, ...onBy(row, days) }).onConflictDoNothing().run();
   }
 }
 
-/** Skipping a repeating task moves its reminders with it, ready to go out again. */
+/** Skipping or pausing a repeating task moves its reminders with it, ready to go out again. */
 export function shiftReminders(db: Db, taskId: string, days: number) {
-  const now = Date.now();
-  for (const { reminder, timezone } of withZones(db, taskId)) {
-    const at = laterBy(reminder.fireAt, days, timezone);
-    if (at.getTime() <= now) continue;
-    db.update(reminders).set({ fireAt: at, sentAt: null, outcome: null }).where(eq(reminders.id, reminder.id)).run();
-  }
+  for (const row of withZones(db, taskId)) db.update(reminders).set(onBy(row, days)).where(eq(reminders.id, row.reminder.id)).run();
 }
 
 /**
