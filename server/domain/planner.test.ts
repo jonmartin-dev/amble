@@ -7,7 +7,7 @@ import { openDatabase, type Db } from '../db/index.ts';
 import { dayRecords, members, serverSettings, sessions, type Member } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import { addDays, planningDate } from '../lib/dates.ts';
-import { resolveGroup, type Actor } from './household.ts';
+import { createGroup, resolveGroup, type Actor } from './household.ts';
 import { dismissSuggestion, findGaps, getBriefing, markBriefingSeen, planWeek, score, setOutlook, suggestForDay } from './planner.ts';
 import { assignTask, completeTasks, createTasks, getTask, listTasks, moveTasks, updateTask } from './tasks.ts';
 
@@ -337,6 +337,39 @@ describe('organizing the backlog', () => {
     ]);
     expect(getTask(db, jon, combo!.id).status).toBe('archived');
     expect(listTasks(db, jon).map((t) => t.title).sort()).toEqual(['Buy stamps', 'Call the dentist', 'Clean the garage', 'Fix the bike']);
+  });
+});
+
+describe('organizing around repeats and private groups', () => {
+  it("never ends a repeat, or puts a private task's notes in a shared one", async () => {
+    const mine = createGroup(db, asJon, { name: 'Surprises', kind: 'tasks', private: true });
+    const weekly = { mode: 'schedule' as const, every: 1, unit: 'week' as const };
+    const [once, , , , secret] = createTasks(db, asJon, [
+      { title: 'Water ferns' },
+      { title: 'Water the ferns', repeat: weekly },
+      { title: 'Vacuum', repeat: weekly },
+      { title: 'Vacuum and dust', repeat: weekly },
+      { title: 'Buy cake', groupId: mine.id, notes: 'For Alex' },
+      { title: 'Get a cake' },
+    ]);
+    const ai = fakeAi(({ content }) => {
+      const ref = (title: string) => content.split('\n').find((l) => l.includes(title))!.split(' ')[0]!;
+      return {
+        suggestions: [
+          { kind: 'merge', tasks: [ref('Vacuum'), ref('Vacuum and dust')], title: 'Vacuum', reason: 'Twice.' },
+          { kind: 'merge', tasks: [ref('Buy cake'), ref('Get a cake')], title: 'Get a cake', reason: 'Twice.' },
+          { kind: 'split', task: ref('Vacuum and dust'), into: ['Vacuum', 'Dust'], reason: 'Two jobs.' },
+          { kind: 'merge', tasks: [ref('Water ferns'), ref('Water the ferns')], title: 'Water the ferns', reason: 'Twice.' },
+        ],
+      };
+    });
+    const found = await organizeBacklog(db, ai, jon, 'America/Chicago');
+    expect(found.map((s) => [s.kind, s.kind === 'merge' && s.title])).toEqual([['merge', 'Water the ferns']]);
+    applyOrganize(db, asJon, found[0]!);
+    // The one that repeats is the one kept.
+    expect(getTask(db, jon, once!.id).status).toBe('archived');
+    expect(listTasks(db, jon, { query: 'ferns' })).toMatchObject([{ title: 'Water the ferns', repeat: { unit: 'week' } }]);
+    expect(getTask(db, jon, secret!.id).status).toBe('open');
   });
 });
 
