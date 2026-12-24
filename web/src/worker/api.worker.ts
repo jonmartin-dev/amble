@@ -86,7 +86,7 @@ async function openDb(sqlite3: Sqlite3Static) {
 }
 
 async function start() {
-  const { basePath, userAgent, native = false } = await initialized;
+  const { basePath, userAgent } = await initialized;
   // The server's dates run on Temporal, which Safari doesn't have yet.
   if (!('Temporal' in globalThis)) await import('temporal-polyfill/global');
   await holdLock();
@@ -135,8 +135,9 @@ async function start() {
     }
   };
   stopJobs = startJobs([
-    // On native Android, AlarmManager + ReminderCheck handle reminders without a 60s worker poll.
-    ...(!native ? [{ name: 'reminders', run: timed(() => reminders.run()) }] : []),
+    // The Android app's alarms show most reminders themselves; this catches one they missed, and
+    // notes which have gone out (showOnPhone in lib/native.ts never shows one twice).
+    { name: 'reminders', run: timed(() => reminders.run()) },
     { name: 'estimates', run: timed(async () => changed(await estimator.run())) },
     { name: 'briefings', run: timed(async () => changed(await briefings.run())) },
     {

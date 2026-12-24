@@ -16,6 +16,8 @@ import org.json.JSONObject;
 public class ReminderAlarm extends BroadcastReceiver {
 
     private static final long KEEP_MS = 7L * 24 * 60 * 60 * 1000;
+    /** How late a reminder is still worth showing: STALE_MS in server/notify/reminders.ts. */
+    static final long LATE_MS = 6L * 60 * 60 * 1000;
 
     /** The id the app's own notification for a reminder has (ReminderNotification.notificationId). */
     static int notificationId(String reminderId) {
@@ -51,18 +53,37 @@ public class ReminderAlarm extends BroadcastReceiver {
                 } catch (JSONException ignored) {}
             }
             long at = reminder.optLong("at", -1);
-            JSONObject shown = ReminderCheck.read(prefs, ReminderCheck.SHOWN);
-            if (ReminderCheck.read(prefs, ReminderCheck.HANDED).optLong(reminderId, -1) == at || shown.optLong(reminderId, -1) == at) return;
-            if (!ReminderNotification.show(context, reminder, false)) return;
-            recordShown(prefs, shown, reminderId, at);
-            return;
+            if (ReminderCheck.read(prefs, ReminderCheck.HANDED).optLong(reminderId, -1) == at) return;
+            if (ReminderCheck.read(prefs, ReminderCheck.DROPPED).optLong(reminderId, -1) == at) return;
         }
+        showOnce(context, reminder);
+    }
 
-        long at = reminder.optLong("at", System.currentTimeMillis());
+    /**
+     * Shows a reminder, unless this phone has already shown it for that time: its alarm, the
+     * background check and the app can each come to it. Returns whether it has been shown.
+     */
+    static synchronized boolean showOnce(Context context, JSONObject reminder) {
+        String id = reminder.optString("id", "");
+        long at = reminder.optLong("at", -1);
+        SharedPreferences prefs = ReminderCheck.prefs(context);
         JSONObject shown = ReminderCheck.read(prefs, ReminderCheck.SHOWN);
-        if (shown.optLong(reminderId, -1) == at) return;
-        if (!ReminderNotification.show(context, reminder, false)) return;
-        recordShown(prefs, shown, reminderId, at);
+        if (shown.optLong(id, -1) == at) return true;
+        if (!ReminderNotification.show(context, reminder, false)) return false;
+        recordShown(prefs, shown, id, at);
+        return true;
+    }
+
+    /**
+     * Shows a reminder that came due while the phone couldn't: it was off, still locked after a
+     * restart, or only now heard of it. Hours later the moment has gone, as it has for the app.
+     */
+    static void showMissed(Context context, JSONObject reminder) {
+        long at = reminder.optLong("at", -1);
+        long now = System.currentTimeMillis();
+        if (at > now || at < now - LATE_MS) return;
+        if (ReminderNotification.hasPendingDone(context, reminder.optString("id", ""))) return;
+        showOnce(context, reminder);
     }
 
     private static void recordShown(SharedPreferences prefs, JSONObject shown, String reminderId, long at) {

@@ -69,7 +69,6 @@ interface ReminderCheckPlugin {
   start(options: { fileId?: string; email?: string | null; server?: string; token?: string; memberId: string }): Promise<void>;
   stop(): Promise<void>;
   handOver(options: { reminders: Record<string, number> }): Promise<void>;
-  shown(): Promise<{ reminders: Record<string, number> }>;
 }
 const ReminderCheck = registerPlugin<ReminderCheckPlugin>('ReminderCheck');
 
@@ -365,8 +364,8 @@ export async function cancelPhoneReminders() {
 }
 
 /**
- * The app's own reminder check found one due: the phone showed it already if it was handed over
- * for that time, or shows it now (one set for right now, or the sample test notification).
+ * The app's own reminder check found one due: the phone shows it now, unless it already has for that
+ * time (ReminderAlarm.showOnce). Also the sample test notification.
  */
 export async function showOnPhone(message: {
   title: string;
@@ -378,15 +377,6 @@ export async function showOnPhone(message: {
   if ((await phoneNotifyPermission()) !== 'granted') return false;
   const isTest = message.data?.kind === 'test' || message.tag === 'amble-test';
   const id = message.rich?.id ?? message.data?.reminderId ?? message.tag;
-  if (!isTest) {
-    const at = id ? handed()[id] : undefined;
-    if (at != null && at <= Date.now()) return true;
-    // Or the background check showed it, for that time, while the app was closed.
-    if (id && message.data?.at != null) {
-      const { reminders } = await ReminderCheck.shown().catch(() => ({ reminders: {} as Record<string, number> }));
-      if (reminders[id] === message.data.at) return true;
-    }
-  }
   const reminder: RichReminder = message.rich ?? {
     id: id ?? crypto.randomUUID(),
     taskId: message.data?.taskId ?? '',

@@ -535,7 +535,10 @@ public final class ReminderNotification {
         if (openTimes != null) cleanupDelivered(context, openTimes);
     }
 
-    /** Arms AlarmManager for every future reminder in SCHEDULED (safe on boot, update, or snooze). */
+    /**
+     * Arms AlarmManager for every future reminder in SCHEDULED (safe on boot, update, or snooze), and
+     * shows any that came due in the last few hours with nothing to show it.
+     */
     static void armAll(Context context) {
         SharedPreferences prefs = ReminderCheck.prefs(context);
         JSONObject scheduled = ReminderCheck.read(prefs, SCHEDULED);
@@ -551,6 +554,7 @@ public final class ReminderNotification {
             PendingIntent pi = appAlarmIntent(context, id);
             if (at <= now || hasPendingDone(context, id)) {
                 alarms.cancel(pi);
+                ReminderAlarm.showMissed(context, r);
             } else if (exact) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
             } else {
@@ -578,6 +582,22 @@ public final class ReminderNotification {
             alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
         } else {
             alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+        }
+    }
+
+    /**
+     * Takes back the app's own alarm for a reminder the household has since moved, cleared or
+     * finished on another device. Only one the household had for that very time (`before`): one it
+     * never had hasn't synced yet, and one snoozed here has a time of its own.
+     */
+    static void dropChanged(Context context, JSONObject before, JSONObject open) {
+        JSONObject scheduled = ReminderCheck.read(ReminderCheck.prefs(context), SCHEDULED);
+        long now = System.currentTimeMillis();
+        for (Iterator<String> ids = scheduled.keys(); ids.hasNext(); ) {
+            String id = ids.next();
+            JSONObject r = scheduled.optJSONObject(id);
+            long at = r != null ? r.optLong("at", 0) : 0;
+            if (at > now && before.optLong(id, -1) == at && open.optLong(id, -1) != at) cancelOneAlarm(context, id);
         }
     }
 

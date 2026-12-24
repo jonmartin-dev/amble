@@ -73,8 +73,14 @@ public class ReminderCheck extends Worker {
     static final String HANDED = "handed";
     /** { reminder id: { at, taskId, title, body } } this check found, as JSON; alarms are set from it. */
     static final String FOUND = "found";
-    /** { reminder id: time } shown from this check's alarms, as JSON. */
+    /** { reminder id: time } this phone has shown, as JSON, so nothing shows twice for the same time. */
     static final String SHOWN = "shown";
+    /** { reminder id: time } the app scheduled once and has since finished, moved or cleared, as JSON. */
+    static final String DROPPED = "dropped";
+    /** { reminder id: time } open in the household when this check last read it, as JSON. */
+    static final String SEEN = "seen";
+    /** When checking this household began: reminders from before then went off, or didn't, somewhere else. */
+    static final String SINCE = "since";
 
     private static final String TAG = "AmbleReminderCheck";
     private static final String WORK = "reminder-check";
@@ -124,6 +130,9 @@ public class ReminderCheck extends Worker {
             .remove(MD5)
             .remove(REMINDERS_ETAG)
             .remove(HANDED)
+            .remove(DROPPED)
+            .remove(SEEN)
+            .remove(SINCE)
             .remove(SERVER_TOKEN)
             .remove(SERVER)
             .remove(FILE_ID)
@@ -149,7 +158,7 @@ public class ReminderCheck extends Worker {
                 if (light != null) {
                     if (light.changed) {
                         found = light.coming;
-                        ReminderNotification.cleanupDelivered(context, light.open);
+                        settle(context, prefs, light.open);
                         Log.i(TAG, "Read reminders from server: " + found.length() + " coming");
                     }
                 } else {
@@ -157,7 +166,7 @@ public class ReminderCheck extends Worker {
                     JSONObject state = fromServer(server, token, prefs);
                     if (state != null) {
                         found = coming(state, memberId);
-                        ReminderNotification.cleanupDelivered(context, openTimes(state, memberId));
+                        settle(context, prefs, openTimes(state, memberId));
                         Log.i(TAG, "Read the household from its server: " + found.length() + " coming reminders");
                     }
                 }
@@ -172,7 +181,7 @@ public class ReminderCheck extends Worker {
                 if (md5.isEmpty() || !md5.equals(prefs.getString(MD5, null))) {
                     JSONObject state = new JSONObject(getText(context, token, DRIVE + Uri.encode(fileId) + "?alt=media", true));
                     found = coming(state, memberId);
-                    ReminderNotification.cleanupDelivered(context, openTimes(state, memberId));
+                    settle(context, prefs, openTimes(state, memberId));
                     prefs.edit().putString(MD5, md5).apply();
                     Log.i(TAG, "Read the household: " + found.length() + " coming reminders");
                 }
@@ -193,6 +202,13 @@ public class ReminderCheck extends Worker {
         if (email != null) request.setAccount(new Account(email, "com.google"));
         AuthorizationResult result = Tasks.await(Identity.getAuthorizationClient(context).authorize(request.build()), 30, TimeUnit.SECONDS);
         return result.hasResolution() ? null : result.getAccessToken();
+    }
+
+    /** The household as it is now: what's shown or set here for a reminder changed elsewhere goes. */
+    private static void settle(Context context, SharedPreferences prefs, JSONObject open) {
+        ReminderNotification.dropChanged(context, read(prefs, SEEN), open);
+        ReminderNotification.cleanupDelivered(context, open);
+        prefs.edit().putString(SEEN, open.toString()).apply();
     }
 
     private static final class ServerReminders {
@@ -311,6 +327,7 @@ public class ReminderCheck extends Worker {
 
     /**
      * This person's coming reminders on open tasks in a household's state (server/sync/state.ts),
+     * and those due in the last few hours, in case this is the first the phone hears of them,
      * soonest first, with full rich context matching server/notify/reminders.ts.
      */
     static JSONObject coming(JSONObject state, String memberId) throws JSONException {
@@ -327,7 +344,7 @@ public class ReminderCheck extends Worker {
         List<JSONObject> mine = new ArrayList<>();
         for (JSONObject r : rows(tables.optJSONObject("reminders")).values()) {
             JSONObject task = tasks.get(r.optString("task_id"));
-            if (!memberId.equals(r.optString("member_id")) || r.optLong("fire_at") <= now) continue;
+            if (!memberId.equals(r.optString("member_id")) || r.optLong("fire_at") <= now - ReminderAlarm.LATE_MS) continue;
             if (task == null || !"open".equals(task.optString("status"))) continue;
             String groupId = text(task, "group_id");
             JSONObject group = groupId != null ? groups.get(groupId) : null;
@@ -544,11 +561,13 @@ public class ReminderCheck extends Worker {
 
     /**
      * Sets an alarm for each reminder found that the app hasn't scheduled and that hasn't shown,
-     * and takes back the ones no longer wanted.
+     * shows one that came due since the last check, and takes back the ones no longer wanted.
      */
     static void arm(Context context, SharedPreferences prefs, JSONObject found) {
         JSONObject handed = read(prefs, HANDED);
         JSONObject shown = read(prefs, SHOWN);
+        JSONObject dropped = read(prefs, DROPPED);
+        long since = prefs.getLong(SINCE, System.currentTimeMillis());
         JSONObject before = read(prefs, FOUND);
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
         for (Iterator<String> ids = before.keys(); ids.hasNext(); ) {
@@ -563,8 +582,11 @@ public class ReminderCheck extends Worker {
             if (reminder == null) continue;
             long at = reminder.optLong("at");
             PendingIntent intent = alarm(context, id, reminder);
-            if (at <= now || handed.optLong(id, -1) == at || shown.optLong(id, -1) == at || ReminderNotification.hasPendingDone(context, id)) {
+            if (handed.optLong(id, -1) == at || shown.optLong(id, -1) == at || dropped.optLong(id, -1) == at || ReminderNotification.hasPendingDone(context, id)) {
                 alarms.cancel(intent);
+            } else if (at <= now) {
+                alarms.cancel(intent);
+                if (at > since) ReminderAlarm.showMissed(context, reminder);
             } else if (exact) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent);
             } else {

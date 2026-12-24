@@ -1,7 +1,7 @@
 // Reminders: one notification about a task, at a time someone chose. They're personal: only the
 // person who set one sees it on the task or gets the notification. Nothing in Amble sets one on
 // its own.
-import { and, asc, eq, inArray, isNull, lte, or } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, or } from 'drizzle-orm';
 import type { Db } from '../db/index.ts';
 import { attachments, groups, listItems, members, reminders, subtasks, taskLinks, tasks, type Member, type Task } from '../db/schema.ts';
 import { DomainError } from './household.ts';
@@ -181,8 +181,11 @@ export function reminderContextFor(db: Db, viewerId: string, rows: Task[]): Map<
   return out;
 }
 
-/** A person's reminders still to come, soonest first, on tasks that are still open. */
-export function upcomingReminders(db: Db, member: Member) {
+/**
+ * A person's reminders still to come, soonest first, on tasks that are still open. With `since`,
+ * every one from then on, whether or not it has gone out here.
+ */
+export function upcomingReminders(db: Db, member: Member, since?: Date) {
   const rows = db
     .select({ id: reminders.id, at: reminders.fireAt, task: tasks })
     .from(reminders)
@@ -191,7 +194,7 @@ export function upcomingReminders(db: Db, member: Member) {
     .where(
       and(
         eq(reminders.memberId, member.id),
-        isNull(reminders.sentAt),
+        since ? gt(reminders.fireAt, since) : isNull(reminders.sentAt),
         eq(tasks.status, 'open'),
         or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, member.id)),
       ),

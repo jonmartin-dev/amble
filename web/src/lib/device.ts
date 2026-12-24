@@ -150,7 +150,7 @@ function startWorker() {
     failure = e.message || 'The worker stopped.';
     set('failed');
   });
-  send({ type: 'init', basePath, userAgent: navigator.userAgent, native: Capacitor.isNativePlatform() });
+  send({ type: 'init', basePath, userAgent: navigator.userAgent });
 }
 
 /** Another tab wants the database: let it go. */
