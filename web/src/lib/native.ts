@@ -18,6 +18,7 @@ import { motionChoices } from './motion-settings.ts';
 import { setReminderArrival } from './reminder-arrival.ts';
 import { acceptServerReturn } from './server-sync.ts';
 import type { PhoneColors } from './theme-boot.ts';
+import { takeShadeActions, type ShadeAction } from './shade.ts';
 
 /** Running inside the Android app. */
 export const native = Capacitor.isNativePlatform();
@@ -32,16 +33,8 @@ const MAX_PHOTO_BYTES = 768 * 1024;
 // doesn't need showing again when the app catches up.
 const HANDED_KEY = 'almanac-phone-reminders';
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
-
-interface NativeReminderAction {
-  id: string;
-  op: 'done' | 'reopen' | 'snooze';
-  taskId: string;
-  reminderId: string;
-  fireAt?: number;
-  prevAt?: number;
-  at: number;
-}
+// The link that opened the app, once it's been followed.
+const FOLLOWED_KEY = 'amble.followed';
 
 interface RemindersPlugin {
   checkPermissions(): Promise<{ display: 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' }>;
@@ -60,7 +53,7 @@ interface RemindersPlugin {
   cancelAll(): Promise<void>;
   cachePhoto(options: { fileId: string; data: string }): Promise<void>;
   prunePhotos(options: { keep: string[] }): Promise<void>;
-  drainActions(): Promise<{ actions: NativeReminderAction[] }>;
+  drainActions(): Promise<{ actions: ShadeAction[] }>;
   addListener(event: 'action', listener: () => void): Promise<{ remove(): Promise<void> }>;
 }
 const Reminders = registerPlugin<RemindersPlugin>('Reminders');
@@ -262,26 +255,7 @@ export function drainPhoneActions(): Promise<boolean> {
   draining = (async () => {
     try {
       const { actions } = await Reminders.drainActions();
-      if (!actions?.length) return false;
-      for (const a of actions) {
-        const age = String(Math.max(0, Date.now() - (a.at || Date.now())));
-        const headers = { 'Amble-Age': age };
-        if (a.op === 'done' && a.taskId) {
-          await api(`/tasks/${a.taskId}/complete`, { method: 'POST', headers, body: JSON.stringify({ done: true }) }).catch(() => {});
-        } else if (a.op === 'reopen' && a.taskId) {
-          await api(`/tasks/${a.taskId}/complete`, { method: 'POST', headers, body: JSON.stringify({ done: false }) }).catch(() => {});
-        } else if (a.op === 'snooze' && a.fireAt) {
-          const atIso = new Date(a.fireAt).toISOString();
-          const ok = a.reminderId
-            ? await api(`/reminders/${a.reminderId}/snooze`, { method: 'POST', headers, body: JSON.stringify({ at: atIso }) })
-                .then(() => true)
-                .catch(() => false)
-            : false;
-          if (!ok && a.taskId) {
-            await api(`/tasks/${a.taskId}`, { method: 'PATCH', headers, body: JSON.stringify({ remindAt: atIso }) }).catch(() => {});
-          }
-        }
-      }
+      if (!(await takeShadeActions(actions ?? [], api))) return false;
       onShadeChange?.();
       return true;
     } catch {
