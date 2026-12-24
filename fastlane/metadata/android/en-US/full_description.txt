@@ -20,7 +20,7 @@ The rest of Amble:
 • Your day is split into morning, afternoon and evening with a meter for how full it is.
 • Each morning shows how much is on your calendar, what someone handed you and a few backlog tasks worth pulling in. Nothing changes until you tap Add.
 • Type "call mom tomorrow evening, out of milk and eggs" into quick add and smart add turns it into tasks and list items for you to check before anything is saved. It's optional and works with your own key for Claude, OpenAI, Gemini, GLM or anything on OpenRouter, a model on your own computer through Ollama or LM Studio or your household server's model.
-• Busy days get less room. Amble reads the phone calendars you pick and never changes them. The events stay on your phone and your household only sees how many minutes of each day are busy.
+• Busy days get less room. Amble reads the phone calendars you pick and never changes them. The events stay on your phone (if you set up an AI model, their titles and times go to it for suggestions) and your household only sees how many minutes of each day are busy.
 • A task due later shows the day with the most room before it, and Plan my week lays out the next 7 days around your calendar.
 • Tasks can repeat on a schedule (every Sunday, the 2nd Thursday, only in some months) or a set time after the last one was done.
 • Reminders come only when you ask for one. They show at their time even with Amble closed and have Done and Snooze on them.
