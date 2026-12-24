@@ -11,6 +11,7 @@ import android.os.Build;
 import android.text.TextUtils;
 import android.util.Log;
 import androidx.annotation.NonNull;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.NetworkType;
@@ -150,6 +151,8 @@ public class ReminderCheck extends Worker {
         String server = prefs.getString(SERVER, null);
         String memberId = prefs.getString(MEMBER_ID, null);
         if (!prefs.getBoolean(ON, false) || (fileId == null && server == null) || memberId == null) return Result.success();
+        // Turned off in Android's settings: nothing it finds could show, until Amble opens and sees they're back.
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return Result.success();
         JSONObject found = read(prefs, FOUND);
         try {
             if (server != null) {
