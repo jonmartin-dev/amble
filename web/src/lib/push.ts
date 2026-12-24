@@ -68,20 +68,21 @@ export async function allowReminders(): Promise<PushState> {
   return state === 'off' ? enablePush() : state;
 }
 
-const DECLINED = 'amble.remindersDeclined';
+// What Today offered once about reminders on this device: showing them at all, and to the minute.
+const DECLINED = { show: 'amble.remindersDeclined', exact: 'amble.exactDeclined' };
 
-/** Whether someone said this device needn't show reminders, so Today doesn't offer it again. */
-export function remindersDeclined() {
+/** Whether someone turned it down, so Today doesn't offer it again. */
+export function remindersDeclined(what: keyof typeof DECLINED) {
   try {
-    return localStorage.getItem(DECLINED) != null;
+    return localStorage.getItem(DECLINED[what]) != null;
   } catch {
     return true;
   }
 }
 
-export function declineReminders() {
+export function declineReminders(what: keyof typeof DECLINED) {
   try {
-    localStorage.setItem(DECLINED, '1');
+    localStorage.setItem(DECLINED[what], '1');
   } catch {
     // Nowhere to keep it, and then it isn't offered either.
   }
@@ -89,7 +90,7 @@ export function declineReminders() {
 
 /** Stops reminders on this device. */
 export async function disablePush() {
-  declineReminders();
+  declineReminders('show');
   const sub = await currentSubscription();
   if (!sub) return;
   await api('/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
@@ -104,9 +105,9 @@ export async function disablePush() {
  */
 export async function syncPhoneReminders() {
   if (!native || !(await currentSubscription())) return;
-  await schedulePhoneReminders();
   // Turned off in Android's settings since: nothing can show, so there's nothing to look for either.
   if ((await phoneNotifyPermission()) !== 'granted') return stopCheckingInBackground();
+  await schedulePhoneReminders();
   await checkInBackground();
 }
 

@@ -2,7 +2,7 @@
 
 The Android app is the web app inside [Capacitor](https://capacitorjs.com): Amble's API runs in a worker in the app, on SQLite kept on the phone, with nothing to sign up for. It's headed for the Play Store ([releasing](#releasing-on-google-play)); until then, build it yourself ([below](#building-it)). What the app adds over the same app in a browser:
 
-- **Reminders with the app closed.** The app hands Android each coming reminder, and the phone shows it at its time with Done and Snooze on it. Android can hold a reminder back a few minutes while the phone is idle unless Amble is allowed "Alarms and reminders"; Settings, Notifications offers that.
+- **Reminders with the app closed.** The app hands Android each coming reminder, and the phone shows it at its time with Done and Snooze on it. Android can hold a reminder back by up to an hour unless Amble is allowed "Alarms and reminders". Today offers that when a reminder is coming up, and so does Settings, Notifications.
 - **Reminders set elsewhere, with the app closed.** While the household syncs, through Drive or your own server, the phone reads the household about every 15 minutes in the background and sets alarms for your coming reminders it didn't have yet, such as one Claude set through the server. A reminder set elsewhere for the next few minutes can be late; one set on the phone never is. No push service is involved.
 - **Your calendars.** Settings, Calendars asks Android once for permission to read the phone's calendars, and you pick which count (your own account's are on to start with). A day with more on it than usual has less room for tasks. The events stay on the phone; the household's copy only gets how many minutes of each day are busy. Amble reads them again whenever it opens, and never changes them.
 - **Your own server, on plain http.** On the home network or through Tailscale, the app can sync with a server that has no certificate, which a browser on an https page can't.
@@ -73,5 +73,5 @@ A new personal Play developer account has to run a closed test with at least 12 
 ## When something goes wrong
 
 - **"Google didn't sign you in (10: …)":** Google doesn't recognize the app: the package name or the SHA-1 on the Android client doesn't match the build, or the client is new (it can take a few minutes).
-- **Reminders arrive a few minutes late:** Android is batching them while the phone is idle. Allow "Alarms and reminders" for Amble from Settings, Notifications, On the minute.
+- **Reminders arrive late:** Android is holding them back, by up to an hour. Allow "Alarms and reminders" for Amble from Settings, Notifications, On the minute.
 - **No reminders at all:** check that notifications for Amble are on in Android's settings, and that Settings, Notifications in Amble says reminders come to this device. Clearing the app's data removes the reminders it handed to Android until it's opened again.

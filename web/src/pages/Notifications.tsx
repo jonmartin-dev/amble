@@ -1,13 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import Alarm from '~icons/material-symbols/alarm-outline-rounded';
 import Bell from '~icons/material-symbols/notifications-active-outline-rounded';
 import Phone from '~icons/material-symbols/phone-android-outline-rounded';
 import { pushHint } from '../components/ReminderSheet.tsx';
 import { ListGroup, SectionTitle, segment, SubpageHeader, Switch } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
-import { allowExactReminders, exactReminders, native } from '../lib/native.ts';
+import { allowExactReminders, native, useExactReminders } from '../lib/native.ts';
 import { reminderLabel } from '../lib/dates.ts';
 import { disablePush, enablePush, usePushState, type PushState } from '../lib/push.ts';
 import { useReminders } from '../lib/queries.ts';
@@ -37,15 +37,7 @@ export function Notifications() {
   const push = usePushState();
   const { data: upcoming } = useReminders();
   const [busy, setBusy] = useState(false);
-  // In the Android app: whether reminders can show on the minute, checked again on coming back from Android's settings.
-  const [exact, setExact] = useState<boolean | null>(null);
-  const checkExact = useCallback(() => (native ? void exactReminders().then(setExact, () => setExact(null)) : undefined), []);
-  useEffect(() => {
-    checkExact();
-    const onVisible = () => document.visibilityState === 'visible' && checkExact();
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [checkExact]);
+  const [exact, checkExact] = useExactReminders();
 
   const toggle = async (on: boolean) => {
     setBusy(true);
@@ -118,7 +110,7 @@ export function Notifications() {
               {
                 icon: <Alarm className="size-6" />,
                 title: 'On the minute',
-                subtitle: 'Android can hold reminders back a few minutes while the phone is idle. Allow Alarms and reminders for Amble to have them on time.',
+                subtitle: 'Android can show reminders up to an hour late. Allow Alarms and reminders for Amble to have them on time.',
                 trailing: (
                   <button type="button" onClick={() => void allowExactReminders().then(checkExact)} className="rounded-full bg-secondary-container px-4 py-2 text-sm font-medium text-on-secondary-container">
                     Allow
