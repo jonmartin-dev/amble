@@ -68,7 +68,7 @@ const Item = z.discriminatedUnion('kind', [
     kind: z.literal('update_task'),
     task: z.string().describe('An open task ref like t3'),
     title: z.string().describe('"" to keep'),
-    notes: z.string().describe('"" to keep'),
+    notes: z.string().describe('Only what to add after its notes; "" for nothing'),
     group: z.string().describe('A group ref, "none" to clear, "" to keep'),
     for: z.string().describe('A person ref or "anyone"; "" to keep'),
     planned: z.string().describe('YYYY-MM-DD, "none" to put it back in the backlog, "" to keep'),
