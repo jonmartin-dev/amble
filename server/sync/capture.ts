@@ -66,12 +66,12 @@ export function startCapture(db: Db) {
   });
 }
 
-/** Stops recording and forgets what was recorded, for turning sync off. */
+/** Stops recording and forgets what was recorded, for syncing somewhere else from now on. */
 export function stopCapture(db: Db) {
   const client = db.$client;
   db.transaction(() => {
     dropTriggers(client);
-    client.exec(`DELETE FROM sync_capture; DELETE FROM sync_cells; DELETE FROM sync_tombstones;`);
+    client.exec(`DELETE FROM sync_capture; DELETE FROM sync_cells; DELETE FROM sync_tombstones; DELETE FROM sync_aliases;`);
   });
 }
 

@@ -35,6 +35,7 @@ import {
 import {
   archiveGroup,
   archivedGroups,
+  removeMember,
   createGroup,
   DomainError,
   GROUP_COLORS,
@@ -343,7 +344,7 @@ export function registerApi(
     if (!target) return c.json({ error: 'Not found.' }, 404);
     if (target.id === me(c).id || target.role === 'admin') throw new DomainError("Admins can't be removed here.");
     // Their sessions and assistant connections go with them; their tasks stay, unassigned.
-    db.delete(members).where(eq(members.id, target.id)).run();
+    removeMember(db, target);
     return c.body(null, 204);
   });
 

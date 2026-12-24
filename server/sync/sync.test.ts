@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { openDatabase, type Db } from '../db/index.ts';
 import { activity, busyDays, groups, listItems, members, reminders, subtasks, tasks, type Member } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
-import type { Actor } from '../domain/household.ts';
+import { removeMember, type Actor } from '../domain/household.ts';
 import { addListItems } from '../domain/lists.ts';
 import { setReminder } from '../domain/reminders.ts';
 import { completeTasks, createTasks, getTask, updateTask } from '../domain/tasks.ts';
@@ -149,6 +149,22 @@ describe('sync', () => {
       expect(d.db.select().from(tasks).where(eq(tasks.id, t!.id)).get()).toBeUndefined();
       expect(d.db.select().from(subtasks).all()).toEqual([]);
     }
+    expect(contents(b.db)).toEqual(contents(a.db));
+  });
+
+  it("removes a task that turns up after its private group's person was taken out, rather than showing it to everyone", () => {
+    const { a, b } = household();
+    const ali = a.db.insert(members).values({ email: 'ali@example.com', name: 'Ali', timezone: 'America/Chicago' }).returning().get();
+    const secret = a.db.insert(groups).values({ name: 'Surprises', privateTo: ali.id }).returning().get();
+    b.take(a.state());
+    a.later();
+    // Offline, Ali's phone adds to it while Sam takes Ali out.
+    b.db.insert(tasks).values({ title: 'Ring for Sam', groupId: secret.id, updatedAt: new Date() }).run();
+    b.later();
+    a.later(5000);
+    removeMember(a.db, ali);
+    exchange(a, b);
+    for (const d of [a, b]) expect(d.db.select().from(tasks).all()).toEqual([]);
     expect(contents(b.db)).toEqual(contents(a.db));
   });
 

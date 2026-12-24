@@ -201,7 +201,8 @@ export function archivedGroups(db: Db, memberId: string) {
 
 /**
  * Hides a group from every view. Its open tasks move to no group so they stay in the backlog;
- * restoring puts back the ones nobody has regrouped since. A list keeps its items.
+ * restoring puts back the ones nobody has regrouped since. A private group's are archived with it
+ * instead, since everyone can see a task in no group. A list keeps its items.
  */
 export function archiveGroup(db: Db, actor: Actor, ref: string, restore = false): Group {
   if (!restore) {
@@ -209,7 +210,7 @@ export function archiveGroup(db: Db, actor: Actor, ref: string, restore = false)
     return db.transaction(() => {
       const moved = db
         .update(tasks)
-        .set({ groupId: null, updatedAt: new Date() })
+        .set({ ...(group.privateTo ? { status: 'archived' as const } : { groupId: null }), updatedAt: new Date() })
         .where(and(eq(tasks.groupId, group.id), eq(tasks.status, 'open')))
         .returning({ id: tasks.id })
         .all()
@@ -235,10 +236,33 @@ export function archiveGroup(db: Db, actor: Actor, ref: string, restore = false)
         .set({ groupId: group.id, updatedAt: new Date() })
         .where(and(inArray(tasks.id, moved), isNull(tasks.groupId)))
         .run();
+      db.update(tasks)
+        .set({ status: 'open', updatedAt: new Date() })
+        .where(and(inArray(tasks.id, moved), eq(tasks.groupId, group.id), eq(tasks.status, 'archived')))
+        .run();
     }
     const restored = db.update(groups).set({ archivedAt: null }).where(eq(groups.id, group.id)).returning().get();
     logActivity(db, actor, 'group.restored', null, { groupId: group.id, name: group.name, kind: group.kind });
     return restored;
+  });
+}
+
+/**
+ * Takes someone out of the household. Their tasks stay, for nobody in particular. What was in their
+ * private groups goes with them: without its group, a task would show to everyone.
+ */
+export function removeMember(db: Db, member: Pick<Member, 'id'>) {
+  db.transaction(() => {
+    const own = db.select({ id: groups.id }).from(groups).where(eq(groups.privateTo, member.id)).all().map((g) => g.id);
+    if (own.length) {
+      const inThem = db.select({ id: tasks.id }).from(tasks).where(inArray(tasks.groupId, own));
+      db.delete(activity)
+        .where(or(inArray(activity.taskId, inThem), inArray(sql`json_extract(${activity.detail}, '$.groupId')`, own)))
+        .run();
+      db.delete(tasks).where(inArray(tasks.groupId, own)).run();
+      db.update(tasks).set({ listId: null }).where(inArray(tasks.listId, own)).run();
+    }
+    db.delete(members).where(eq(members.id, member.id)).run();
   });
 }
 

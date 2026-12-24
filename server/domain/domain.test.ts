@@ -9,6 +9,7 @@ import {
   archivedGroups,
   archiveGroup,
   createGroup,
+  removeMember,
   reorderGroups,
   resolveGroup,
   resolveMember,
@@ -350,6 +351,35 @@ describe('groups', () => {
     expect(getTask(db, jon, mom!.id).groupId).toBe(calls.id);
     expect(getTask(db, jon, dentist!.id).groupId).toBe(home.id);
     expect(archivedGroups(db, jon.id)).toEqual([]);
+  });
+
+  it("keeps a private group's tasks from everyone else when it's archived or its person is removed", () => {
+    const asAlex: Actor = { member: alex, via: 'app' };
+    const secret = createGroup(db, asAlex, { name: 'Surprises', private: true });
+    const list = createGroup(db, asAlex, { name: 'Party things', kind: 'list', private: true });
+    const [ring] = createTasks(db, asAlex, [{ title: 'Ring for Jon', groupId: secret.id }]);
+    const [trip, shared] = createTasks(db, asAlex, [{ title: 'Party run', listId: list.id }, { title: 'Mow the lawn', groupId: resolveGroup(db, jon, 'Home').id }]);
+
+    archiveGroup(db, asAlex, secret.id);
+    expect(listTasks(db, jon).map((t) => t.title)).not.toContain('Ring for Jon');
+    expect(listTasks(db, alex).map((t) => t.title)).not.toContain('Ring for Jon');
+    expect(() => archiveTasks(db, asAlex, [ring!.id], true)).toThrow(/Restore Surprises first/);
+    archiveGroup(db, asAlex, secret.id, true);
+    expect(getTask(db, alex, ring!.id)).toMatchObject({ status: 'open', groupId: secret.id });
+
+    removeMember(db, alex);
+    expect(() => getTask(db, jon, ring!.id)).toThrow();
+    expect(listActivity(db, jon).entries.some((e) => JSON.stringify(e).includes('Surprises'))).toBe(false);
+    expect(getTask(db, jon, trip!.id).listId).toBeNull();
+    expect(getTask(db, jon, shared!.id).assigneeId).toBeNull();
+  });
+
+  it('puts a restored task in no group when its group was archived meanwhile', () => {
+    const calls = resolveGroup(db, jon, 'Calls');
+    const [mom] = createTasks(db, asJon, [{ title: 'Call mom', groupId: calls.id }]);
+    archiveTasks(db, asJon, [mom!.id]);
+    archiveGroup(db, asJon, calls.id);
+    expect(archiveTasks(db, asJon, [mom!.id], true)[0]).toMatchObject({ status: 'open', groupId: null });
   });
 });
 

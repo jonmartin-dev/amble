@@ -12,7 +12,7 @@ import type { AiEffort, AiProviderId } from '../../shared/ai.ts';
 import { isAllowedEndpointUrl } from '../../shared/links.ts';
 import type { RemoteAi } from '../ai/client.ts';
 import type { Db } from '../db/open.ts';
-import { attachments, groups, listItems, members, NEW_MEMBER, serverSettings, tasks } from '../db/schema.ts';
+import { attachments, groups, listItems, members, NEW_MEMBER, serverSettings, syncAliases, tasks } from '../db/schema.ts';
 import type { FileStore, StoredFile } from '../domain/files.ts';
 import { latestReading, startCapture, stamp, stopCapture } from './capture.ts';
 import { createDrive, DriveAuthError, DriveError, HOUSEHOLD_MIME, pack, unpack, type Drive, type DriveFile } from './drive.ts';
@@ -73,6 +73,11 @@ interface Settings {
    * checksum and sites, apart from the server's.
    */
   bridge?: Bridge | null;
+  /**
+   * Where it synced before someone stopped it. Changes made since are still recorded, so starting
+   * again there keeps them instead of taking the older things that place has.
+   */
+  left?: string | null;
 }
 
 /** What the household's server answers when it lets a device in. */
@@ -136,6 +141,9 @@ export function serverAddress(input: string): string {
 /** What a device does once it knows whose Google account it's syncing with (see server/local.ts). */
 export type Adopt = (account: { email: string; name: string | null }, localGroups: Set<string>, remote: SyncState | null) => void;
 
+/** What tells one place to sync with from another: the server's address, or the Drive file. */
+const placeOf = (target: SyncTarget) => target.url ?? target.fileId;
+
 const KEY = 'sync';
 
 /** Whether this copy keeps in step with the household's other copies, so they get its changes. */
@@ -174,7 +182,14 @@ export function createSyncService({
   const clock = new Clock(site);
   clock.see(latestReading(db));
   // Set up again on every start, so the triggers follow any columns a migration added.
-  if (hub || settings?.target) startCapture(db);
+  const recording = () => hub || settings?.target != null || settings?.left != null;
+  if (recording()) startCapture(db);
+
+  /** Records changes from here on, for syncing with `place`. What was recorded for another place it was stopped from means nothing there. */
+  const record = (place: string | null) => {
+    if (!hub && !settings?.target && settings?.left !== place) stopCapture(db);
+    startCapture(db);
+  };
 
   const save = (patch: Partial<Settings>) => {
     settings = { site, target: null, account: null, md5: null, sites: {}, syncedAt: null, error: null, ...settings, ...patch };
@@ -250,23 +265,24 @@ export function createSyncService({
   async function joinServer(url: string, body: Joined) {
     const account = { email: body.member.email.toLowerCase(), name: body.member.name };
     const localGroups = new Set(db.select({ id: groups.id }).from(groups).all().map((g) => g.id));
-    startCapture(db);
+    record(url);
     save({ md5: null, sites: {} });
     const { remote } = await takeFromServer(url, body.token);
     adopt?.(account, localGroups, remote);
     const target: SyncTarget = { kind: 'server', fileId: '', name: body.name || new URL(url).host, owner: null, url };
-    save({ target, account, serverToken: body.token, error: null, householdServer: null, householdJoin: null });
-    await serverRound(target);
+    save({ target, account, serverToken: body.token, error: null, householdServer: null, householdJoin: null, left: null });
+    await serverRound(target, true);
   }
 
-  async function serverRound(target: SyncTarget) {
+  /** `send` sends this copy's state whatever it knows of its changes: what was here before it recorded any has no time to go by. */
+  async function serverRound(target: SyncTarget, send = false) {
     const token = settings?.serverToken;
     if (!target.url || !token) throw new ServerAuthError('No sign-in.');
     let { merged } = await takeFromServer(target.url, token);
     let uploaded = false;
     // Carrying changes from a Drive file too, it sends what it took in from there as well as its own.
     const missing = settings?.bridge ? missingAny : missingMine;
-    if (missing(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} })) {
+    if (missing(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} }) || send) {
       merged += await sendToServer(target.url, token);
       uploaded = true;
     }
@@ -317,8 +333,8 @@ export function createSyncService({
     save({ md5: file.md5Checksum ?? null, sites: state.sites });
   }
 
-  /** One round with the file: take in what changed there, then send what it lacks. */
-  async function round(drive: Drive, target: SyncTarget) {
+  /** One round with the file: take in what changed there, then send what it lacks (`send` as for a server's round). */
+  async function round(drive: Drive, target: SyncTarget, send = false) {
     const file = await drive.meta(target.fileId);
     if (file.trashed) throw new SyncSetupError(`"${file.name}" is in the trash in Google Drive. Take it out, or stop syncing and start again.`);
     // Someone renamed the file in Drive: the Sync page says what it's called now.
@@ -342,7 +358,7 @@ export function createSyncService({
       save({ md5: file.md5Checksum ?? null, sites: remote.sites });
     }
     let uploaded = false;
-    if (missingMine(db, clock, { v: 1, schema, sites: remoteSites, tables: {} })) {
+    if (missingMine(db, clock, { v: 1, schema, sites: remoteSites, tables: {} }) || send) {
       await upload(drive, target);
       uploaded = true;
     }
@@ -410,7 +426,7 @@ export function createSyncService({
 
     /** Gives this copy's waiting changes their time; call it after every request that writes. */
     stamp() {
-      if (hub || settings?.target) stamp(db, clock);
+      if (recording()) stamp(db, clock);
     },
 
     status(): SyncStatus {
@@ -462,7 +478,7 @@ export function createSyncService({
         } else kind = 'household';
 
         const localGroups = new Set(db.select({ id: groups.id }).from(groups).all().map((g) => g.id));
-        startCapture(db);
+        record(file?.id ?? null);
         let remote: SyncState | null = null;
         if (file) {
           remote = await fetchState(drive, file);
@@ -489,8 +505,8 @@ export function createSyncService({
           save({ md5: file.md5Checksum ?? null, sites: remote?.sites ?? {} });
         }
         const target: SyncTarget = { kind, fileId: file.id, name: file.name, owner: file.owners?.[0]?.emailAddress?.toLowerCase() ?? null };
-        save({ target, account, error: null });
-        await round(drive, target);
+        save({ target, account, error: null, left: null });
+        await round(drive, target, remote != null);
         return service.status();
       }).catch((err) => {
         if (err instanceof SyncSetupError) throw err;
@@ -672,7 +688,10 @@ export function createSyncService({
       service.stamp();
     },
 
-    /** Stops syncing this copy. The Drive file, or the server's copy, stays for other devices and for coming back. */
+    /**
+     * Stops syncing this copy. The Drive file, or the server's copy, stays for other devices and for
+     * coming back. Changes here go on being recorded, so coming back brings them along.
+     */
     off() {
       return serial(async () => {
         const target = settings?.target;
@@ -680,8 +699,7 @@ export function createSyncService({
         if (target?.kind === 'server' && target.url && settings?.serverToken) {
           await fetchImpl(`${target.url}/sync/token`, { method: 'DELETE', headers: { authorization: `Bearer ${settings.serverToken}` }, signal: AbortSignal.timeout(10_000) }).catch(() => {});
         }
-        if (!hub) stopCapture(db);
-        save({ target: null, account: null, md5: null, sites: {}, syncedAt: null, error: null, serverToken: null, serverAi: null, filesSent: [], householdServer: null, householdJoin: null, bridge: null });
+        save({ left: target ? placeOf(target) : (settings?.left ?? null), target: null, account: null, md5: null, sites: {}, syncedAt: null, error: null, serverToken: null, serverAi: null, filesSent: [], householdServer: null, householdJoin: null, bridge: null });
       });
     },
   };
@@ -765,6 +783,8 @@ export function foldDuplicateGroups(db: Db, localOnly: Set<string>) {
       db.update(tasks).set({ listId: into }).where(eq(tasks.listId, g.id)).run();
       db.update(listItems).set({ groupId: into }).where(eq(listItems.groupId, g.id)).run();
       db.delete(groups).where(eq(groups.id, g.id)).run();
+      // Another device may still have it, and add to it before hearing from this one: that follows it over.
+      db.insert(syncAliases).values({ tbl: 'groups', fromPk: JSON.stringify([g.id]), toPk: JSON.stringify([into]) }).onConflictDoUpdate({ target: [syncAliases.tbl, syncAliases.fromPk], set: { toPk: JSON.stringify([into]) } }).run();
     }
   });
 }

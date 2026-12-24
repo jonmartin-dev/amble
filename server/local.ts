@@ -51,13 +51,12 @@ export function deviceAdopt(db: Db, config: Config): Adopt {
   return (account, localGroups, remote) => {
     const mine = deviceMember(db);
     const theirs = db.select().from(members).where(eq(members.email, account.email)).get();
-    if (!mine) {
-      if (theirs) return setDeviceMember(db, theirs.id);
+    // Nobody here yet, or its person just came in as one with the household's row for them.
+    if (!mine && theirs) setDeviceMember(db, theirs.id);
+    else if (!mine) {
       const started = startDevice(db, config, account.name ?? account.email.split('@')[0]!);
       db.update(members).set({ email: account.email }).where(eq(members.id, started.id)).run();
-      return;
-    }
-    if (theirs && theirs.id !== mine.id) {
+    } else if (theirs && theirs.id !== mine.id) {
       adoptMember(db, mine.id, theirs.id);
       setDeviceMember(db, theirs.id);
     } else if (isDeviceEmail(mine.email)) {
