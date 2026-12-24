@@ -23,6 +23,7 @@ import type { Db } from '../db/index.ts';
 import { attachments, groups, members, tasks, type Member } from '../db/schema.ts';
 import { FileTooBig, tooBigMessage, type FileStore } from '../domain/files.ts';
 import { openReminderTimes, upcomingReminders } from '../domain/reminders.ts';
+import { deviceName } from '../notify/devices.ts';
 import { richReminder, STALE_MS } from '../notify/reminders.ts';
 import type { Env } from '../env.ts';
 import { html, page } from '../pages.ts';
@@ -280,7 +281,8 @@ export function registerSyncHub(
     return c.body(body, 200);
   });
 
-  app.put('/sync/state', bodyLimit({ maxSize: MAX_STATE_BYTES, onError: (c) => c.json({ error: 'That is too much to sync at once.' }, 413) }), async (c) => {
+  // Who's asking comes first, so nobody else gets to send it this much.
+  app.put('/sync/state', async (c, next) => (deviceMember(c) ? next() : c.json({ error: 'Sign in again.' }, 401)), bodyLimit({ maxSize: MAX_STATE_BYTES, onError: (c) => c.json({ error: 'That is too much to sync at once.' }, 413) }), async (c) => {
     const member = deviceMember(c);
     if (!member) return c.json({ error: 'Sign in again.' }, 401);
     let remote: SyncState;
@@ -449,7 +451,7 @@ export function registerSyncHub(
     }
     const member = db.select().from(members).where(eq(members.id, pending.memberId)).get();
     if (!member) return c.json({ error: 'That account is gone from this server.' }, 400);
-    const token = createSession(db, member.id, `Amble app (${new URL(pending.redirectUri).host || 'phone'})`);
+    const token = createSession(db, member.id, `Amble app (${pending.redirectUri.startsWith(APP_RETURN) ? 'Android' : (deviceName(c.req.header('user-agent')) ?? 'browser')})`);
     return c.json({ token, member: { id: member.id, email: member.email, name: member.name }, name: new URL(config.publicUrl).host });
   });
 

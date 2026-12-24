@@ -379,6 +379,8 @@ export interface ServerSettings {
   mcpUrl: string;
   /** Claude or ChatGPT, connected as this person. */
   connections: { id: string; clientName: string; createdAt: string; lastUsedAt: string | null }[];
+  /** Where this person is signed in to the server, last used first. Missing from a server before it said so. */
+  devices?: { id: string; name: string; createdAt: string; lastSeenAt: string; current: boolean }[];
   /** The household's model, kept on the server. */
   ai: AiStatus;
   /** Bringing a household over from Google Drive; for an admin, when the server can. */

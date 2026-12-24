@@ -197,11 +197,18 @@ export async function resolveClient(db: Db, config: Config, clientId: string, fe
 }
 
 /** RFC 7591 dynamic client registration, for apps that don't use metadata documents. Public clients only. */
+// Anyone can register, and what they send is kept, so it stays small.
+const MAX_REDIRECTS = 10;
+const MAX_REDIRECT_LENGTH = 1000;
+
 export function registerClient(db: Db, config: Config, body: unknown) {
   const meta = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const redirects = meta.redirect_uris;
   if (!Array.isArray(redirects) || redirects.length === 0 || !redirects.every((u) => typeof u === 'string')) {
     throw new OAuthFailure('invalid_redirect_uri', 'redirect_uris must be a non-empty list of URLs.');
+  }
+  if (redirects.length > MAX_REDIRECTS || redirects.some((u) => u.length > MAX_REDIRECT_LENGTH)) {
+    throw new OAuthFailure('invalid_redirect_uri', 'Too many redirect_uris, or one is too long.');
   }
   const refused = redirects.find((u) => !redirectAcceptable(config, u));
   if (refused) throw new OAuthFailure('invalid_redirect_uri', `${refused} isn't an allowed redirect URI.`);

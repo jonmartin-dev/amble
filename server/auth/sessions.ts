@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, gt } from 'drizzle-orm';
 import type { Db } from '../db/index.ts';
 import { members, sessions, type Member } from '../db/schema.ts';
+import { deviceName } from '../notify/devices.ts';
 
 export const SESSION_COOKIE = 'almanac_session';
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000;
@@ -49,4 +50,28 @@ export function resolveSession(db: Db, token: string, now = Date.now()): Member 
 
 export function deleteSession(db: Db, token: string) {
   db.delete(sessions).where(eq(sessions.tokenHash, hash(token))).run();
+}
+
+/** What a sign-in is on: the phone's own name when the app gave one, otherwise the browser. */
+function nameOf(userAgent: string | null) {
+  const given = /^Amble app \((.+)\)$/.exec(userAgent ?? '')?.[1];
+  // Sign-ins from before the device was noted have the address it came back to instead.
+  if (given && /^signed-in$|[.:]|^localhost$/.test(given)) return 'A device signed in earlier';
+  return given ?? deviceName(userAgent) ?? 'A device';
+}
+
+/** Everywhere this person is signed in, last used first; `token` marks the one asking. */
+export function listSessions(db: Db, memberId: string, token: string, now = Date.now()) {
+  return db
+    .select()
+    .from(sessions)
+    .where(and(eq(sessions.memberId, memberId), gt(sessions.expiresAt, new Date(now))))
+    .orderBy(desc(sessions.lastSeenAt))
+    .all()
+    .map((s) => ({ id: s.id, name: nameOf(s.userAgent), createdAt: s.createdAt, lastSeenAt: s.lastSeenAt, current: s.tokenHash === hash(token) }));
+}
+
+/** Signs one of this person's devices out, like a phone they lost. */
+export function endSession(db: Db, memberId: string, id: string) {
+  return db.delete(sessions).where(and(eq(sessions.id, id), eq(sessions.memberId, memberId))).run().changes > 0;
 }

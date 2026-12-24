@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { bodyLimit } from 'hono/body-limit';
 import { csrf } from 'hono/csrf';
 import { secureHeaders } from 'hono/secure-headers';
 import { aiProviderFor, createAi, type Ai } from './ai/client.ts';
@@ -70,6 +71,22 @@ export function createApp({
   });
 
   app.use(secureHeaders({ crossOriginEmbedderPolicy: false }));
+
+  // What anyone can send before this server knows who they are, so it's kept small: forms, codes and
+  // sign-ins are a few hundred bytes. The household's state and its files have limits of their own
+  // (sync/hub.ts).
+  const tooBig = (c: Context) => c.json({ error: "That's too much to send at once." }, 413);
+  const small = bodyLimit({ maxSize: 64 * 1024, onError: tooBig });
+  const larger = new Map([
+    ['/sync/ai', bodyLimit({ maxSize: 4 * 1024 * 1024, onError: tooBig })],
+    ['/mcp', bodyLimit({ maxSize: 4 * 1024 * 1024, onError: tooBig })],
+    ['/sync/files/check', bodyLimit({ maxSize: 1024 * 1024, onError: tooBig })],
+  ]);
+  app.use('*', (c, next) => {
+    const path = c.req.path;
+    if (c.req.method === 'PUT' && (path === '/sync/state' || path.startsWith('/sync/files/'))) return next();
+    return (larger.get(path) ?? small)(c, next);
+  });
   // The server's own pages (signing in, letting a device or an assistant in, its settings) run no
   // scripts but one confirm and load nothing from elsewhere, so they say so: whatever got into one
   // couldn't run.

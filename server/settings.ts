@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { aiSettingsInput, aiView, saveAiSettings } from './ai/settings.ts';
 import type { Ai } from './ai/client.ts';
 import { endHouseholdCodes, makeCode } from './auth/pairing.ts';
-import { resolveSession } from './auth/sessions.ts';
+import { endSession, listSessions, resolveSession } from './auth/sessions.ts';
 import type { Config } from './config.ts';
 import type { Connector } from './connector.ts';
 import type { Db } from './db/index.ts';
@@ -18,9 +18,10 @@ import type { ServerSync } from './sync/server.ts';
 import { joinLink } from '../shared/qr.ts';
 
 export function registerServerSettings(app: Hono<Env>, { db, config, ai, sync, connector }: { db: Db; config: Config; ai: Ai; sync: ServerSync; connector: Connector }) {
+  const tokenOf = (c: Context<Env>) => /^Bearer (.+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? '';
   /** Who's asking: the device's sign-in here. */
   const who = (c: Context<Env>): Member | null => {
-    const token = /^Bearer (.+)$/i.exec(c.req.header('authorization') ?? '')?.[1];
+    const token = tokenOf(c);
     return token ? resolveSession(db, token) : null;
   };
   const signedOut = (c: Context<Env>) => c.json({ error: 'Sign in again.' }, 401);
@@ -42,6 +43,7 @@ export function registerServerSettings(app: Hono<Env>, { db, config, ai, sync, c
       me: { name: me.name, email: me.email, role: me.role },
       mcpUrl: connector.mcpUrl,
       connections: connector.connections(me.id).map((g) => ({ id: g.id, clientName: g.clientName, createdAt: g.createdAt, lastUsedAt: g.lastUsedAt })),
+      devices: listSessions(db, me.id, tokenOf(c)),
       ai: aiView(ai, db, config, me),
       drive: admin ? drive() : null,
     });
@@ -76,6 +78,13 @@ export function registerServerSettings(app: Hono<Env>, { db, config, ai, sync, c
     const me = who(c);
     if (!me) return signedOut(c);
     return connector.disconnect(c.req.param('id'), me.id) ? c.body(null, 204) : c.json({ error: 'That connection is already gone.' }, 404);
+  });
+
+  // A lost phone, or one passed on: it stops syncing, and its sign-in is no use to anyone.
+  app.delete('/sync/server/devices/:id', (c) => {
+    const me = who(c);
+    if (!me) return signedOut(c);
+    return endSession(db, me.id, c.req.param('id')) ? c.body(null, 204) : c.json({ error: 'That device is already signed out.' }, 404);
   });
 
   app.put('/sync/server/ai', async (c) => {

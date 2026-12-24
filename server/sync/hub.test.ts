@@ -450,6 +450,35 @@ describe('syncing with the household’s own server', () => {
     expect(pageHtml).not.toContain('Fake alert');
   });
 
+  it('lists where someone is signed in, and signs a lost phone out', async () => {
+    const home = server();
+    const sams = phone(home);
+    await sams.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.sam.id)) });
+    const lost = createSession(home.db, home.sam.id, 'Amble app (Pixel 9)');
+    const alis = createSession(home.db, home.ali.id, 'Amble app (Galaxy)');
+    const { devices } = (await sams.call('GET', '/sync/server/settings')).json as { devices: { id: string; name: string; current: boolean }[] };
+    expect(devices.map((d) => [d.name, d.current])).toContainEqual(['Pixel 9', false]);
+    expect(devices.filter((d) => d.current)).toHaveLength(1);
+    expect(devices.map((d) => d.name)).not.toContain('Galaxy');
+
+    const state = async (token: string) => (await home.app.request(`${HOME}/sync/state`, { headers: { authorization: `Bearer ${token}` } })).status;
+    expect(await state(lost)).toBe(200);
+    // Not someone else's to sign out.
+    const remove = async (token: string) => (await home.app.request(`${HOME}/sync/server/devices/${devices.find((d) => d.name === 'Pixel 9')!.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } })).status;
+    expect(await remove(alis)).toBe(404);
+    expect((await sams.call('DELETE', `/sync/server/settings/devices/${devices.find((d) => d.name === 'Pixel 9')!.id}`)).status).toBe(204);
+    expect(await state(lost)).toBe(401);
+  });
+
+  it('refuses more than a sign-in or a code needs from someone it does not know', async () => {
+    const home = server();
+    const big = 'x'.repeat(100_000);
+    const send = async (path: string, body: string, method = 'POST') => (await home.app.request(`${HOME}${path}`, { method, headers: { 'content-type': 'application/json', origin: new URL(HOME).origin }, body })).status;
+    for (const path of ['/auth/code', '/sync/pair', '/sync/token', '/oauth/register', '/oauth/token', '/oauth/revoke']) expect([path, await send(path, JSON.stringify({ code: big }))]).toEqual([path, 413]);
+    expect(await send('/sync/state', big, 'PUT')).toBe(401);
+    expect(await send('/oauth/register', JSON.stringify({ redirect_uris: [`http://localhost/${'a'.repeat(2000)}`] }))).toBe(400);
+  });
+
   it('serves lightweight /sync/reminders with ETag 304 and private-group isolation', async () => {
     const home = server();
     const samToken = createSession(home.db, home.sam.id, 'sam-phone');
