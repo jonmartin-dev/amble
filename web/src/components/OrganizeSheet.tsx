@@ -1,11 +1,11 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import Check from '~icons/material-symbols/check-rounded';
 import { api, type OrganizeSuggestion } from '../lib/api.ts';
 import { expressive } from '../lib/motion.ts';
-import { refreshViews } from '../lib/mutations.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
+import { wrote } from '../lib/sync.ts';
 import { Sheet } from './ui.tsx';
 
 type Answer = { suggestions: OrganizeSuggestion[] } | { unavailable: string };
@@ -63,7 +63,6 @@ function Card({ s, state, onAccept, onSkip }: { s: OrganizeSuggestion; state: 'o
 
 /** The model looks over the backlog and suggests moving, merging or splitting tasks; each one waits for a yes. */
 export function OrganizeSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const qc = useQueryClient();
   const snack = useSnackbar();
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [states, setStates] = useState<Record<string, 'busy' | 'done'>>({});
@@ -85,7 +84,7 @@ export function OrganizeSheet({ open, onClose }: { open: boolean; onClose: () =>
     try {
       await api('/organize/apply', { method: 'POST', body: JSON.stringify(s) });
       setStates((st) => ({ ...st, [key]: 'done' }));
-      refreshViews(qc);
+      wrote('/organize/apply');
     } catch (e) {
       setStates(({ [key]: _gone, ...rest }) => rest);
       snack({ message: (e as Error).message });
@@ -118,7 +117,7 @@ export function OrganizeSheet({ open, onClose }: { open: boolean; onClose: () =>
           ))}
         </AnimatePresence>
       </ul>
-      <p className="mt-4 mb-2 text-sm text-on-surface-variant">Merged and split tasks are archived, not deleted, so they can be restored from their page.</p>
+      <p className="mt-4 mb-2 text-sm text-on-surface-variant">Merged and split tasks are archived, not deleted, so you can restore one from its page: find it in Activity.</p>
     </Sheet>
   );
 }

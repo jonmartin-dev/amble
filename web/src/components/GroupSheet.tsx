@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useId, useState } from 'react';
@@ -9,6 +9,7 @@ import { LIST_TEMPLATES, listTemplate, type ListTemplate } from '../../../shared
 import { api, type Group } from '../lib/api.ts';
 import { expressive } from '../lib/motion.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
+import { wrote } from '../lib/sync.ts';
 import { ChipRow } from './fields.tsx';
 import { GROUP_ICON_NAMES, GroupIcon, tone } from './icons.tsx';
 import { Chip, Sheet, Switch } from './ui.tsx';
@@ -32,6 +33,7 @@ export function GroupSheet({
   group,
   kind: startKind = 'tasks',
   onMade,
+  onArchived,
 }: {
   open: boolean;
   onClose: () => void;
@@ -39,8 +41,9 @@ export function GroupSheet({
   kind?: 'tasks' | 'list';
   /** Called with a group or list once it's made. */
   onMade?: (made: Group) => void;
+  /** Called once the group or list is archived, for a page that's showing it to leave. */
+  onArchived?: () => void;
 }) {
-  const qc = useQueryClient();
   const snack = useSnackbar();
   const navigate = useNavigate();
   const editing = group != null;
@@ -90,9 +93,8 @@ export function GroupSheet({
     setPrivate(!!t.private);
   };
 
-  const refresh = () => {
-    for (const key of ['groups', 'tasks', 'today', 'activity', 'stats']) void qc.invalidateQueries({ queryKey: [key] });
-  };
+  // Every view, the group's own page and its tasks' included.
+  const refresh = () => wrote('/groups');
   const onError = (e: Error) => snack({ message: e.message });
 
   const save = useMutation({
@@ -119,7 +121,9 @@ export function GroupSheet({
   const archive = useMutation({
     mutationFn: (g: Group) => api(`/groups/${g.id}/archive`, { method: 'POST', body: '{}' }),
     onSuccess: (_, g) => {
-      const moved = g.kind === 'tasks' && g.open > 0 ? ` Its ${g.open} open ${g.open === 1 ? 'task is' : 'tasks are'} in No group now.` : '';
+      const open = `${g.open} open ${g.open === 1 ? 'task' : 'tasks'}`;
+      // A private group takes its tasks along, since everyone sees what's in no group.
+      const moved = g.kind !== 'tasks' || g.open === 0 ? '' : g.privateTo ? ` Its ${open} went with it.` : ` Its ${open} ${g.open === 1 ? 'is' : 'are'} in No group now.`;
       snack({
         message: `Archived ${g.name}.${moved}`,
         action: {
@@ -128,6 +132,7 @@ export function GroupSheet({
         },
       });
       onClose();
+      onArchived?.();
     },
     onError,
     onSettled: refresh,

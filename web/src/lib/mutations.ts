@@ -3,7 +3,7 @@ import { api, ApiError, type Member, type Repeat, type Session, type Task, type 
 import { dayLabel, reminderPhrase, todayIso } from './dates.ts';
 import { editTask, findTask, groupName, memberName, newTask, putTask } from './local.ts';
 import { useSnackbar } from './snackbar.tsx';
-import { queue, type SentOp } from './sync.ts';
+import { queue, wrote, type SentOp } from './sync.ts';
 
 export interface NewTask {
   title: string;
@@ -206,11 +206,17 @@ export function useTaskActions() {
     snack({ message: `Removed ${task.title}`, action: { label: 'Undo', run: () => setArchived(task, false) } });
   };
 
+  const restore = (task: Task) => {
+    setArchived(task, false);
+    snack({ message: `${task.title} is back` });
+  };
+
   // Skipping works out the next date from the repeat rule on the device's database.
   const skip = useMutation({
     mutationFn: (task: Task) => post<{ task: Task }>(`/tasks/${task.id}/skip`, {}).then((r) => r.task),
     onSuccess: (next, task) => {
       putTask(qc, findTask(qc, task.id) ?? task, next);
+      wrote(`/tasks/${task.id}/skip`);
       snack({
         message: `Skipped. Next one ${next.plannedDate ?? next.dueDate ? dayLabel((next.plannedDate ?? next.dueDate)!, todayIso(), true) : 'later'}`,
         action: {
@@ -238,6 +244,7 @@ export function useTaskActions() {
     moveAll,
     planAll,
     archive,
+    restore,
     skip: (task: Task) => skip.mutate(task),
   };
 }

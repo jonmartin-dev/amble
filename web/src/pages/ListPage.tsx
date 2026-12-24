@@ -32,6 +32,7 @@ import { haptic } from '../lib/native.ts';
 import { useGroups, useList, useListHistory, useTasks } from '../lib/queries.ts';
 import { clearReminderArrival, useReminderArrival } from '../lib/reminder-arrival.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
+import { onceSheetsClose } from '../lib/viewport.ts';
 
 // How long a press has to last to open an item instead of checking it off, and how far the finger
 // can drift before it counts as a scroll.
@@ -531,7 +532,7 @@ export function ListPage({ groupId }: { groupId: string }) {
           />
           <SectionsSheet open={sheet === 'sections'} group={group} label={sectionLabel} used={open.map((i) => i.section)} onClose={() => setSheet(null)} />
           {title && <DaySheet open={sheet === 'trip'} verb="Plan" title={title} today={today} onPick={planTrip} onClose={() => setSheet(null)} />}
-          <GroupSheet open={sheet === 'look'} group={{ ...group, open: open.length }} onClose={() => setSheet(null)} />
+          <GroupSheet open={sheet === 'look'} group={{ ...group, open: open.length }} onClose={() => setSheet(null)} onArchived={() => onceSheetsClose(goBack)} />
         </>
       )}
       {reminderTask && (

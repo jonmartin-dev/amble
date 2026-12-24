@@ -179,6 +179,11 @@ export function useScrollLock(active: boolean) {
   }, [active]);
 }
 
+/** Runs `leave` once a sheet that's closing has taken its history entry off, so leaving goes back from the page itself. */
+export function onceSheetsClose(leave: () => void, tries = 25) {
+  setTimeout(() => (window.history.state?.__sheet && tries > 0 ? onceSheetsClose(leave, tries - 1) : leave()), 20);
+}
+
 // A sheet that just closed with a tap, whose history entry is still on top until it takes it off.
 let handingOver: string | null = null;
 

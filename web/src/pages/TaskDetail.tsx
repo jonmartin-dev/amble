@@ -104,6 +104,9 @@ function Detail({ task }: { task: Task }) {
   const [handOff, setHandOff] = useState<{ id: string | null; note: string } | null>(null);
   const [newSubtask, setNewSubtask] = useState('');
   const [newLink, setNewLink] = useState('');
+  // Removed from here, the page is on its way out and has nothing to offer.
+  const [leaving, setLeaving] = useState(false);
+  const removed = task.status === 'archived' && !leaving;
 
   const patch = (p: TaskPatch) => actions.update(task.id, p);
   const title = useDraft(task.title, (v) => v.trim() && patch({ title: v.trim() }));
@@ -161,23 +164,36 @@ function Detail({ task }: { task: Task }) {
     <>
       <header className="mb-4 flex items-center justify-between">
         <BackButton onClick={back} />
-        <button
-          type="button"
-          onClick={() => {
-            actions.archive(task);
-            back();
-          }}
-          aria-label="Remove task"
-          className="grid size-12 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high"
-        >
-          <Delete className="size-6" aria-hidden />
-        </button>
+        {!removed && (
+          <button
+            type="button"
+            onClick={() => {
+              setLeaving(true);
+              actions.archive(task);
+              back();
+            }}
+            aria-label="Remove task"
+            className="grid size-12 place-items-center rounded-full text-on-surface-variant hover:bg-surface-high"
+          >
+            <Delete className="size-6" aria-hidden />
+          </button>
+        )}
       </header>
+
+      {removed && (
+        <div className="mb-4 flex items-center gap-3 rounded-3xl bg-secondary-container py-3 pr-3 pl-4 text-on-secondary-container">
+          <Delete className="size-5 shrink-0" aria-hidden />
+          <p className="min-w-0 flex-1 text-sm">This task was removed.</p>
+          <button type="button" onClick={() => actions.restore(task)} className="press h-10 shrink-0 rounded-full bg-primary px-4 text-sm font-medium text-on-primary">
+            Restore
+          </button>
+        </div>
+      )}
 
       {/* The title is a field to edit, so the page's heading is for screen readers. */}
       <h1 className="sr-only">{task.title}</h1>
       <div className="flex items-start gap-3">
-        <div className="pt-2">
+        <div className={removed ? 'hidden' : 'pt-2'}>
           <Checkbox checked={done} onChange={() => actions.complete(task)} label={done ? 'Mark not done' : 'Complete'} size={32} />
         </div>
         <textarea

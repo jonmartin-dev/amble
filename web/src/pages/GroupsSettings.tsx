@@ -9,6 +9,7 @@ import { GroupIcon, tone } from '../components/icons.tsx';
 import { SectionTitle, segment, SubpageHeader } from '../components/ui.tsx';
 import { api, type Group } from '../lib/api.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
+import { wrote } from '../lib/sync.ts';
 import { useArchivedGroups, useGroups } from '../lib/queries.ts';
 
 function GroupRow({
@@ -99,9 +100,7 @@ export function GroupsSettings() {
     mutationFn: (g: Group) => api(`/groups/${g.id}/archive`, { method: 'POST', body: JSON.stringify({ restore: true }) }),
     onSuccess: (_, g) => snack({ message: `${g.name} is back` }),
     onError,
-    onSettled: () => {
-      for (const key of ['groups', 'tasks', 'today', 'activity']) void qc.invalidateQueries({ queryKey: [key] });
-    },
+    onSettled: () => wrote('/groups'),
   });
 
   // Lists show first in the backlog, so they come first in the saved order too.
