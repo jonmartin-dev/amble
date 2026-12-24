@@ -588,17 +588,24 @@ public final class ReminderNotification {
     /**
      * Takes back the app's own alarm for a reminder the household has since moved, cleared or
      * finished on another device. Only one the household had for that very time (`before`): one it
-     * never had hasn't synced yet, and one snoozed here has a time of its own.
+     * never had hasn't synced yet, and one snoozed here has a time of its own. The app no longer
+     * answers for that time then, so the check sets the alarm if the household brings it back (a
+     * task opened again).
      */
     static void dropChanged(Context context, JSONObject before, JSONObject open) {
-        JSONObject scheduled = ReminderCheck.read(ReminderCheck.prefs(context), SCHEDULED);
+        SharedPreferences prefs = ReminderCheck.prefs(context);
+        JSONObject scheduled = ReminderCheck.read(prefs, SCHEDULED);
+        JSONObject handed = ReminderCheck.read(prefs, ReminderCheck.HANDED);
         long now = System.currentTimeMillis();
         for (Iterator<String> ids = scheduled.keys(); ids.hasNext(); ) {
             String id = ids.next();
             JSONObject r = scheduled.optJSONObject(id);
             long at = r != null ? r.optLong("at", 0) : 0;
-            if (at > now && before.optLong(id, -1) == at && open.optLong(id, -1) != at) cancelOneAlarm(context, id);
+            if (at <= now || before.optLong(id, -1) != at || open.optLong(id, -1) == at) continue;
+            cancelOneAlarm(context, id);
+            handed.remove(id);
         }
+        prefs.edit().putString(ReminderCheck.HANDED, handed.toString()).apply();
     }
 
     static void cancelOneAlarm(Context context, String reminderId) {
