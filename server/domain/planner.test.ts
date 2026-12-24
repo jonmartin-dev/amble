@@ -9,7 +9,7 @@ import { seedStarterGroups } from '../db/seed.ts';
 import { addDays, planningDate } from '../lib/dates.ts';
 import { resolveGroup, type Actor } from './household.ts';
 import { dismissSuggestion, findGaps, getBriefing, markBriefingSeen, planWeek, score, setOutlook, suggestForDay } from './planner.ts';
-import { assignTask, createTasks, getTask, listTasks, moveTasks } from './tasks.ts';
+import { assignTask, completeTasks, createTasks, getTask, listTasks, moveTasks, updateTask } from './tasks.ts';
 
 let db: Db;
 let jon: Member;
@@ -115,10 +115,47 @@ describe('suggestions for today', () => {
   });
 });
 
+describe('repeating chores', () => {
+  const after = (every: number, unit: 'day' | 'week' | 'month') => ({ mode: 'after' as const, every, unit });
+  const named = (title: string) => listTasks(db, jon, { query: title })[0]!;
+  const titles = (picks: { task: { title: string } }[]) => picks.map((p) => p.task.title);
+
+  it("aren't brought up again right after they're done, only once they're nearly due", () => {
+    createTasks(db, asJon, [
+      { title: 'Mop', repeat: after(1, 'week') },
+      { title: 'Filter', repeat: after(3, 'month') },
+    ]);
+    completeTasks(db, asJon, [named('Mop').id, named('Filter').id]);
+    expect(named('Mop').dueDate).toBe(addDays(today, 7));
+    expect(suggestForDay(db, jon)).toEqual([]);
+    expect(findGaps(db, jon)).toEqual([]);
+    // Next week's plan has the mopping, the day before it's due at the earliest.
+    updateTask(db, asJon, named('Mop').id, { dueDate: addDays(today, 5) });
+    expect(planWeek(db, jon).picks.map((p) => [p.task.title, p.date >= addDays(today, 4)])).toEqual([['Mop', true]]);
+    expect(findGaps(db, jon)).toEqual([]);
+    updateTask(db, asJon, named('Mop').id, { dueDate: addDays(today, 1) });
+    expect(titles(findGaps(db, jon))).toEqual(['Mop']);
+    expect(titles(suggestForDay(db, jon))).toEqual(['Mop']);
+  });
+
+  it('stay out of plans while paused, and still come up when overdue', () => {
+    const [plants] = createTasks(db, weeksAgo(5), [{ title: 'Plants', repeat: after(1, 'week') }]);
+    expect(titles(planWeek(db, jon).picks)).toEqual(['Plants']);
+    updateTask(db, asJon, plants!.id, { pausedUntil: addDays(today, 20) });
+    updateTask(db, asJon, plants!.id, { dueDate: null });
+    expect(titles(planWeek(db, jon).picks)).toEqual([]);
+    expect(titles(suggestForDay(db, jon))).toEqual([]);
+    updateTask(db, asJon, plants!.id, { pausedUntil: null });
+    updateTask(db, asJon, plants!.id, { dueDate: addDays(today, -3) });
+    expect(titles(suggestForDay(db, jon))).toEqual(['Plants']);
+    expect(titles(planWeek(db, jon).picks)).toEqual(['Plants']);
+  });
+});
+
 describe('the morning briefing', () => {
   it("shows the day, what was handed over and what's left from earlier, until it's been seen", () => {
     const [left] = createTasks(db, asJon, [{ title: 'Left from yesterday', plannedDate: addDays(today, -1) }]);
-    createTasks(db, asAlex, [{ title: 'Call the plumber', assigneeId: jon.id }]);
+    createTasks(db, { ...asAlex, at: new Date(Date.now() - 60_000) }, [{ title: 'Call the plumber', assigneeId: jon.id }]);
     const [mine] = createTasks(db, asAlex, [{ title: 'Pick up the cake' }]);
     assignTask(db, asAlex, mine!.id, jon.id, 'Bakery closes at 6');
     createTasks(db, asAlex, [{ title: "Alex's own thing" }]);
@@ -131,6 +168,14 @@ describe('the morning briefing', () => {
     expect(briefing.carriedOver.map((t) => t.id)).toEqual([left!.id]);
     markBriefingSeen(db, jon);
     expect(getBriefing(db, jon).seen).toBe(true);
+  });
+
+  it('hands over a repeating task once, not each time it comes round', () => {
+    const [bins] = createTasks(db, asAlex, [{ title: 'Bins out', assigneeId: jon.id, plannedDate: today, repeat: { mode: 'schedule', every: 1, unit: 'week' } }]);
+    expect(getBriefing(db, jon).handedOver.map((h) => h.task.title)).toEqual(['Bins out']);
+    completeTasks(db, asJon, [bins!.id]);
+    expect(listTasks(db, jon, { query: 'Bins' })).toHaveLength(1);
+    expect(getBriefing(db, jon).handedOver).toEqual([]);
   });
 
   it('names what on today can wait, and keeps how the day is looking', () => {

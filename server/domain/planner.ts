@@ -1,7 +1,8 @@
 // The planning engine: deterministic scores and rules that pick what to suggest and where things
 // fit, with plain reasons. The model can reword the reasons (server/ai/plan.ts), but the choices stay
 // here, so they're explainable and testable.
-import { and, eq, gt, ne } from 'drizzle-orm';
+import { and, eq, gt, lt, ne, notExists } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { joinWords, ordinal } from '../../shared/format.ts';
 import type { Db } from '../db/index.ts';
 import { activity, dayRecords, members, tasks, type DayRecord, type Member, type StoredSuggestion } from '../db/schema.ts';
@@ -9,6 +10,7 @@ import { addDays, daysBetween, planningDate, planningDayStart, weekday } from '.
 import { listEvents, type EventView } from './events.ts';
 import { DomainError, firstName } from './household.ts';
 import { DAY_FILL, DEFAULT_ESTIMATE_MINUTES, getLoad, loadLevel, outlooks, type DayLoad } from './load.ts';
+import { leadDays } from './repeat.ts';
 import { getTask, listTasks, type TaskDetail } from './tasks.ts';
 
 const SUGGESTIONS = 3;
@@ -97,6 +99,18 @@ function backlogFor(db: Db, me: Member) {
   return listTasks(db, me, { status: 'open', unplanned: true, assignee: { memberId: me.id, includeShared: true } });
 }
 
+/**
+ * The first day a repeating task is worth suggesting: near its deadline, not the day after it was
+ * last done, and never during a pause. Null for anything that can come up right away.
+ */
+function comesUpOn(t: Pick<TaskDetail, 'repeat' | 'pausedUntil' | 'dueDate'>): string | null {
+  if (!t.repeat) return null;
+  const near = t.dueDate && addDays(t.dueDate, -leadDays(t.repeat));
+  return [near, t.pausedUntil].filter((d) => d != null).sort().at(-1) || null;
+}
+
+const comesUpBy = (t: Parameters<typeof comesUpOn>[0], date: string) => (comesUpOn(t) ?? date) <= date;
+
 /** Due today or before: it's suggested whether or not it fits. */
 const dueBy = (t: Pick<TaskDetail, 'dueDate'>, today: string) => !!t.dueDate && t.dueDate <= today;
 
@@ -117,7 +131,7 @@ export function suggestForDay(
   const [todayLoad, ...ahead] = loads ?? getLoad(db, me, me, today, addDays(today, 14));
   let room = todayLoad!.capacityMinutes - todayLoad!.plannedMinutes;
   const left = backlogFor(db, me)
-    .filter((t) => !exclude.has(t.id) && (!rough || t.mustDo || dueBy(t, today)))
+    .filter((t) => !exclude.has(t.id) && comesUpBy(t, today) && (!rough || t.mustDo || dueBy(t, today)))
     .map((t) => {
       const createdOn = planningDate(me, Temporal.Instant.fromEpochMilliseconds(t.createdAt.getTime()));
       return { t, createdOn, score: score(t, today, createdOn) };
@@ -202,10 +216,20 @@ function handedOver(db: Db, me: Member, today: string): HandedOver[] {
     if (!a.taskId || detail?.to !== me.id) continue;
     found.set(a.taskId, { from: names.get(a.memberId ?? '') ?? 'Someone', note: detail.note ?? null, at: a.at.getTime() });
   }
+  // A repeating task was handed over once, with its first one, not each time it comes round.
+  const earlier = alias(tasks, 'earlier');
   const created = db
     .select({ id: tasks.id, by: tasks.createdById, at: tasks.createdAt })
     .from(tasks)
-    .where(and(eq(tasks.assigneeId, me.id), ne(tasks.createdById, me.id), gt(tasks.createdAt, since), eq(tasks.status, 'open')))
+    .where(
+      and(
+        eq(tasks.assigneeId, me.id),
+        ne(tasks.createdById, me.id),
+        gt(tasks.createdAt, since),
+        eq(tasks.status, 'open'),
+        notExists(db.select({ id: earlier.id }).from(earlier).where(and(eq(earlier.seriesId, tasks.seriesId), lt(earlier.createdAt, tasks.createdAt)))),
+      ),
+    )
     .all();
   for (const t of created) if (!found.has(t.id)) found.set(t.id, { from: names.get(t.by ?? '') ?? 'Someone', note: null, at: t.at.getTime() });
   const out: (HandedOver & { at: number })[] = [];
@@ -319,7 +343,7 @@ export function findGaps(db: Db, me: Member): DayPick[] {
   const today = planningDate(me);
   const end = addDays(today, GAP_HORIZON_DAYS);
   const due = backlogFor(db, me)
-    .filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= end)
+    .filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= end && comesUpBy(t, today))
     .sort((a, b) => (a.dueDate! < b.dueDate! ? -1 : a.dueDate! > b.dueDate! ? 1 : Number(b.mustDo) - Number(a.mustDo)));
   if (due.length === 0) return [];
   const last = due.at(-1)!.dueDate!;
@@ -361,7 +385,7 @@ export function planWeek(db: Db, me: Member): WeekPlan {
   const loads = getLoad(db, me, me, today, end);
   const days: Slot[] = loads.map((d) => ({ ...d, added: 0 }));
   const leftOver = listTasks(db, me, { plannedBefore: today, assignee: { memberId: me.id, includeShared: true } });
-  const candidates = [...leftOver, ...backlogFor(db, me)]
+  const candidates = [...leftOver, ...backlogFor(db, me).filter((t) => comesUpBy(t, end))]
     .map((t) => {
       const createdOn = planningDate(me, Temporal.Instant.fromEpochMilliseconds(t.createdAt.getTime()));
       // Left over from an earlier day counts like being overdue: it was meant to be done already.
@@ -375,7 +399,7 @@ export function planWeek(db: Db, me: Member): WeekPlan {
     const minutes = minutesOf(t);
     const deadline = t.dueDate && t.dueDate >= today && t.dueDate <= end ? t.dueDate : null;
     const urgent = !!t.plannedDate || (!!t.dueDate && t.dueDate <= end);
-    const allowed = deadline ? days.filter((d) => d.date <= deadline) : days;
+    const allowed = days.filter((d) => (!deadline || d.date <= deadline) && (t.plannedDate || comesUpBy(t, d.date)));
     const pick = lightest(allowed, minutes, fill);
     if (!pick || (!pick.fits && !urgent)) continue;
     pick.d.added += minutes;
