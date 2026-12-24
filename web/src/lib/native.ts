@@ -8,6 +8,7 @@
 import { App } from '@capacitor/app';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { useCallback, useEffect, useState } from 'react';
 import type { RichReminder } from '../../../shared/reminders.ts';
 import { loadRatio, loadWord } from '../components/ui.tsx';
 import { api, type Task, type Today, type UpcomingReminder } from './api.ts';
@@ -17,8 +18,8 @@ import { stageGesture } from './morph.ts';
 import { motionChoices } from './motion-settings.ts';
 import { setReminderArrival } from './reminder-arrival.ts';
 import { acceptServerReturn } from './server-sync.ts';
-import type { PhoneColors } from './theme-boot.ts';
 import { takeShadeActions, type ShadeAction } from './shade.ts';
+import type { PhoneColors } from './theme-boot.ts';
 
 /** Running inside the Android app. */
 export const native = Capacitor.isNativePlatform();
@@ -188,10 +189,23 @@ export async function askPhoneNotifyPermission(): Promise<'granted' | 'denied' |
 
 /**
  * Whether Android lets Amble show reminders on the minute ("Alarms and reminders" in its
- * settings). Without it they still show, sometimes a few minutes late while the phone is idle.
+ * settings). Without it they still show, up to an hour late. Android 14 and later start without it.
  */
-export async function exactReminders() {
+async function exactReminders() {
   return (await Reminders.checkExact()).granted;
+}
+
+/** Whether they can show on the minute (null outside the Android app), checked again on coming back from Android's settings. */
+export function useExactReminders() {
+  const [exact, setExact] = useState<boolean | null>(null);
+  const check = useCallback(() => (native ? void exactReminders().then(setExact, () => setExact(null)) : undefined), []);
+  useEffect(() => {
+    check();
+    const onVisible = () => document.visibilityState === 'visible' && check();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [check]);
+  return [exact, check] as const;
 }
 
 /** Opens Android's setting for reminders on the minute; when it's back, they're handed over again. */
@@ -329,6 +343,11 @@ export async function checkInBackground() {
   else await ReminderCheck.stop();
 }
 
+/** Stops the background check while Android won't let Amble show what it finds. */
+export async function stopCheckingInBackground() {
+  await ReminderCheck.stop().catch(() => {});
+}
+
 /** Takes every reminder back from the phone: notifications are off here. */
 export async function cancelPhoneReminders() {
   await Reminders.cancelAll().catch(() => {});
@@ -343,11 +362,6 @@ export async function cancelPhoneReminders() {
  */
 export async function showOnPhone(message: {
   title: string;
-/** Stops the background check while Android won't let Amble show what it finds. */
-export async function stopCheckingInBackground() {
-  await ReminderCheck.stop().catch(() => {});
-}
-
   body?: string;
   tag?: string;
   data?: { kind?: string; reminderId?: string; taskId?: string; at?: number };
