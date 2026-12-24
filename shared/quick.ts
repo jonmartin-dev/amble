@@ -80,6 +80,8 @@ interface Found {
   start: number;
   end: number;
   evening?: boolean;
+  /** Said as a day of the week, so once it's gone by it's next week's. */
+  weekday?: boolean;
 }
 
 /** Every day the text names, with where. */
@@ -94,13 +96,13 @@ function findDates(text: string, today: string): Found[] {
   each(/\b(?:on |for )?today\b/gi, (m) => add(m, today));
   each(/\btonight\b/gi, (m) => add(m, today, { evening: true }));
   each(/\b(?:on |for )?(?:the )?day after tomorrow\b/gi, (m) => add(m, addDaysIso(today, 2)));
-  each(/\b(?:on |for )?(?:tomorrow|tmrw|tmr)\b/gi, (m) => add(m, addDaysIso(today, 1)));
+  each(/\b(?:on |for )?(?:tomorrow|tmrw|tmr)( night)?\b/gi, (m) => add(m, addDaysIso(today, 1), { evening: Boolean(m[1]) }));
   each(/\b(?:this |on the )?weekend\b/gi, (m) => add(m, onWeekday(today, 6, false)));
   each(/\bnext weekend\b/gi, (m) => add(m, onWeekday(today, 6, true)));
   each(/\bnext week\b/gi, (m) => add(m, onWeekday(today, 1, true)));
-  each(new RegExp(`\\b(?:(on|this|next) )?(${DAY_WORD})\\b`, 'gi'), (m) => {
+  each(new RegExp(`\\b(?:(on|this|next) )?(${DAY_WORD})( night)?\\b`, 'gi'), (m) => {
     const day = weekdayNumber(m[2]!);
-    if (day) add(m, onWeekday(today, day, m[1]?.toLowerCase() === 'next'));
+    if (day) add(m, onWeekday(today, day, m[1]?.toLowerCase() === 'next'), { evening: Boolean(m[3]), weekday: true });
   });
   each(/\bin (\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|a couple of|a few) (days?|weeks?)\b/gi, (m) => {
     const n = amount(m[1]!.replace(/^a (couple|few) of$/i, '$1'));
@@ -127,13 +129,23 @@ interface FoundTime {
   minutes: number;
   start: number;
   end: number;
+  /** Said without am or pm, so naming the part of the day settles which. */
+  loose?: boolean;
 }
 
-/** Clock times: "at 3", "3pm", "at 15:30", "noon". Without am or pm, 1 to 6 is afternoon and 7 to 11 morning. */
+// What happens in the evening, so "dinner at 7" isn't breakfast.
+const EVENING_THINGS = /\b(?:dinner|supper|movie|concert|drinks|bedtime)\b/i;
+
+/**
+ * Clock times: "at 3", "3pm", "at 15:30", "noon". Without am or pm, 1 to 6 is afternoon and 7 to 11
+ * morning, or evening for something like dinner.
+ */
 function findTimes(text: string): FoundTime[] {
   const found: FoundTime[] = [];
+  const late = EVENING_THINGS.test(text);
   for (const m of text.matchAll(/\b(?:at |@ ?)?(noon|midday|midnight)\b/gi)) {
-    found.push({ minutes: m[1]!.toLowerCase() === 'midnight' ? 0 : 12 * 60, start: m.index!, end: m.index! + m[0].length });
+    const midnight = m[1]!.toLowerCase() === 'midnight';
+    found.push({ minutes: midnight ? 0 : 12 * 60, start: m.index!, end: m.index! + m[0].length, loose: midnight });
   }
   for (const m of text.matchAll(/\b(at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?=\W|$)/gi)) {
     const [, at, h, mm, ap] = m;
@@ -144,14 +156,34 @@ function findTimes(text: string): FoundTime[] {
     if (hour > 23 || minute > 59) continue;
     const pm = ap?.toLowerCase().startsWith('p');
     const explicit24h = Boolean(mm && h!.length === 2 && h!.startsWith('0'));
+    const loose = !ap && !explicit24h && hour >= 1 && hour <= 12;
     if (ap) hour = (hour % 12) + (pm ? 12 : 0);
-    else if (!explicit24h && hour >= 1 && hour <= 6) hour += 12;
-    found.push({ minutes: hour * 60 + minute, start: m.index!, end: m.index! + m[0].length });
+    else if (loose && (hour <= 6 || (late && hour < 12))) hour += 12;
+    found.push({ minutes: hour * 60 + minute, start: m.index!, end: m.index! + m[0].length, loose });
   }
   return found;
 }
 
 const bucket = (minutes: number): QuickTime => (minutes < 12 * 60 ? 'morning' : minutes < 17 * 60 ? 'afternoon' : 'evening');
+
+/** When a reminder goes out if only the part of the day was said; a day alone is the morning. */
+const PART_MINUTES: Record<QuickTime, number> = { morning: 9 * 60, afternoon: 14 * 60, evening: 18 * 60 };
+
+/** A clock time in the part of the day said with it: "tonight at 8" is 8pm. 12 tonight is the end of the day, 24:00. */
+function timeIn(part: QuickTime | undefined, t: FoundTime) {
+  if (!part || !t.loose) return t.minutes;
+  const clock = t.minutes % (12 * 60);
+  if (part === 'morning') return clock;
+  return clock + (part === 'evening' && clock < 60 ? 24 : 12) * 60;
+}
+
+const isoOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const minutesOf = (d: Date) => d.getHours() * 60 + d.getMinutes();
+/** A local date and minutes after midnight, as a moment. */
+function momentOf({ date, minutes }: { date: string; minutes: number }) {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(y!, m! - 1, d!, Math.floor(minutes / 60), minutes % 60);
+}
 
 /** `today` is the person's planning day (it turns over at 4am); `now` the clock, for reminders. */
 export function parseQuick(text: string, today: string, now = new Date()): QuickParse {
@@ -226,17 +258,33 @@ export function parseQuick(text: string, today: string, now = new Date()): Quick
   }
   const free = dates.filter((d) => !(out.spans.dueDate ?? []).some(([s, e]) => d.start >= s && d.end <= e));
 
-  // The reminder: the day and time said with it.
+  const parts = [...text.matchAll(/\b(?:in the |this )?(morning|afternoon|evening)\b/gi)].map((m) => ({ part: m[1]!.toLowerCase() as QuickTime, start: m.index, end: m.index + m[0].length }));
+
+  // The reminder: the day, part of the day and time said with it, or how long from now.
+  let remindOn: { weekday: boolean; part?: QuickTime; clock: boolean } | null = null;
   if (remind) {
     span('remindAt', remind.index, remind.index + remind[0].length);
+    const wait = [...text.matchAll(/\bin (?:about )?(\d{1,3}|an?|half an|one|two|three|four|five|six|seven|eight|nine|ten|a couple of|a few) (min(?:ute)?s?|h(?:ou)?rs?)\b/gi)].find((m) => inReminder(m.index));
     const day = free.find((d) => inReminder(d.start));
     const time = times.find((t) => inReminder(t.start));
-    if (day || time) {
+    const said = parts.find((p) => inReminder(p.start));
+    const part = said?.part ?? (day?.evening ? 'evening' : undefined);
+    if (wait) {
+      span('remindAt', wait.index, wait.index + wait[0].length);
+      const n = /^half/i.test(wait[1]!) ? 0.5 : amount(wait[1]!.replace(/^a (couple|few) of$|^a (few)$/i, '$1$2'));
+      const at = new Date(now.getTime() + n * (/^h/i.test(wait[2]!) ? 60 : 1) * 60_000);
+      out.remindAt = { date: isoOf(at), minutes: minutesOf(at) };
+      // Before 4am still belongs to the evening before.
+      const on = isoOf(new Date(at.getTime() - 4 * 60 * 60_000));
+      if (leading) out.plannedDate = on > today ? on : today;
+    } else if (day || time || said) {
       if (day) span('remindAt', day.start, day.end);
       if (time) span('remindAt', time.start, time.end);
-      out.remindAt = { date: day?.date ?? '', minutes: time?.minutes ?? (day?.evening ? 18 * 60 : 9 * 60) };
+      if (said && !leading) span('remindAt', said.start, said.end);
+      remindOn = { weekday: Boolean(day?.weekday), part, clock: time != null };
+      out.remindAt = { date: day?.date ?? '', minutes: time ? timeIn(part, time) : PART_MINUTES[part ?? 'morning'] };
       if (leading && day) out.plannedDate = day.date;
-      if (day?.evening) out.timeOfDay = 'evening';
+      if (leading && part) out.timeOfDay = part;
     }
   }
 
@@ -247,31 +295,42 @@ export function parseQuick(text: string, today: string, now = new Date()): Quick
     span('plannedDate', planned.start, planned.end);
     if (planned.evening) out.timeOfDay = 'evening';
   }
-  if (out.remindAt && !out.remindAt.date) {
+  if (out.remindAt && remindOn) {
+    const { weekday, part, clock } = remindOn;
+    const at = out.remindAt;
+    // Only the evening was said, or only today, and there's still some of it left.
+    const stillOn = !clock && (part === 'evening' || (part ?? bucket(minutesOf(now))) === bucket(minutesOf(now)));
     // A time alone: on the task's day, or today if that's still to come, else tomorrow.
-    const later = out.remindAt.minutes > now.getHours() * 60 + now.getMinutes();
-    out.remindAt.date = out.plannedDate ?? (later ? today : addDaysIso(today, 1));
-  }
-  if (out.remindAt) {
-    // A reminder can't be in the past. Gone by today, it's tomorrow's; a day that's over (Thursday,
-    // said after midnight), the next one.
-    const { date, minutes } = out.remindAt;
-    const [y, m, d] = date.split('-').map(Number);
-    if (new Date(y!, m! - 1, d!, Math.floor(minutes / 60), minutes % 60) <= now) {
-      const clockToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const moved = addDaysIso(date, date < clockToday ? 7 : 1);
-      if (out.plannedDate === date) out.plannedDate = moved;
-      out.remindAt.date = moved;
+    if (!at.date) at.date = out.plannedDate ?? (at.minutes > minutesOf(now) || (stillOn && part) ? today : addDaysIso(today, 1));
+    const day = at.date;
+    if (at.minutes >= 24 * 60) Object.assign(at, { date: addDaysIso(day, 1), minutes: at.minutes - 24 * 60 });
+    // A reminder can't be in the past.
+    if (momentOf(at) <= now) {
+      if (day === today && stillOn) {
+        // The usual time for it has gone by, so in an hour or so.
+        const half = 30 * 60_000;
+        const soon = new Date(Math.ceil((now.getTime() + 2 * half) / half) * half);
+        Object.assign(at, { date: isoOf(soon), minutes: minutesOf(soon) });
+      } else {
+        // A day of the week is next week's. Otherwise it's the next time the clock says that, which
+        // after midnight can still be on today's date.
+        if (weekday) at.date = addDaysIso(at.date, 7);
+        else {
+          at.date = at.date < isoOf(now) ? isoOf(now) : addDaysIso(at.date, 1);
+          if (momentOf(at) <= now) at.date = addDaysIso(at.date, 1);
+        }
+        if (out.plannedDate === day) out.plannedDate = at.date;
+      }
     }
   }
   if (out.remindAt && !out.plannedDate) out.plannedDate = out.remindAt.date;
 
   // The time of day: a word for it, or a clock time (which stays in the title, since tasks have no
   // exact times), or the reminder's, when it's on the task's own day.
-  const part = /\b(?:in the |this )?(morning|afternoon|evening)\b/i.exec(text);
-  if (part && inTask(part.index)) {
-    out.timeOfDay = part[1]!.toLowerCase() as QuickTime;
-    span('timeOfDay', part.index, part.index + part[0].length);
+  const part = parts[0];
+  if (part && inTask(part.start)) {
+    out.timeOfDay = part.part;
+    span('timeOfDay', part.start, part.end);
   } else if (!out.timeOfDay) {
     const time = leading ? undefined : times.find((t) => inTask(t.start));
     if (time) out.timeOfDay = bucket(time.minutes);

@@ -126,6 +126,16 @@ describe('turning answers into proposals', () => {
   });
 });
 
+describe('notes on a task already there', () => {
+  it('go after what it says, once', () => {
+    const [dentist] = createTasks(db, asJon, [{ title: 'Dentist', notes: 'Gate code 4417.' }]);
+    const change: Proposal = { kind: 'update', taskId: dentist!.id, title: 'Dentist', changes: { notes: 'At 2pm' } };
+    applyProposals(db, asJon, [change]);
+    applyProposals(db, asJon, [change]);
+    expect(getTask(db, jon, dentist!.id).notes).toBe('Gate code 4417.\nAt 2pm');
+  });
+});
+
 describe('reminders in smart add', () => {
   it('turns a local time into a reminder, and drops times that have passed or make no sense', () => {
     const [fence] = createTasks(db, asJon, [{ title: 'Fix the fence gate' }]);

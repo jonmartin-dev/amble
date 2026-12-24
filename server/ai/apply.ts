@@ -41,6 +41,9 @@ export function applyProposals(db: Db, actor: Actor, proposals: Proposal[]): App
     for (const p of proposals) {
       if (p.kind === 'update') {
         const { assigneeId, remindAt, ...changes } = p.changes;
+        // The model never sees a task's notes, so what it writes goes after them, not over them.
+        const before = getTask(db, me, p.taskId).notes?.trim();
+        if (before && changes.notes) changes.notes = before.includes(changes.notes.trim()) ? before : `${before}\n${changes.notes.trim()}`;
         updateTask(db, actor, p.taskId, {
           ...changes,
           groupId: group(changes.groupId),

@@ -85,6 +85,46 @@ describe('quick add without AI', () => {
     expect(read('remind me to stretch today at 9')).toMatchObject({ plannedDate: '2026-10-16', remindAt: { date: '2026-10-16', minutes: 9 * 60 } });
   });
 
+  it('takes the part of the day said with a reminder', () => {
+    const at = (text: string) => read(text).remindAt;
+    expect(read('remind me to call mom tonight at 8')).toEqual({ title: 'call mom', plannedDate: TODAY, timeOfDay: 'evening', remindAt: { date: TODAY, minutes: 20 * 60 } });
+    expect(at('remind me at 7:30 tonight to call mom')).toEqual({ date: TODAY, minutes: 19 * 60 + 30 });
+    expect(at('remind me at 6 tomorrow morning to pack')).toEqual({ date: '2026-10-16', minutes: 6 * 60 });
+    expect(read('remind me tomorrow evening to call mom')).toEqual({ title: 'call mom', plannedDate: '2026-10-16', timeOfDay: 'evening', remindAt: { date: '2026-10-16', minutes: 18 * 60 } });
+    expect(read('remind me this evening to call mom')).toEqual({ title: 'call mom', plannedDate: TODAY, timeOfDay: 'evening', remindAt: { date: TODAY, minutes: 18 * 60 } });
+    expect(at('remind me tomorrow afternoon to call mom')).toEqual({ date: '2026-10-16', minutes: 14 * 60 });
+    expect(at('remind me friday night to lock up')).toEqual({ date: '2026-10-16', minutes: 18 * 60 });
+    expect(at('remind me tonight at 12 to swap the laundry')).toEqual({ date: '2026-10-16', minutes: 0 });
+    // Said plainly, am and pm stand.
+    expect(at('remind me tonight at 8pm to call mom')).toEqual({ date: TODAY, minutes: 20 * 60 });
+    expect(read('pay rent friday, remind me tomorrow evening')).toEqual({ title: 'pay rent', plannedDate: '2026-10-16', timeOfDay: 'evening', remindAt: { date: '2026-10-16', minutes: 18 * 60 } });
+    expect(read('dinner at 7')).toEqual({ title: 'dinner at 7', timeOfDay: 'evening' });
+  });
+
+  it('reads a reminder some time from now', () => {
+    expect(read('remind me in 20 minutes to check the oven')).toEqual({ title: 'check the oven', plannedDate: TODAY, timeOfDay: 'morning', remindAt: { date: TODAY, minutes: 10 * 60 + 20 } });
+    expect(read('remind me to flip the laundry in an hour')).toMatchObject({ title: 'flip the laundry', remindAt: { date: TODAY, minutes: 11 * 60 } });
+    expect(read('remind me in half an hour to stretch').remindAt).toEqual({ date: TODAY, minutes: 10 * 60 + 30 });
+    vi.setSystemTime(new Date(2026, 9, 15, 23, 50));
+    expect(read('remind me in 20 minutes to check the oven')).toMatchObject({ plannedDate: TODAY, remindAt: { date: '2026-10-16', minutes: 10 } });
+  });
+
+  it("reminds later the same day when only the day was said and its usual time has gone by", () => {
+    expect(read('remind me today to call the vet')).toMatchObject({ plannedDate: TODAY, remindAt: { date: TODAY, minutes: 11 * 60 } });
+    vi.setSystemTime(new Date(2026, 9, 15, 19, 10));
+    expect(read('remind me to take out the trash tonight')).toMatchObject({ title: 'take out the trash', plannedDate: TODAY, remindAt: { date: TODAY, minutes: 20 * 60 + 30 } });
+    expect(read('remind me this evening to take out the trash').remindAt).toEqual({ date: TODAY, minutes: 20 * 60 + 30 });
+  });
+
+  it('goes by the clock after midnight, before the day turns over', () => {
+    // 12:30am on Friday, still Thursday's planning day until 4am.
+    vi.setSystemTime(new Date(2026, 9, 16, 0, 30));
+    expect(read('remind me to take the pills at 8am')).toMatchObject({ plannedDate: '2026-10-16', remindAt: { date: '2026-10-16', minutes: 8 * 60 } });
+    expect(read('remind me at 1am to stop reading').remindAt).toEqual({ date: '2026-10-16', minutes: 60 });
+    expect(read('remind me today at 9am to call the bank').remindAt).toEqual({ date: '2026-10-16', minutes: 9 * 60 });
+    expect(read('remind me tonight at 8 to call mom').remindAt).toEqual({ date: '2026-10-16', minutes: 20 * 60 });
+  });
+
   it("moves a reminder that's gone by after midnight to the next one", () => {
     // 12:30am on Friday, still Thursday's planning day until 4am.
     vi.setSystemTime(new Date(2026, 9, 16, 0, 30));
