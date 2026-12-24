@@ -295,7 +295,7 @@ export function SyncSettings() {
             </div>
           )}
           <SectionTitle>Stop</SectionTitle>
-          <button type="button" disabled={busy} onClick={stop} className={quiet}>
+          <button type="button" disabled={busy} onClick={() => setConfirmStop(true)} className={quiet}>
             Stop syncing on this device
           </button>
         </>
