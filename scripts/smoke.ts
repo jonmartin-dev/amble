@@ -398,8 +398,15 @@ await check('quick add puts lines on a list picked in the row, as typed', async 
   await until(p, `Added 2 items to ${name}.`);
   const { groups } = (await (await local(p).get(`/groups`)).json()) as { groups: { id: string; name: string }[] };
   const trip = groups.find((g) => g.name === name)!;
-  const { open } = (await (await local(p).get(`/lists/${trip.id}`)).json()) as { open: { name: string }[] };
-  for (const item of [`phone charger ${run}`, `slippers ${run}`]) if (!open.some((i) => i.name === item)) throw new Error(`${item} is not on ${name}`);
+  // The sheet says it's added as it's written, one item after another, so the last lands a moment later.
+  const items = [`phone charger ${run}`, `slippers ${run}`];
+  let missing = items;
+  for (let i = 0; i < 20 && missing.length; i++) {
+    const { open } = (await (await local(p).get(`/lists/${trip.id}`)).json()) as { open: { name: string }[] };
+    missing = items.filter((item) => !open.some((o) => o.name === item));
+    if (missing.length) await p.waitForTimeout(100);
+  }
+  if (missing.length) throw new Error(`${missing[0]} is not on ${name}`);
   await p.keyboard.press('Escape');
 });
 
