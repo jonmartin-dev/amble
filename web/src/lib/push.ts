@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api.ts';
 import { kvDel, kvGet, kvSet } from './idb.ts';
-import { askPhoneNotifyPermission, cancelPhoneReminders, checkInBackground, native, phoneNotifyPermission, schedulePhoneReminders } from './native.ts';
+import { askPhoneNotifyPermission, cancelPhoneReminders, checkInBackground, native, phoneNotifyPermission, schedulePhoneReminders, stopCheckingInBackground } from './native.ts';
 
 /**
  * - unsupported: this browser can't show notifications from a web app.
@@ -105,6 +105,8 @@ export async function disablePush() {
 export async function syncPhoneReminders() {
   if (!native || !(await currentSubscription())) return;
   await schedulePhoneReminders();
+  // Turned off in Android's settings since: nothing can show, so there's nothing to look for either.
+  if ((await phoneNotifyPermission()) !== 'granted') return stopCheckingInBackground();
   await checkInBackground();
 }
 

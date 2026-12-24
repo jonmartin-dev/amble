@@ -343,6 +343,11 @@ export async function cancelPhoneReminders() {
  */
 export async function showOnPhone(message: {
   title: string;
+/** Stops the background check while Android won't let Amble show what it finds. */
+export async function stopCheckingInBackground() {
+  await ReminderCheck.stop().catch(() => {});
+}
+
   body?: string;
   tag?: string;
   data?: { kind?: string; reminderId?: string; taskId?: string; at?: number };
@@ -555,7 +560,8 @@ export function startPhone({ open, changed, resumed }: { open: (path: string) =>
       const { applyTheme, loadLocalTheme } = await import('./theme.ts');
       applyTheme(loadLocalTheme());
       void updateTodayWidget().catch(() => {});
-      void schedulePhoneReminders().catch(() => {});
+      const { syncPhoneReminders } = await import('./push.ts');
+      void syncPhoneReminders().catch(() => {});
     }, () => {});
   recolor();
   void drainPhoneActions();
