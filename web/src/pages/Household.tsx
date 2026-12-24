@@ -10,6 +10,7 @@ import { useDriveSync } from '../lib/drive-sync.ts';
 import { expressive } from '../lib/motion.ts';
 import { useMe, useMembers } from '../lib/queries.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
+import { wrote } from '../lib/sync.ts';
 
 export function Household() {
   const me = useMe();
@@ -45,7 +46,10 @@ export function Household() {
   });
   const remove = useMutation({
     mutationFn: (m: HouseholdMember) => api(`/members/${m.id}`, { method: 'DELETE' }),
-    onSuccess: (_, m) => snack({ message: `Removed ${m.name}` }),
+    onSuccess: (_, m) => {
+      snack({ message: `Removed ${m.name}` });
+      wrote(`/members/${m.id}`, 'DELETE');
+    },
     onError,
     onSettled: refresh,
   });
@@ -211,7 +215,7 @@ export function Household() {
       <ConfirmSheet
         open={removing != null}
         title={removing ? `Remove ${removing.name}?` : 'Remove person?'}
-        body={removing ? `Remove ${removing.name} from the household? Their tasks stay, unassigned.` : ''}
+        body={removing ? `Remove ${removing.name} from the household? Their tasks stay, unassigned. Anything in groups and lists only they can see is deleted.` : ''}
         confirmLabel="Remove"
         destructive
         onClose={() => setRemoving(null)}

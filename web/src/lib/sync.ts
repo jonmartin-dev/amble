@@ -107,6 +107,14 @@ export function queue(op: { method: 'POST' | 'PATCH' | 'DELETE'; path: string; b
   return run;
 }
 
+/**
+ * Says a change was written, for one that went to the database directly because the screen needed its
+ * answer. Like any other, it's refreshed on screen, synced, and passed on to the phone's reminders.
+ */
+export function wrote(path: string, method: SentOp['method'] = 'POST') {
+  handlers?.onSent([{ method, path }]);
+}
+
 /** Empties the reminder mailbox, for a device someone else takes over. */
 export async function discardQueue() {
   await clearOps();

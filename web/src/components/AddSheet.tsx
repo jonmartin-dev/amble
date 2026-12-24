@@ -28,7 +28,7 @@ import { useMotion } from '../lib/motion-settings.ts';
 import { peekOrigin } from '../lib/morph.ts';
 import { useSend, useTaskActions } from '../lib/mutations.ts';
 import { useAi, useGroups, useMe, useMembers } from '../lib/queries.ts';
-import { useSyncState } from '../lib/sync.ts';
+import { useSyncState, wrote } from '../lib/sync.ts';
 import { DateChip, GroupChips, PersonChips, TimeChips, WhenChips } from './fields.tsx';
 import { GroupIcon } from './icons.tsx';
 import { ProposalCard, type Draft } from './ProposalCard.tsx';
@@ -473,7 +473,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
     setApplying(true);
     api<Applied>('/smart-add/apply', { method: 'POST', body: JSON.stringify({ proposals: chosen.map((d) => d.proposal) }) })
       .then((r) => {
-        refresh();
+        wrote('/smart-add/apply');
         const onlyTasks = r.added > 0 && r.added === chosen.length;
         setDoneMessage(appliedMessage(r));
         setAdded(onlyTasks ? { ids: r.taskIds } : null);
