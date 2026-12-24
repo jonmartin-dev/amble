@@ -374,6 +374,19 @@ describe('groups', () => {
     expect(getTask(db, jon, shared!.id).assigneeId).toBeNull();
   });
 
+  it('leaves a task someone removed while its group was archived removed', () => {
+    const calls = resolveGroup(db, jon, 'Calls');
+    const [mom, bank] = createTasks(db, asJon, [
+      { title: 'Call mom', groupId: calls.id },
+      { title: 'Call the bank', groupId: calls.id },
+    ]);
+    archiveGroup(db, asJon, calls.id);
+    archiveTasks(db, asJon, [bank!.id]);
+    archiveGroup(db, asJon, calls.id, true);
+    expect(getTask(db, jon, mom!.id)).toMatchObject({ status: 'open', groupId: calls.id });
+    expect(getTask(db, jon, bank!.id)).toMatchObject({ status: 'archived', groupId: calls.id });
+  });
+
   it('puts a restored task in no group when its group was archived meanwhile', () => {
     const calls = resolveGroup(db, jon, 'Calls');
     const [mom] = createTasks(db, asJon, [{ title: 'Call mom', groupId: calls.id }]);

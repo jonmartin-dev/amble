@@ -232,13 +232,15 @@ export function archiveGroup(db: Db, actor: Actor, ref: string, restore = false)
       .get();
     const moved = ((last?.detail as { movedTasks?: string[] } | null)?.movedTasks ?? []).filter(Boolean);
     if (moved.length) {
-      db.update(tasks)
-        .set({ groupId: group.id, updatedAt: new Date() })
-        .where(and(inArray(tasks.id, moved), isNull(tasks.groupId)))
-        .run();
+      // The ones archived with a private group never left it. First, so one someone removed after a
+      // shared group's tasks moved out isn't taken for one of those once it's back in the group.
       db.update(tasks)
         .set({ status: 'open', updatedAt: new Date() })
         .where(and(inArray(tasks.id, moved), eq(tasks.groupId, group.id), eq(tasks.status, 'archived')))
+        .run();
+      db.update(tasks)
+        .set({ groupId: group.id, updatedAt: new Date() })
+        .where(and(inArray(tasks.id, moved), isNull(tasks.groupId)))
         .run();
     }
     const restored = db.update(groups).set({ archivedAt: null }).where(eq(groups.id, group.id)).returning().get();
