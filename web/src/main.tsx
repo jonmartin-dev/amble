@@ -138,6 +138,15 @@ function SyncBridge() {
     navigator.serviceWorker?.addEventListener('message', onMessage);
     return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
   }, [snack]);
+  // A new day while Amble is open: what's planned, carried over and due is all read again.
+  const today = useToday();
+  const readFor = useRef(today);
+  useEffect(() => {
+    if (readFor.current === today) return;
+    readFor.current = today;
+    refreshViews(qc);
+    phoneChanged();
+  }, [today, qc]);
   // On a device, the worker says when something changed by itself, like a size guess.
   useEffect(
     () =>
