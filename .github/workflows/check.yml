@@ -21,3 +21,17 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:wasm
+      - run: pnpm build
+
+  # The Android app, which nothing above compiles. The runner comes with the SDK and JDK 21.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: pnpm install --frozen-lockfile
+      - run: JAVA_HOME="$JAVA_HOME_21_X64" node scripts/android.ts build
