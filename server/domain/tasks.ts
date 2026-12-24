@@ -615,6 +615,9 @@ function takeBackNext(db: Db, task: TaskDetail) {
   const nextId = (last?.detail as { next?: { id?: string } } | null)?.next?.id;
   if (!nextId) return;
   const next = db.select().from(tasks).where(eq(tasks.id, nextId)).get();
+  // A photo added to it since doesn't touch the task itself, but it's someone's all the same.
+  const copied = new Set(task.files.map((f) => uuidFrom(`${nextId}:file:${f.id}`)));
+  if (attachmentsFor(db, [nextId]).get(nextId)?.some((f) => !copied.has(f.id))) return;
   if (next && next.status === 'open' && next.createdAt.getTime() === next.updatedAt.getTime()) {
     db.delete(tasks).where(eq(tasks.id, next.id)).run();
   }

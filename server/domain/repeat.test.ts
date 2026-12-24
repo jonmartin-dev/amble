@@ -4,6 +4,7 @@ import { openDatabase, type Db } from '../db/index.ts';
 import { members, type Member } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import { addDays, planningDate } from '../lib/dates.ts';
+import { addAttachment } from './files.ts';
 import type { Actor } from './household.ts';
 import { anchorRule, cleanRepeat, firstOccurrence, matches, nextDate } from './repeat.ts';
 import { snoozeReminder } from './reminders.ts';
@@ -117,6 +118,22 @@ describe('repeating tasks', () => {
     updateTask(db, asJon, next.id, { notes: 'Recycling too' });
     completeTasks(db, asJon, [task!.id], false);
     expect(listTasks(db, jon, { query: 'Bins' })).toHaveLength(2);
+  });
+
+  it('keeps a next one that has a photo of its own by then', () => {
+    const photo = (name: string) => ({ name, mime: 'image/png', sha256: name.repeat(64).slice(0, 64), size: 10 });
+    const [task] = createTasks(db, asJon, [{ title: 'Bins out', plannedDate: today, repeat: { mode: 'schedule', every: 1, unit: 'day' } }]);
+    addAttachment(db, asJon, task!.id, photo('a'));
+    const open = () => listTasks(db, jon, { query: 'Bins' });
+    completeTasks(db, asJon, [task!.id]);
+    expect(open()[0]!.files).toHaveLength(1);
+    completeTasks(db, asJon, [task!.id], false);
+    expect(open().map((t) => t.id)).toEqual([task!.id]);
+
+    completeTasks(db, asJon, [task!.id]);
+    addAttachment(db, asJon, open()[0]!.id, photo('b'));
+    completeTasks(db, asJon, [task!.id], false);
+    expect(open()).toHaveLength(2);
   });
 
   it('dates "after" ones from when they were done, and skips and pauses', () => {
