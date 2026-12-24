@@ -95,7 +95,7 @@ Then run `deploy/setup.sh --check`. When it says `Reachable at` your address, th
 
 The script ends with a QR code and a code like `ABCD-EFGH`. Install the app on your phone ([android.md](android.md)), choose **Use my own server**, then **Scan the code**, and scan it from the screen. You're in as the admin, and what's on the phone comes along. On an iPhone or a computer, open the link the script printed instead.
 
-That code works once and lasts a day. `deploy/setup.sh --admin-code` makes another any time, which is also how you get back in if every phone that was in is lost.
+That code works once and lasts a day. `deploy/setup.sh --admin-code` makes another any time, which is also how you get back in if every phone that was in is lost. To sign a lost phone out, open Settings, Your server on another device and find it under Where you're signed in.
 
 ### 6. Add everyone else
 

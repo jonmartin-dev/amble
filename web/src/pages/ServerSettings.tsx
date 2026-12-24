@@ -11,12 +11,14 @@ import OpenInNew from '~icons/material-symbols/open-in-new-rounded';
 import { JoinCode } from '../components/JoinCode.tsx';
 import { ConfirmSheet, ListGroup, SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { api, ApiError, displayEmail, type ServerSettings as Settings } from '../lib/api.ts';
-import { dateTimeLabel } from '../lib/dates.ts';
+import { dateTimeLabel, shortDateOf } from '../lib/dates.ts';
 import { useDriveSync } from '../lib/drive-sync.ts';
 import { useServerSettings } from '../lib/queries.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
 
 const quiet = 'rounded-full px-4 py-2.5 text-sm font-medium text-primary hover:bg-surface-high disabled:opacity-40';
+
+type Device = NonNullable<Settings['devices']>[number];
 
 const when = (iso: string | null) => (iso ? dateTimeLabel(iso) : 'never');
 
@@ -74,7 +76,17 @@ function Loaded({ data }: { data: Settings }) {
     onError: failed,
   });
 
+  const signOut = useMutation({
+    mutationFn: (d: Device) => api(`/sync/server/settings/devices/${d.id}`, { method: 'DELETE' }),
+    onSuccess: (_, d) => {
+      snack({ message: `Signed out ${d.name}` });
+      void refresh();
+    },
+    onError: failed,
+  });
+
   const [confirmStopDrive, setConfirmStopDrive] = useState(false);
+  const [signingOut, setSigningOut] = useState<Device | null>(null);
 
   return (
     <>
@@ -98,6 +110,23 @@ function Loaded({ data }: { data: Settings }) {
       <div className="mt-3">
         <JoinCode url={data.url} admin={data.me.role === 'admin'} />
       </div>
+
+      {data.devices && (
+        <>
+          <SectionTitle>Where you're signed in</SectionTitle>
+          <ListGroup
+            rows={data.devices.map((d) => ({
+              title: d.name,
+              subtitle: d.current ? 'This device' : `Signed in ${when(d.createdAt)} · last used ${shortDateOf(d.lastSeenAt)}`,
+              trailing: !d.current && (
+                <button type="button" disabled={signOut.isPending} onClick={() => setSigningOut(d)} aria-label={`Sign out ${d.name}`} className={quiet}>
+                  Sign out
+                </button>
+              ),
+            }))}
+          />
+        </>
+      )}
 
       <SectionTitle>Claude and ChatGPT</SectionTitle>
       <ListGroup
@@ -172,6 +201,15 @@ function Loaded({ data }: { data: Settings }) {
           )}
         </>
       )}
+      <ConfirmSheet
+        open={signingOut != null}
+        title={`Sign out ${signingOut?.name ?? 'this device'}?`}
+        body="It stops syncing, and getting back in takes a new code. What's already on it stays there."
+        confirmLabel="Sign out"
+        destructive
+        onClose={() => setSigningOut(null)}
+        onConfirm={() => signingOut && signOut.mutate(signingOut)}
+      />
       <ConfirmSheet
         open={confirmStopDrive}
         title="Stop syncing with Drive?"
