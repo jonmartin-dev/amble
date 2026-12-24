@@ -1,7 +1,8 @@
 // When repeating tasks come back. A series holds the rule; only one open task per series exists
 // at a time, and finishing it makes the next one.
 import { z } from 'zod';
-import type { Repeat } from '../../shared/repeat.ts';
+import type { Task } from '../db/schema.ts';
+import { repeatOn, type Repeat } from '../../shared/repeat.ts';
 import { DomainError } from './household.ts';
 
 export type { Repeat };
@@ -125,6 +126,16 @@ export function nextDate(rule: Repeat, anchor: string, current: string | null, d
   }
   const after = current && current > doneOn ? current : doneOn;
   return firstOccurrence(rule, anchor, plain(after).add({ days: 1 }).toString(), pausedUntil);
+}
+
+/** The date a repeating task is on now: its day, or its deadline where the rule sets that. */
+export function currentDate(task: Pick<Task, 'plannedDate' | 'dueDate'>, rule: Repeat) {
+  return repeatOn(rule) === 'due' ? task.dueDate : task.plannedDate;
+}
+
+/** The rule's own date for a task, wherever it has been moved since. */
+export function ruleDate(task: Pick<Task, 'plannedDate' | 'dueDate' | 'seriesDate'>, rule: Repeat) {
+  return task.seriesDate ?? currentDate(task, rule);
 }
 
 /** A repeat rule as the API and the connector accept it. */

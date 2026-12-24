@@ -123,6 +123,9 @@ export const tasks = sqliteTable(
     completedById: text('completed_by_id').references(() => members.id, { onDelete: 'set null' }),
     handedBackNote: text('handed_back_note'),
     seriesId: text('series_id').references(() => series.id, { onDelete: 'set null' }),
+    // Which of its series' dates this one is, kept when it's moved to another day: the next one's
+    // dates and reminders count from here. Null on one made before this was kept, until it's moved.
+    seriesDate: text('series_date'),
     // A trip for a list, like a grocery run: the task opens the list and counts what's left on it.
     listId: text('list_id').references(() => groups.id, { onDelete: 'set null' }),
     sortOrder: integer('sort_order').notNull().default(0),
@@ -372,6 +375,9 @@ export const reminders = sqliteTable(
       .notNull()
       .references(() => members.id, { onDelete: 'cascade' }),
     fireAt: integer('fire_at', { mode: 'timestamp_ms' }).notNull(),
+    // For a repeating task, when it would have gone out had it not been snoozed or its task moved:
+    // the next one's reminder counts from here. Null when that's the time above.
+    usualAt: integer('usual_at', { mode: 'timestamp_ms' }),
     sentAt: integer('sent_at', { mode: 'timestamp_ms' }),
     // How it went once its time came: shown on a device, no device to show it on, or not sent
     // because the task was done or removed by then.
