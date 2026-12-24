@@ -10,8 +10,8 @@ import { PageHeader } from '../components/PageHeader.tsx';
 import { TaskRow } from '../components/TaskRow.tsx';
 import { Chip, LoadRing, loadWord, minutesLabel, ScrollRow, SectionTitle, SectionToggle, titleAction } from '../components/ui.tsx';
 import type { DayLoad, Task, TimeOfDay } from '../lib/api.ts';
-import { briefingDue } from '../lib/briefing.ts';
-import { firstName, longDate, planningDate } from '../lib/dates.ts';
+import { briefingDue, rememberShown } from '../lib/briefing.ts';
+import { firstName, longDate, planningDate, todayIso } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
 import { useTaskActions } from '../lib/mutations.ts';
 import { useBriefing, useEvents, useMe, useMembers, useToday } from '../lib/queries.ts';
@@ -117,11 +117,22 @@ export function Today() {
 
   // The first open of the day starts with the briefing, which the app usually opens before Today
   // shows at all (main.tsx). This catches the rest: a slow start, or the app brought back on a new
-  // day, without pulling someone away from a task or list they opened directly from a notification.
+  // day, without pulling someone away from a task or list they opened directly from a notification,
+  // or from Today itself once they've touched it.
   useEffect(() => {
     if (onToday && briefing.isFetchedAfterMount && briefingDue(briefing.data)) void navigate({ to: '/briefing' });
   }, [onToday, briefing.data, briefing.isFetchedAfterMount, navigate]);
 
+  useEffect(() => {
+    if (!onToday) return;
+    const using = () => rememberShown(todayIso());
+    window.addEventListener('pointerdown', using, true);
+    window.addEventListener('keydown', using, true);
+    return () => {
+      window.removeEventListener('pointerdown', using, true);
+      window.removeEventListener('keydown', using, true);
+    };
+  }, [onToday]);
   const today = data?.today ?? '';
   const row = (t: Task, { showDay = false, showTime = true } = {}) => (
     <TaskRow task={t} today={today} meId={me?.id ?? ''} onMove={setMoving} showDay={showDay} showTime={showTime} />
