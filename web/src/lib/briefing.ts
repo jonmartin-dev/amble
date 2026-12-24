@@ -20,7 +20,13 @@ export function briefingDue(b: BriefingData | undefined) {
   return b.load.tasks > 0 || b.carriedOver.length > 0 || b.handedOver.length > 0 || b.suggestions.length > 0 || b.events.length > 0;
 }
 
+/**
+ * The day's briefing has had its chance to open by itself: it did, or the person is already using
+ * Today. From then on it waits to be opened, so adding a task to an empty day (or one arriving by
+ * sync) doesn't swap the page under someone's finger.
+ */
 export function rememberShown(date: string) {
+  if (briefingShown(date)) return;
   try {
     sessionStorage.setItem(SHOWN_KEY, date);
   } catch {

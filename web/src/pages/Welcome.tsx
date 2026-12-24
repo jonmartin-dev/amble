@@ -25,6 +25,7 @@ import { FILL_CHOICES, START_CHOICES } from '../lib/capacity.ts';
 import { joinHousehold } from '../lib/drive-sync.ts';
 import { expressive } from '../lib/motion.ts';
 import { PROJECT_URL } from '../lib/project.ts';
+import { onceSheetsClose, useBackToClose } from '../lib/viewport.ts';
 
 function Frame({ children }: { children: React.ReactNode }) {
   return (
@@ -77,9 +78,10 @@ function StepIn({ step, children }: { step: Step; children: React.ReactNode }) {
 /**
  * The first screens: what Amble is, said plainly; then a name to start with, or a way back in to a
  * household that already uses it; then, for someone starting fresh, two optional questions that
- * size their days, and a word about the optional AI.
+ * size their days, and a word about the optional AI. `onSettingUp` keeps it on screen for those last
+ * steps, when the device already has its person.
  */
-export function Welcome() {
+export function Welcome({ onSettingUp }: { onSettingUp: (on: boolean) => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>(joining ? 'you' : 'intro');
@@ -92,6 +94,10 @@ export function Welcome() {
   const copy = useRestoreCopy();
   // Came from the code: joining comes first, with starting alone a step aside.
   const [joinFirst, setJoinFirst] = useState(joining);
+  const [entering, setEntering] = useState(false);
+  // The phone's Back goes a step back rather than out of Amble.
+  useBackToClose(step === 'you' && !joining, () => setStep('intro'));
+  useBackToClose(step === 'ai' && !entering, () => setStep('days'));
 
   // Sync is on now: the views and the sync loop (which read "off" when the app opened) catch up.
   const joined = () => Promise.all([qc.invalidateQueries(), refreshStatus().catch(() => null)]);
@@ -140,10 +146,12 @@ export function Welcome() {
     if (!name.trim() || saving) return;
     setSaving(true);
     setError(null);
+    onSettingUp(true);
     try {
       await api<{ member: Member }>('/device/start', { method: 'POST', body: JSON.stringify({ name: name.trim() }) });
       setStep('days');
     } catch (err) {
+      onSettingUp(false);
       setError(err instanceof ApiError ? err.message : "That didn't work. Try again.");
     } finally {
       setSaving(false);
@@ -160,8 +168,12 @@ export function Welcome() {
   };
 
   const enter = async (to?: '/settings/ai') => {
+    setEntering(true);
     await qc.invalidateQueries();
-    if (to) void navigate({ to });
+    onceSheetsClose(() => {
+      onSettingUp(false);
+      if (to) void navigate({ to });
+    });
   };
 
   const primary = 'press h-14 rounded-full bg-primary px-6 text-lg font-medium text-on-primary disabled:opacity-40';
@@ -306,10 +318,10 @@ export function Welcome() {
               </p>
             </div>
             <div className="mt-8 flex flex-col gap-1">
-              <button type="button" onClick={() => void enter()} className={primary}>
+              <button type="button" onClick={() => void enter()} disabled={entering} className={primary}>
                 Start planning
               </button>
-              <button type="button" onClick={() => void enter('/settings/ai')} className={quiet}>
+              <button type="button" onClick={() => void enter('/settings/ai')} disabled={entering} className={quiet}>
                 Add an AI model now
               </button>
             </div>

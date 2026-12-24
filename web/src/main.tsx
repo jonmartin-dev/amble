@@ -215,6 +215,9 @@ function Root() {
     return () => window.removeEventListener(QUICK_ADD, add);
   }, []);
   const memberId = session.data?.member?.id;
+  // Setup makes the person partway through, with two steps still to go. It says when it's done, or
+  // the next time the session is read (a minute in, or coming back to the app) would cut it short.
+  const [settingUp, setSettingUp] = useState(false);
   useSyncMemberTheme();
 
   // Opened at Today on the day's first open, the briefing comes first. Which one is settled before
@@ -370,7 +373,7 @@ function Root() {
   if (deviceState !== 'ready' && deviceState !== 'starting') return <DeviceBlocked state={deviceState} />;
   if (session.isPending) return <div className="min-h-dvh" />;
   if (!session.data && session.isError) return <StartFailed error={session.error} />;
-  if (!session.data?.member) return <Welcome />;
+  if (!session.data?.member || settingUp) return <Welcome onSettingUp={setSettingUp} />;
   // Settling which page comes first (above).
   if (opening && shown === '/') return <div className="min-h-dvh" />;
 
