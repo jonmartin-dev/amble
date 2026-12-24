@@ -145,7 +145,8 @@ public class RemindersPlugin extends Plugin {
         JSObject colors = call.getObject("colors");
         if (colors != null) ReminderNotification.saveColors(context, colors);
         JSObject reminder = call.getObject("reminder");
-        boolean ok = reminder != null && ReminderNotification.show(context, reminder, false);
+        // The sample can be shown any number of times; a reminder once for its time.
+        boolean ok = reminder != null && (reminder.optBoolean("isTest", false) ? ReminderNotification.show(context, reminder, false) : ReminderAlarm.showOnce(context, reminder));
         JSObject res = new JSObject();
         res.put("ok", ok);
         call.resolve(res);

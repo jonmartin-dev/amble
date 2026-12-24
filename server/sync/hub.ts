@@ -23,7 +23,7 @@ import type { Db } from '../db/index.ts';
 import { attachments, groups, members, tasks, type Member } from '../db/schema.ts';
 import { FileTooBig, tooBigMessage, type FileStore } from '../domain/files.ts';
 import { openReminderTimes, upcomingReminders } from '../domain/reminders.ts';
-import { richReminder } from '../notify/reminders.ts';
+import { richReminder, STALE_MS } from '../notify/reminders.ts';
 import type { Env } from '../env.ts';
 import { html, page } from '../pages.ts';
 import { pack, unpack } from './drive.ts';
@@ -261,14 +261,12 @@ export function registerSyncHub(
   });
 
   // Lightweight reminder check for Android's background worker: only this member's coming reminders
-  // and open reminder times, avoiding downloading the full household SyncState every 15 minutes.
+  // (with those of the last few hours, which a phone may only now be hearing of) and open reminder times, avoiding downloading the full household SyncState every 15 minutes.
   app.get('/sync/reminders', (c) => {
     const member = deviceMember(c);
     if (!member) return c.json({ error: 'Sign in again.' }, 401);
-    const now = Date.now();
     const coming: Record<string, ReturnType<typeof richReminder>> = {};
-    for (const r of upcomingReminders(db, member)) {
-      if (r.at.getTime() <= now) continue;
+    for (const r of upcomingReminders(db, member, new Date(Date.now() - STALE_MS))) {
       coming[r.id] = richReminder(r.id, r.task, r.context, member, r.at);
       if (Object.keys(coming).length >= 100) break;
     }

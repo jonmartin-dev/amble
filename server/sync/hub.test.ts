@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ask, createAi, type Ai } from '../ai/client.ts';
@@ -8,7 +9,7 @@ import { createOidc } from '../auth/oidc.ts';
 import { createSession } from '../auth/sessions.ts';
 import { config, type Config } from '../config.ts';
 import { openDatabase, SCHEMA } from '../db/index.ts';
-import { aiUsage, members } from '../db/schema.ts';
+import { aiUsage, members, reminders } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import { createTasks, listTasks } from '../domain/tasks.ts';
 import { memoryFiles } from '../lib/memory-files.ts';
@@ -476,6 +477,14 @@ describe('syncing with the household’s own server', () => {
 
     const unchanged = await home.app.request(`${HOME}/sync/reminders`, { headers: { authorization: `Bearer ${samToken}`, 'if-none-match': etag! } });
     expect(unchanged.status).toBe(304);
+
+    // One that has just gone by is still there, for a phone that didn't hear of it in time; an old one isn't.
+    const [first] = home.db.select().from(reminders).all();
+    home.db.update(reminders).set({ fireAt: new Date(Date.now() - 5 * 60_000), sentAt: new Date() }).where(eq(reminders.id, first!.id)).run();
+    const coming = async () => Object.keys(((await (await home.app.request(`${HOME}/sync/reminders`, { headers: { authorization: `Bearer ${samToken}` } })).json()) as { coming: object }).coming);
+    expect(await coming()).toContain(first!.id);
+    home.db.update(reminders).set({ fireAt: new Date(Date.now() - 7 * 60 * 60_000) }).where(eq(reminders.id, first!.id)).run();
+    expect(await coming()).not.toContain(first!.id);
 
     // Ali has no reminders and sees none of Sam's.
     const aliRes = await home.app.request(`${HOME}/sync/reminders`, { headers: { authorization: `Bearer ${aliToken}` } });

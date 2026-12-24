@@ -7,6 +7,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.Iterator;
 import java.util.Objects;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -41,8 +42,9 @@ public class ReminderCheckPlugin extends Plugin {
             !Objects.equals(email, prefs.getString(ReminderCheck.EMAIL, null));
         if (fresh) {
             ReminderCheck.arm(context, prefs, new JSONObject());
-            prefs.edit().remove(ReminderCheck.MD5).apply();
+            prefs.edit().remove(ReminderCheck.MD5).remove(ReminderCheck.REMINDERS_ETAG).remove(ReminderCheck.SEEN).apply();
         }
+        long now = System.currentTimeMillis();
         prefs
             .edit()
             .putBoolean(ReminderCheck.ON, true)
@@ -51,6 +53,7 @@ public class ReminderCheckPlugin extends Plugin {
             .putString(ReminderCheck.SERVER_TOKEN, token)
             .putString(ReminderCheck.MEMBER_ID, memberId)
             .putString(ReminderCheck.EMAIL, email)
+            .putLong(ReminderCheck.SINCE, fresh ? now : prefs.getLong(ReminderCheck.SINCE, now))
             .apply();
         ReminderCheck.start(context);
         call.resolve();
@@ -63,25 +66,34 @@ public class ReminderCheckPlugin extends Plugin {
         call.resolve();
     }
 
-    /** The reminders the app scheduled, { reminders: { id: time } }: the check leaves those to it. */
+    /**
+     * The reminders the app scheduled, { reminders: { id: time } }: the check leaves those to it. One
+     * the app had and has no more was finished, moved or cleared there, so the check, which may have
+     * found it too, leaves that time alone until the household says otherwise.
+     */
     @PluginMethod
     public void handOver(PluginCall call) {
         Context context = getContext();
         SharedPreferences prefs = ReminderCheck.prefs(context);
-        prefs.edit().putString(ReminderCheck.HANDED, call.getObject("reminders", new JSObject()).toString()).apply();
+        JSONObject before = ReminderCheck.read(prefs, ReminderCheck.HANDED);
+        JSONObject handed = call.getObject("reminders", new JSObject());
+        JSONObject dropped = ReminderCheck.read(prefs, ReminderCheck.DROPPED);
+        long now = System.currentTimeMillis();
+        try {
+            for (Iterator<String> ids = before.keys(); ids.hasNext(); ) {
+                String id = ids.next();
+                long at = before.optLong(id, -1);
+                if (at > now && handed.optLong(id, -1) != at) dropped.put(id, at);
+            }
+        } catch (JSONException ignored) {}
+        for (Iterator<String> ids = dropped.keys(); ids.hasNext(); ) {
+            String id = ids.next();
+            long at = dropped.optLong(id, -1);
+            // Gone by, or back in the app for that time (finished, then undone).
+            if (at < now - ReminderAlarm.LATE_MS || handed.optLong(id, -1) == at) ids.remove();
+        }
+        prefs.edit().putString(ReminderCheck.HANDED, handed.toString()).putString(ReminderCheck.DROPPED, dropped.toString()).apply();
         ReminderCheck.arm(context, prefs, ReminderCheck.read(prefs, ReminderCheck.FOUND));
         call.resolve();
-    }
-
-    /** The reminders the check showed: { reminders: { id: time } }. */
-    @PluginMethod
-    public void shown(PluginCall call) {
-        JSObject result = new JSObject();
-        try {
-            result.put("reminders", JSObject.fromJSONObject(ReminderCheck.read(ReminderCheck.prefs(getContext()), ReminderCheck.SHOWN)));
-        } catch (JSONException e) {
-            result.put("reminders", new JSONObject());
-        }
-        call.resolve(result);
     }
 }

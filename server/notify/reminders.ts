@@ -6,7 +6,7 @@ import { daysBetween, planningDate } from '../lib/dates.ts';
 import type { Push, RichReminder } from './devices.ts';
 
 // Past this, the moment has gone (Amble wasn't open at the time), so it isn't shown late.
-const STALE_MS = 6 * 60 * 60 * 1000;
+export const STALE_MS = 6 * 60 * 60 * 1000;
 // Devices that couldn't be reached get another try each minute for this long.
 const RETRY_FOR_MS = 30 * 60 * 1000;
 const MAX_NOTES = 600;
