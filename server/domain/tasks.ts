@@ -671,7 +671,14 @@ export function archiveTasks(db: Db, actor: Actor, refs: string[], restore = fal
     for (const task of found) {
       if (changedSince(db, actor, task.id).has('status')) continue;
       const status = restore ? (task.completedAt ? 'done' : 'open') : 'archived';
-      db.update(tasks).set({ status, updatedAt: new Date() }).where(eq(tasks.id, task.id)).run();
+      // Back from a group archived meanwhile, it goes where that group's other tasks went. A private
+      // group's went with it, and out here everyone would see this one.
+      const group = restore && task.groupId ? db.select().from(groups).where(eq(groups.id, task.groupId)).get() : null;
+      if (group?.archivedAt && group.privateTo) throw new DomainError(`"${task.title}" is in ${group.name}, which is archived. Restore ${group.name} first, in Settings.`);
+      db.update(tasks)
+        .set({ status, ...(group?.archivedAt && { groupId: null }), updatedAt: new Date() })
+        .where(eq(tasks.id, task.id))
+        .run();
       logActivity(db, actor, restore ? 'task.restored' : 'task.archived', task.id);
     }
   });

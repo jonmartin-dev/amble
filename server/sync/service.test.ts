@@ -171,6 +171,73 @@ describe('sync through Google Drive', () => {
     expect((await a.call('GET', '/sync')).json.target).toMatchObject({ name: 'Our place' });
   });
 
+  it('keeps what changed while sync was stopped when it starts again', async () => {
+    const drive = createFakeDrive();
+    const sam = drive.user('sam@example.com', 'Sam');
+    const phone = device(drive, sam);
+    await phone.call('POST', '/device/start', { name: 'Sam' });
+    const { task } = (await phone.call('POST', '/tasks', { title: 'Renew passport' })).json;
+    await phone.connect({ mode: 'personal' });
+    const laptop = device(drive, sam);
+    await laptop.connect({ mode: 'personal' });
+
+    await laptop.call('DELETE', '/sync');
+    await laptop.call('PATCH', `/tasks/${task.id}`, { title: 'Renew passport, form filled in' });
+    await laptop.call('POST', '/tasks', { title: 'Made while stopped' });
+    await laptop.connect({ mode: 'personal' });
+    expect(await laptop.titles()).toEqual(['Made while stopped', 'Renew passport, form filled in']);
+    await phone.run();
+    expect(await phone.titles()).toEqual(['Made while stopped', 'Renew passport, form filled in']);
+  });
+
+  it('sends what was on a device before it ever synced', async () => {
+    const drive = createFakeDrive();
+    const sam = drive.user('sam@example.com', 'Sam');
+    const phone = device(drive, sam);
+    await phone.call('POST', '/device/start', { name: 'Sam' });
+    await phone.connect({ mode: 'personal' });
+    const laptop = device(drive, sam);
+    await laptop.call('POST', '/device/start', { name: 'Sam' });
+    await laptop.call('POST', '/tasks', { title: 'Older than sync' });
+    await laptop.connect({ mode: 'personal' });
+    await phone.run();
+    expect(await phone.titles()).toEqual(['Older than sync']);
+  });
+
+  it("keeps what another device adds to its old groups after they folded into the household's", async () => {
+    const drive = createFakeDrive();
+    const samToken = drive.user('sam@example.com', 'Sam');
+    const aliToken = drive.user('ali@example.com', 'Ali');
+    const sam = device(drive, samToken);
+    await sam.call('POST', '/device/start', { name: 'Sam' });
+    const { fileId } = (await sam.connect({ mode: 'create', name: 'Household' })).json.target;
+    await sam.call('POST', '/sync/share', { token: samToken, email: 'ali@example.com', name: 'Ali' });
+    await sam.run();
+    // Ali's two devices share her own copy; the phone joins the household first.
+    const phone = device(drive, aliToken);
+    await phone.call('POST', '/device/start', { name: 'Ali' });
+    await phone.connect({ mode: 'personal' });
+    const tablet = device(drive, aliToken);
+    await tablet.connect({ mode: 'personal' });
+    drive.pick('ali@example.com', fileId);
+    await phone.connect({ mode: 'join', fileId });
+
+    const groupId = async (d: ReturnType<typeof device>, name: string) => ((await d.call('GET', '/groups')).json.groups as { id: string; name: string }[]).find((g) => g.name === name)!.id;
+    const groceries = await groupId(tablet, 'Groceries');
+    await tablet.call('POST', `/lists/${groceries}/items`, { name: 'Milk' });
+    await tablet.call('POST', '/tasks', { title: 'Grocery run', listId: groceries });
+    await tablet.call('POST', '/tasks', { title: 'Paint the shed', groupId: await groupId(tablet, 'Projects') });
+    await tablet.connect({ mode: 'join', fileId });
+    await sam.run();
+    for (const d of [tablet, sam]) {
+      const list = await groupId(d, 'Groceries');
+      expect((await d.call('GET', `/lists/${list}`)).json.open.map((i: { name: string }) => i.name)).toEqual(['Milk']);
+      const tasks = (await d.call('GET', '/tasks')).json.tasks as { title: string; listId: string | null; groupId: string | null }[];
+      expect(tasks.find((t) => t.title === 'Grocery run')).toMatchObject({ listId: list });
+      expect(tasks.find((t) => t.title === 'Paint the shed')).toMatchObject({ groupId: await groupId(d, 'Projects') });
+    }
+  });
+
   it('says when Google wants a fresh sign-in, and stops cleanly', async () => {
     const drive = createFakeDrive();
     const sam = drive.user('sam@example.com', 'Sam');
@@ -180,9 +247,11 @@ describe('sync through Google Drive', () => {
     expect((await a.call('POST', '/sync/run', { token: 'token-expired-long-ago' })).json).toMatchObject({ error: 'Google needs you to sign in again.' });
     expect((await a.call('GET', '/sync')).json.error).toBe('Google needs you to sign in again.');
     expect((await a.call('DELETE', '/sync')).json).toMatchObject({ on: false });
-    // Changes after that aren't recorded for sync.
+    // The app goes on as before, and none of it leaves the device.
+    const file = drive.files()[0];
     await a.call('POST', '/tasks', { title: 'Offline only' });
-    expect(a.db.$client.prepare('SELECT count(*) AS n FROM sync_cells').get()).toEqual({ n: 0 });
+    expect(await a.titles()).toEqual(['Offline only']);
+    expect(drive.files()[0]).toEqual(file);
   });
 });
 

@@ -281,6 +281,11 @@ export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string)
   // (SQLite only changes this outside a transaction.)
   const enforced = !client.inTransaction;
   if (enforced) client.pragma('foreign_keys = OFF');
+  // Known before anything goes, since a task whose private group is gone looks like any other.
+  const privateGroups = new Set((client.prepare(`SELECT id FROM groups WHERE private_to IS NOT NULL`).all() as { id: string }[]).map((g) => g.id));
+  const theirGroups = remote.tables.groups;
+  const privateAt = theirGroups?.cols.indexOf('private_to') ?? -1;
+  for (const [pk, values] of theirGroups?.rows ?? []) if (privateAt >= 0 && values[privateAt] != null) privateGroups.add((JSON.parse(pk) as string[])[0]!);
   try {
     db.transaction(() => {
       const addAlias = client.prepare(`INSERT OR IGNORE INTO sync_aliases (tbl, from_pk, to_pk) VALUES (?, ?, ?)`);
@@ -298,7 +303,7 @@ export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string)
       }
       // Whatever this copy does to settle things is its own change, so it's recorded like one.
       followAliases(client);
-      settleReferences(client);
+      settleReferences(client, privateGroups);
       reconcile(client);
       for (const t of SYNCED) {
         client.prepare(`DELETE FROM sync_cells WHERE tbl = ? AND pk NOT IN (SELECT ${pkExpr(t)} FROM ${quote(t.name)})`).run(t.name);
@@ -454,10 +459,11 @@ function followAliases(client: Client) {
 
 /**
  * A row can arrive pointing at one another device removed or folded. Each reference moves to the
- * row that took its place if there is one; otherwise it's settled as its foreign key says: cleared
- * (ON DELETE SET NULL) or removed along with it.
+ * row that took its place if there is one; otherwise it's settled as its foreign key says: removed
+ * along with it (ON DELETE CASCADE) or cleared. A task whose private group is gone is removed too,
+ * since in no group everyone would see it.
  */
-function settleReferences(client: Client) {
+function settleReferences(client: Client, privateGroups: Set<string>) {
   for (let pass = 0; pass < 10; pass++) {
     const broken = client.prepare('PRAGMA foreign_key_check').all() as { table: string; rowid: number; parent: string; fkid: number }[];
     if (broken.length === 0) return;
@@ -475,7 +481,9 @@ function settleReferences(client: Client) {
           continue;
         }
       }
-      if (fk[0]?.on_delete === 'SET NULL') {
+      const secret = b.table === 'tasks' && fk[0]?.from === 'group_id' && privateGroups.has((client.prepare(`SELECT group_id AS g FROM tasks WHERE rowid = ?`).get(b.rowid) as { g: string } | undefined)?.g ?? '');
+      // tasks.list_id says nothing about removals in databases migration 0009 made, and it's cleared as the schema says.
+      if (fk[0]?.on_delete !== 'CASCADE' && !secret) {
         client.prepare(`UPDATE ${quote(b.table)} SET ${fk.map((k) => `${quote(k.from)} = NULL`).join(', ')} WHERE rowid = ?`).run(b.rowid);
       } else client.prepare(`DELETE FROM ${quote(b.table)} WHERE rowid = ?`).run(b.rowid);
     }
