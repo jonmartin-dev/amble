@@ -2,7 +2,8 @@
 // a deadline, a time of day, a reminder, must-do, a repeat, a #group and an @person. Each part
 // keeps where it was in the text, so the app takes out only the words of the parts it uses: a
 // part the person overrides with a chip stays in the title as typed. Conservative on purpose: a
-// word it isn't sure of ("sat", "sun") is left alone. English for now. Dates are YYYY-MM-DD.
+// word it isn't sure of ("sat", "urgent care", "weekly planner", "tomorrow's lunch") is left alone.
+// Missing a day costs a tap, and a title with a word gone is wrong. English for now. Dates are YYYY-MM-DD.
 import type { Repeat } from './repeat.ts';
 
 export type QuickTime = 'morning' | 'afternoon' | 'evening';
@@ -75,6 +76,19 @@ function onMonthDay(today: string, month: number, day: number) {
   return undefined;
 }
 
+/** A full date with its year ("12/5/26"), unless it's gone by. */
+function onFullDate(today: string, month: number, day: number, year: number) {
+  const d = `${year < 100 ? 2000 + year : year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return real(d) && d >= today ? d : undefined;
+}
+
+// What can come after a day, a deadline or "weekly" that's about the task and not part of what it's
+// called: nothing, punctuation, or when and how it's to be done.
+const ENDS = /^\s*(?:$|[,.;:!?()]|[-\u2013\u2014] |[#@]|(?:at|in|by|before|after|until|starting|on|from|every|and|then|remind|morning|afternoon|evening|night|noon|tonight|today|tomorrow|must[- ]do|asap|urgent)\b|\d{1,2}(?::\d{2})?\s*(?:am|pm)\b)/i;
+
+// Days that are part of a name.
+const NAMED = /\b(?:sunday school|(?:black|good) friday|cyber monday|giving tuesday|(?:shrove|fat) tuesday|ash wednesday|maundy thursday|holy saturday|(?:palm|easter|super bowl) sunday)\b/gi;
+
 interface Found {
   date: string;
   start: number;
@@ -87,20 +101,29 @@ interface Found {
 /** Every day the text names, with where. */
 function findDates(text: string, today: string): Found[] {
   const found: Found[] = [];
+  const named = [...text.matchAll(NAMED)].map((m) => [m.index, m.index + m[0].length] as const);
   const add = (m: RegExpExecArray, date: string | undefined, extra: Partial<Found> = {}) => {
-    if (date) found.push({ date, start: m.index, end: m.index + m[0].length, ...extra });
+    const start = m.index;
+    const end = start + m[0].length;
+    // "tomorrow's lunch" and "Friday-night dinner" are what it's called.
+    if (!date || /^(?:['\u2019]\w|-\w)/.test(text.slice(end)) || named.some(([s, e]) => start < e && end > s)) return;
+    found.push({ date, start, end, ...extra });
   };
+  const ends = (m: RegExpExecArray) => ENDS.test(text.slice(m.index + m[0].length));
   const each = (re: RegExp, fn: (m: RegExpExecArray) => void) => {
     for (const m of text.matchAll(re)) fn(m as RegExpExecArray);
   };
-  each(/\b(?:on |for )?today\b/gi, (m) => add(m, today));
+  each(/\b(?:for )?today\b/gi, (m) => add(m, today));
   each(/\btonight\b/gi, (m) => add(m, today, { evening: true }));
   each(/\b(?:on |for )?(?:the )?day after tomorrow\b/gi, (m) => add(m, addDaysIso(today, 2)));
-  each(/\b(?:on |for )?(?:tomorrow|tmrw|tmr)( night)?\b/gi, (m) => add(m, addDaysIso(today, 1), { evening: Boolean(m[1]) }));
-  each(/\b(?:this |on the )?weekend\b/gi, (m) => add(m, onWeekday(today, 6, false)));
+  each(/\b(?:for )?(?:tomorrow|tmrw|tmr)( night)?\b/gi, (m) => add(m, addDaysIso(today, 1), { evening: Boolean(m[1]) }));
+  // On a Sunday it's still this weekend.
+  const weekend = weekdayOf(today) === 7 ? today : onWeekday(today, 6, false);
+  each(/\b(?:this|(?:on|over|for) (?:the|this)) weekend\b/gi, (m) => add(m, weekend));
+  each(/\bweekend\b/gi, (m) => ends(m) && add(m, weekend));
   each(/\bnext weekend\b/gi, (m) => add(m, onWeekday(today, 6, true)));
   each(/\bnext week\b/gi, (m) => add(m, onWeekday(today, 1, true)));
-  each(new RegExp(`\\b(?:(on|this|next) )?(${DAY_WORD})( night)?\\b`, 'gi'), (m) => {
+  each(new RegExp(`\\b(?:on )?(?:(this|next) )?(${DAY_WORD})( night)?\\b`, 'gi'), (m) => {
     const day = weekdayNumber(m[2]!);
     if (day) add(m, onWeekday(today, day, m[1]?.toLowerCase() === 'next'), { evening: Boolean(m[3]), weekday: true });
   });
@@ -110,10 +133,18 @@ function findDates(text: string, today: string): Found[] {
   });
   each(new RegExp(`\\b(?:on )?(${MONTH_WORD})\\.? (\\d{1,2})(?:st|nd|rd|th)?\\b`, 'gi'), (m) => add(m, onMonthDay(today, monthNumber(m[1]!), Number(m[2]))));
   each(new RegExp(`\\b(?:on )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)? (${MONTH_WORD})\\b`, 'gi'), (m) => add(m, onMonthDay(today, monthNumber(m[2]!), Number(m[1]))));
-  each(/\b(?:on )?(\d{1,2})\/(\d{1,2})\b(?!\/)/g, (m) => add(m, onMonthDay(today, Number(m[1]), Number(m[2]))));
-  each(/\b(?:on )?the (\d{1,2})(?:st|nd|rd|th)\b(?! of)/gi, (m) => {
+  each(/(?<![\d/])(?:\bon )?(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b(?!\/)/g, (m) => add(m, onFullDate(today, Number(m[1]), Number(m[2]), Number(m[3]))));
+  each(/(?<![\d/])(\bon )?(\d{1,2})\/(\d{1,2})\b(?!\/)/g, (m) => {
+    // "1/2 gallon of milk" and "2 1/4 cups" are amounts: a half, third, quarter or eighth of something.
+    const fraction = Number(m[2]) < Number(m[3]) && /^[2348]$/.test(m[3]!);
+    if (fraction && !m[1] && (/\d\s+$/.test(text.slice(0, m.index)) || !ends(m))) return;
+    add(m, onMonthDay(today, Number(m[2]), Number(m[3])));
+  });
+  each(/\b(on )?the (\d{1,2})(?:st|nd|rd|th)\b(?! of)/gi, (m) => {
+    // "the 2nd bathroom" isn't a day, unless it was "on", "by" or "due" the 2nd.
+    if (!m[1] && !ends(m) && !/\b(?:by|due|before|until)\s+$/i.test(text.slice(0, m.index))) return;
     // This month's, or next month's once it's gone by.
-    const day = String(Number(m[1])).padStart(2, '0');
+    const day = String(Number(m[2])).padStart(2, '0');
     const year = Number(today.slice(0, 4));
     const month = Number(today.slice(5, 7));
     const here = `${today.slice(0, 7)}-${day}`;
@@ -190,8 +221,10 @@ export function parseQuick(text: string, today: string, now = new Date()): Quick
   const out: QuickParse = { spans: {} };
   const span = (field: QuickField, start: number, end: number) => (out.spans[field] ??= []).push([start, end]);
 
-  // Must do.
+  // Must do. "Urgent" says so first or last, and elsewhere it's a word like any other (urgent care).
   for (const m of text.matchAll(/\b(must[- ]do|urgent|asap)\b|!+(?=\s*$)/gi)) {
+    const after = text.slice(m.index + m[0].length);
+    if (/^urgent$/i.test(m[0]) && !/^\s*(?:$|[:,!]|[-\u2013\u2014] )/.test(after)) continue;
     out.mustDo = true;
     span('mustDo', m.index!, m.index! + m[0].length);
   }
@@ -209,10 +242,14 @@ export function parseQuick(text: string, today: string, now = new Date()): Quick
 
   // Repeats. Whatever a repeat names isn't also a day.
   let repeatSpan: [number, number] | null = null;
-  const every = new RegExp(
+  const every = [...text.matchAll(new RegExp(
     `\\b(?:every (other )?(day|week|month|year|weekday|weekend|(?:(?:${DAY_WORD})s?(?:,? (?:and )?)?)+)|(daily|weekly|monthly|yearly|annually))\\b`,
-    'i',
-  ).exec(text);
+    'gi',
+  ))].find(
+    // "weekly" and the like are a repeat last, or before a time ("vitamins daily at 8"), and not in
+    // "a weekly planner" or "the daily news".
+    (m) => !m[3] || (ENDS.test(text.slice(m.index + m[0].length)) && !/\b(?:an?|the|my|our|your|his|her|their|this|bi|semi)[\s-]+$/i.test(text.slice(0, m.index))),
+  );
   if (every) {
     const [, other, what, adverb] = every;
     const n = other ? 2 : 1;
@@ -258,7 +295,15 @@ export function parseQuick(text: string, today: string, now = new Date()): Quick
   }
   const free = dates.filter((d) => !(out.spans.dueDate ?? []).some(([s, e]) => d.start >= s && d.end <= e));
 
-  const parts = [...text.matchAll(/\b(?:in the |this )?(morning|afternoon|evening)\b/gi)].map((m) => ({ part: m[1]!.toLowerCase() as QuickTime, start: m.index, end: m.index + m[0].length }));
+  // "in the morning", "Friday morning" and a last "morning" say when, and come out of the title. A
+  // first one ("morning run") says when and is what it's called too. Anywhere else it's only a word.
+  const parts = [...text.matchAll(/\b(in the |this )?(morning|afternoon|evening)\b/gi)].flatMap((m) => {
+    const start = m.index;
+    const end = start + m[0].length;
+    const when = Boolean(m[1]) || dates.some((d) => d.end <= start && text.slice(d.end, start).trim() === '') || /^\s*(?:$|[,.;:!?()]|(?:at|remind)\b|\d)/i.test(text.slice(end));
+    const first = text.slice(0, start).trim() === '';
+    return when || first ? [{ part: m[2]!.toLowerCase() as QuickTime, start, end, when }] : [];
+  });
 
   // The reminder: the day, part of the day and time said with it, or how long from now.
   let remindOn: { weekday: boolean; part?: QuickTime; clock: boolean } | null = null;
@@ -330,7 +375,7 @@ export function parseQuick(text: string, today: string, now = new Date()): Quick
   const part = parts[0];
   if (part && inTask(part.start)) {
     out.timeOfDay = part.part;
-    span('timeOfDay', part.start, part.end);
+    if (part.when) span('timeOfDay', part.start, part.end);
   } else if (!out.timeOfDay) {
     const time = leading ? undefined : times.find((t) => inTask(t.start));
     if (time) out.timeOfDay = bucket(time.minutes);
@@ -353,12 +398,12 @@ export function quickTitle(text: string, parse: QuickParse, used: Iterable<Quick
     at = e;
   }
   title += text.slice(at);
-  return title
+  title = title
     .replace(/\s+([,.;:])/g, '$1')
     .replace(/\s{2,}/g, ' ')
-    .replace(/^[\s,;:-]+|[\s,;:-]+$/g, '')
-    .replace(/(?:^|\s)(?:on|at|by|for|to|and|in|the)$/i, '')
-    .replace(/^(?:and|to)\s+/i, '')
-    .replace(/[\s,;:-]+$/g, '')
-    .trim();
+    .replace(/^[\s,;:-]+|[\s,;:-]+$/g, '');
+  // Only a word left hanging by what was taken out: "log in" and "to do list" stay whole.
+  if (cuts.length && !text.slice(0, cuts[0]![0]).trim()) title = title.replace(/^(?:and|to)\s+/i, '');
+  if (cuts.length && !/[\p{L}\p{N}]/u.test(text.slice(at))) title = title.replace(/(?:^|\s)(?:over the|the|at|by|for|and)$/i, '');
+  return title.replace(/[\s,;:-]+$/g, '').trim();
 }

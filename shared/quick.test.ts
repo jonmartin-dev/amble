@@ -41,6 +41,58 @@ describe('quick add without AI', () => {
     expect(read('2/30 thing')).toEqual({ title: '2/30 thing' });
   });
 
+  it("keeps the words of a title that only look like a day, a deadline or a repeat", () => {
+    for (const title of [
+      'take Sam to urgent care',
+      'buy a weekly planner',
+      'read the daily news',
+      'get a monthly bus pass',
+      'buy 1/2 gallon milk',
+      'add 2 1/4 cups of flour to the list',
+      "pack tomorrow's lunch",
+      "bring in today's mail",
+      "prep next week's meals",
+      'clean the 2nd bathroom',
+      'read the 3rd chapter',
+      'buy morning glories',
+      'zip the evening gown',
+      'sunday school supplies',
+      'black friday list',
+      'pack the weekend bag',
+      'log in',
+      'phone to check in',
+      'to do list',
+      'what is this for',
+      'turn the heat on',
+    ])
+      expect(read(title), title).toEqual({ title });
+    // The days in the same words, said as days.
+    expect(read('pay rent on the 2nd')).toMatchObject({ title: 'pay rent', plannedDate: '2026-11-02' });
+    expect(read('pay rent the 2nd')).toMatchObject({ title: 'pay rent', plannedDate: '2026-11-02' });
+    expect(read('fees due the 20th')).toMatchObject({ title: 'fees', dueDate: '2026-10-20' });
+    expect(read('dentist 1/4')).toMatchObject({ title: 'dentist', plannedDate: '2027-01-04' });
+    expect(read('dentist 1/4 at 3')).toMatchObject({ title: 'dentist at 3', plannedDate: '2027-01-04' });
+    expect(read('order cake urgent')).toEqual({ title: 'order cake', mustDo: true });
+    expect(read('vitamins daily at 8')).toMatchObject({ title: 'vitamins at 8', repeat: { unit: 'day' } });
+    expect(read('turn the heat on tomorrow')).toMatchObject({ title: 'turn the heat on', plannedDate: '2026-10-16' });
+    expect(read('check in tomorrow')).toMatchObject({ title: 'check in', plannedDate: '2026-10-16' });
+    expect(read('morning run')).toEqual({ title: 'morning run', timeOfDay: 'morning' });
+    expect(read('clean the garage over the weekend')).toMatchObject({ title: 'clean the garage', plannedDate: '2026-10-17' });
+    expect(read('book flights for next week')).toMatchObject({ title: 'book flights', plannedDate: '2026-10-19' });
+  });
+
+  it('reads a full date, and leaves one that has gone by', () => {
+    expect(read('dentist 12/5/26')).toMatchObject({ title: 'dentist', plannedDate: '2026-12-05' });
+    expect(read('passport 1/20/2027')).toMatchObject({ title: 'passport', plannedDate: '2027-01-20' });
+    expect(read('taxes from 4/15/25')).toEqual({ title: 'taxes from 4/15/25' });
+  });
+
+  it('counts Sunday as this weekend', () => {
+    const p = parseQuick('clean the garage this weekend', '2026-10-18');
+    expect(p.plannedDate).toBe('2026-10-18');
+    expect(parseQuick('clean the garage next weekend', '2026-10-18').plannedDate).toBe('2026-10-24');
+  });
+
   it('keeps a clock time in the title and files it under the time of day', () => {
     expect(read('dentist thursday at 3')).toEqual({ title: 'dentist at 3', plannedDate: TODAY, timeOfDay: 'afternoon' });
     expect(read('standup at 9:30')).toEqual({ title: 'standup at 9:30', timeOfDay: 'morning' });
@@ -157,7 +209,7 @@ describe('quick add without AI', () => {
   it('gives back the words of a part the person sets themselves', () => {
     const text = 'sunday school supplies tomorrow';
     const p = parseQuick(text, TODAY);
-    expect(p.plannedDate).toBe('2026-10-18');
+    expect(p.plannedDate).toBe('2026-10-16');
     expect(quickTitle(text, p, ['timeOfDay'])).toBe(text);
   });
 });
