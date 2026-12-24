@@ -13,6 +13,7 @@ import LinkIcon from '~icons/material-symbols/open-in-new-rounded';
 import RestartAlt from '~icons/material-symbols/restart-alt-rounded';
 import Store from '~icons/material-symbols/storefront-outline-rounded';
 import { guessAisle } from '../../../shared/aisles.ts';
+import { fitName, pastedLines } from '../../../shared/pasted.ts';
 import { webLink } from '../../../shared/links.ts';
 import { listSections, listTemplate, tripTitle, weekFrom, type ListTemplate } from '../../../shared/templates.ts';
 import { GroupSheet } from '../components/GroupSheet.tsx';
@@ -38,6 +39,9 @@ import { onceSheetsClose } from '../lib/viewport.ts';
 // can drift before it counts as a scroll.
 const HOLD_MS = 450;
 const SLOP = 8;
+// The most the server takes; a longer name is cut, with all of it kept in the note.
+const ITEM_NAME_MAX = 200;
+const ITEM_NOTE_MAX = 300;
 
 /** One item. Tap anywhere to check it off; hold (or right-click) to open it. */
 function ItemRow({ item, template, showStore, onCheck, onOpen }: { item: ListItem; template: ListTemplate; showStore: boolean; onCheck: () => void; onOpen: () => void }) {
@@ -45,17 +49,26 @@ function ItemRow({ item, template, showStore, onCheck, onOpen }: { item: ListIte
   const press = useRef<{ timer?: ReturnType<typeof setTimeout>; held: boolean; x: number; y: number }>({ held: false, x: 0, y: 0 });
   const checkTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(
+  const checkOff = useRef(onCheck);
+  checkOff.current = onCheck;
     () => () => {
       clearTimeout(press.current.timer);
       clearTimeout(checkTimer.current);
+      // Left the list with the check still drawing: it's checked off all the same.
+      if (checkTimer.current === undefined) return;
     },
+      checkTimer.current = undefined;
+      checkOff.current();
     [],
   );
   const tick = () => {
     if (ticked) return;
     setTicked(true);
     // Let the check draw before the row leaves.
-    checkTimer.current = setTimeout(onCheck, 280);
+    checkTimer.current = setTimeout(() => {
+      checkTimer.current = undefined;
+      checkOff.current();
+    }, 280);
   };
   const open = () => {
     press.current.held = true;
@@ -103,7 +116,7 @@ function ItemRow({ item, template, showStore, onCheck, onOpen }: { item: ListIte
       >
         <Checkbox checked={ticked} label={`Check off ${item.name}`} onChange={() => !press.current.held && tick()} />
         <span className="min-w-0 flex-1">
-          <span className={`block leading-snug transition-colors ${ticked ? 'text-on-surface-variant line-through' : ''}`}>{item.name}</span>
+          <span className={`block leading-snug wrap-anywhere transition-colors ${ticked ? 'text-on-surface-variant line-through' : ''}`}>{item.name}</span>
           {details.length > 0 && <span className="block truncate text-sm text-on-surface-variant">{details.join(' · ')}</span>}
         </span>
         {item.quantity && <span className="shrink-0 rounded-full bg-surface-high px-3 py-1 text-sm">{item.quantity}</span>}
@@ -204,7 +217,7 @@ export function ListPage({ groupId }: { groupId: string }) {
   }, []);
 
   // Each change shows at once and is kept on this device, so the list works in a store with no signal.
-  const add = (item: { name: string; quantity?: string | null; section?: string | null; store?: string | null }) => {
+  const add = (item: { name: string; quantity?: string | null; section?: string | null; store?: string | null; note?: string | null }) => {
     const id = crypto.randomUUID();
     const outcome = addListItem(qc, groupId, { id, ...item });
     if (outcome !== 'added') snack({ message: `${item.name} is ${outcome}` });
@@ -215,6 +228,10 @@ export function ListPage({ groupId }: { groupId: string }) {
     send('POST', `/lists/${groupId}/items/${item.id}/check`, { checked: on }, `${on ? 'Check off' : 'Put back'} ${item.name}`);
   };
   const edit = (item: ListItem, patch: Partial<ListItem>) => {
+  const checkOff = (item: ListItem) => {
+    check(item, true);
+    snack({ message: `Checked off ${item.name}`, action: { label: 'Undo', run: () => check(item, false) } });
+  };
     editListItem(qc, groupId, item.id, patch);
     send('PATCH', `/lists/${groupId}/items/${item.id}`, patch, `Change ${item.name}`);
   };
@@ -238,9 +255,10 @@ export function ListPage({ groupId }: { groupId: string }) {
   );
   const addItem = (item: { name: string; quantity?: string | null }) => {
     // The section someone picked, else where it went last time, else a guess from its name.
-    const known = history.find((h) => h.name.toLowerCase() === item.name.toLowerCase());
-    const section = target ?? known?.section ?? guessAisle(item.name, order);
-    add({ ...item, section, ...(store && { store }) });
+    const { name, full } = fitName(item.name, ITEM_NAME_MAX);
+    const known = history.find((h) => h.name.toLowerCase() === name.toLowerCase());
+    const section = target ?? known?.section ?? guessAisle(name, order);
+    add({ ...item, name, section, ...(store && { store }), ...(full && { note: full.slice(0, ITEM_NOTE_MAX) }) });
     setName('');
     setQuantity('');
     input.current?.focus();
@@ -385,6 +403,14 @@ export function ListPage({ groupId }: { groupId: string }) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={placeholder}
+          onPaste={(e) => {
+            // A list copied from somewhere else is an item a line, not one long item.
+            const lines = pastedLines(e.clipboardData.getData('text/plain'));
+            if (lines.length < 2) return;
+            e.preventDefault();
+            lines.forEach((line) => addItem({ name: line }));
+            snack({ message: `Added ${lines.length} items` });
+          }}
           aria-label="Item"
           enterKeyHint="enter"
           autoComplete="off"
@@ -395,6 +421,7 @@ export function ListPage({ groupId }: { groupId: string }) {
             value={quantity}
             onChange={(e) => setQuantity(e.target.value)}
             placeholder="Qty"
+            maxLength={40}
             aria-label="Quantity"
             className="h-9 w-14 shrink-0 rounded-full bg-surface-highest text-center text-sm outline-none placeholder:text-on-surface-variant"
           />
@@ -467,7 +494,7 @@ export function ListPage({ groupId }: { groupId: string }) {
                   item={item}
                   template={template}
                   showStore={!store}
-                  onCheck={() => check(item, true)}
+                  onCheck={() => checkOff(item)}
                   onOpen={() => {
                     setEditing(item);
                     setSheet('edit');
@@ -484,7 +511,7 @@ export function ListPage({ groupId }: { groupId: string }) {
       {checked.length > 0 && (
         <>
           <SectionToggle open={showChecked} onToggle={() => setShowChecked((v) => !v)} className="mt-6 mb-2">
-            {template.checked} · tap to add again
+            {template.checked} · {checked.length}
           </SectionToggle>
           <AnimatePresence initial={false}>
             {showChecked && (
@@ -496,13 +523,14 @@ export function ListPage({ groupId }: { groupId: string }) {
                 className="flex flex-wrap gap-2 overflow-hidden"
               >
                 {checked.map((item) => (
+                <p className="w-full px-1 text-sm text-on-surface-variant">Tap one to put it back on the list.</p>
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => check(item, false)}
-                    className="chip"
+                    className="chip max-w-full"
                   >
-                    {item.name}
+                    <span className="truncate">{item.name}</span>
                   </button>
                 ))}
               </motion.div>

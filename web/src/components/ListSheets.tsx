@@ -22,6 +22,9 @@ import { Chip, ListGroup, Sheet } from './ui.tsx';
 
 const fieldInput = 'w-full rounded-2xl bg-surface-high px-4 py-3 outline-none placeholder:text-on-surface-variant';
 
+/** What a list calls its sections, all of them. Gift ideas go by who they're for, which has no plural. */
+const manySections = (label: string) => (label === 'For' ? 'People' : `${label}s`);
+
 /** Lines of text as ingredients: one per line, or separated by commas. */
 function partsOf(text: string) {
   return text
@@ -85,6 +88,23 @@ export function ItemSheet({
     ...(template.fields.parts && { parts: partsOf(parts).length ? partsOf(parts) : null }),
   });
 
+  // Put away without Save, by a tap outside, Back or a swipe down: what was changed is kept, as
+  // everywhere else in Amble, with a way back. What can't be saved (no name, a link that isn't one)
+  // stays as it was.
+  const putAway = () => {
+    if (item) {
+      const next = patch();
+      if (!next.name) next.name = item.name;
+      if (badLink) next.url = item.url;
+      const before = Object.fromEntries(Object.keys(next).map((k) => [k, item[k as keyof ListItem] ?? null])) as Partial<ListItem>;
+      if (JSON.stringify(next) !== JSON.stringify(before)) {
+        onSave(next);
+        snack({ message: `Saved ${next.name}`, action: { label: 'Undo', run: () => onSave(before) } });
+      }
+    }
+    onClose();
+  };
+
   // Each ingredient goes on the other list the way someone typing it there would add it.
   const sendParts = () => {
     if (!sendTo || !target) return;
@@ -106,7 +126,7 @@ export function ItemSheet({
   return (
     <Sheet
       open={item != null}
-      onClose={onClose}
+      onClose={putAway}
       label="Edit item"
       header={<p className="pb-1 text-lg font-medium">Edit item</p>}
       footer={
@@ -124,9 +144,9 @@ export function ItemSheet({
       }
     >
       <div className="flex gap-2">
-        <input value={draft.name ?? ''} onChange={(e) => set({ name: e.target.value })} aria-label="Name" className={`${fieldInput} flex-[3]`} />
+        <input value={draft.name ?? ''} onChange={(e) => set({ name: e.target.value })} maxLength={200} aria-label="Name" className={`${fieldInput} flex-[3]`} />
         {template.fields.quantity && (
-          <input value={draft.quantity ?? ''} onChange={(e) => set({ quantity: e.target.value })} placeholder="Qty" aria-label="Quantity" className={`${fieldInput} min-w-0 flex-1`} />
+          <input value={draft.quantity ?? ''} onChange={(e) => set({ quantity: e.target.value })} maxLength={40} placeholder="Qty" aria-label="Quantity" className={`${fieldInput} min-w-0 flex-1`} />
         )}
       </div>
       {(allSections.length > 0 || !template.sections?.days) && (
@@ -153,6 +173,7 @@ export function ItemSheet({
                 autoFocus
                 value={newSection}
                 onChange={(e) => setNewSection(e.target.value)}
+                maxLength={60}
                 placeholder={`New ${label.toLowerCase()}`}
                 aria-label={`New ${label.toLowerCase()}`}
                 className="h-9 w-40 shrink-0 rounded-full bg-secondary-container px-3.5 text-sm text-on-secondary-container outline-none placeholder:text-on-secondary-container/70"
@@ -183,6 +204,7 @@ export function ItemSheet({
               autoFocus
               value={newStore}
               onChange={(e) => setNewStore(e.target.value)}
+              maxLength={60}
               placeholder="Store"
               aria-label="New store"
               className="h-9 w-40 shrink-0 rounded-full bg-secondary-container px-3.5 text-sm text-on-secondary-container outline-none placeholder:text-on-secondary-container/70"
@@ -197,6 +219,7 @@ export function ItemSheet({
             onChange={(e) => set({ url: e.target.value })}
             placeholder="Link"
             inputMode="url"
+            maxLength={2000}
             aria-label="Link"
             aria-invalid={badLink}
             className={`${fieldInput} mt-3 ${badLink ? 'ring-2 ring-error' : ''}`}
@@ -205,7 +228,7 @@ export function ItemSheet({
         </>
       )}
       {template.fields.price && (
-        <input value={draft.price ?? ''} onChange={(e) => set({ price: e.target.value })} placeholder="Price" aria-label="Price" className={`${fieldInput} mt-3`} />
+        <input value={draft.price ?? ''} onChange={(e) => set({ price: e.target.value })} maxLength={40} placeholder="Price" aria-label="Price" className={`${fieldInput} mt-3`} />
       )}
       {template.fields.parts && (
         <>
@@ -231,7 +254,7 @@ export function ItemSheet({
           )}
         </>
       )}
-      <input value={draft.note ?? ''} onChange={(e) => set({ note: e.target.value })} placeholder="Note" aria-label="Note" className={`${fieldInput} mt-3 mb-2`} />
+      <input value={draft.note ?? ''} onChange={(e) => set({ note: e.target.value })} maxLength={300} placeholder="Note" aria-label="Note" className={`${fieldInput} mt-3 mb-2`} />
     </Sheet>
   );
 }
@@ -277,7 +300,7 @@ export function SectionsSheet({ open, group, label, used, onClose }: { open: boo
       .then(() => {
         void qc.invalidateQueries({ queryKey: ['list', group.id] });
         void qc.invalidateQueries({ queryKey: ['groups'] });
-        snack({ message: `Saved the ${label.toLowerCase()}s on ${group.name}` });
+        snack({ message: `Saved ${group.name}` });
         onClose();
       })
       .catch((e: Error) => snack({ message: e instanceof ApiError && e.status === 0 ? 'Changing sections needs a connection.' : e.message }))
@@ -288,10 +311,10 @@ export function SectionsSheet({ open, group, label, used, onClose }: { open: boo
     <Sheet
       open={open}
       onClose={onClose}
-      label={`${label}s`}
+      label={manySections(label)}
       header={
         <div className="pb-1">
-          <p className="display text-2xl font-medium">{label}s</p>
+          <p className="display text-2xl font-medium">{manySections(label)}</p>
           <p className="text-sm text-on-surface-variant">In the order you go through them. Renaming one moves its items along.</p>
         </div>
       }
@@ -307,6 +330,7 @@ export function SectionsSheet({ open, group, label, used, onClose }: { open: boo
             <input
               value={r.name}
               onChange={(e) => setRows((all) => all.map((x) => (x.key === r.key ? { ...x, name: e.target.value } : x)))}
+              maxLength={60}
               aria-label={`${label} name`}
               className="min-w-0 flex-1 bg-transparent py-2 outline-none"
             />
@@ -364,7 +388,7 @@ export function ListMenu({
       <div className="pt-1 pb-2">
         <ListGroup
           rows={[
-            ...(sectionsLabel ? [{ icon: <Label className="size-6" />, title: `${sectionsLabel}s`, subtitle: 'Add, rename or reorder them', onClick: then(onSections) }] : []),
+            ...(sectionsLabel ? [{ icon: <Label className="size-6" />, title: manySections(sectionsLabel), subtitle: 'Add, rename or reorder them', onClick: then(onSections) }] : []),
             { icon: <Copy className="size-6" />, title: 'Share as text', subtitle: "What's left, to send to someone", onClick: then(onShare) },
             { icon: <Edit className="size-6" />, title: 'Name and look', subtitle: 'Rename, recolor or archive the list', onClick: then(onEdit) },
           ]}
