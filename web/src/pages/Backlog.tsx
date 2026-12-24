@@ -15,8 +15,15 @@ import { Chip, ListLink, ScrollRow, SectionTitle, titleAction } from '../compone
 import type { Group, Task } from '../lib/api.ts';
 import { todayIso } from '../lib/dates.ts';
 import { expressive } from '../lib/motion.ts';
-import { useAi, useGroups, useMe, useTasks } from '../lib/queries.ts';
+import { useAi, useGroups, useMe, useMembers, useTasks } from '../lib/queries.ts';
 import { useSyncState } from '../lib/sync.ts';
+
+// A group shows this many tasks to begin with, and this many more at a time. Hundreds of rows at
+// once take seconds to build on a slow phone, and nobody reads that far down.
+const FIRST = 20;
+const MORE = 50;
+// The most the server hands over at once.
+const MOST = 1000;
 
 function GroupSection({
   group,
@@ -31,6 +38,8 @@ function GroupSection({
   // see without spreading out, and it opens once something's in it.
   const [toggled, setOpen] = useState<boolean | null>(null);
   const open = toggled ?? tasks.length > 0;
+  const [shown, setShown] = useState(FIRST);
+  const rest = tasks.length - shown;
   return (
     <section className="mt-3" data-group={group.id}>
       <button
@@ -42,7 +51,7 @@ function GroupSection({
         <span className={`grid size-10 place-items-center rounded-2xl ${tone(group.color)}`}>
           <GroupIcon name={group.icon} className="size-5" />
         </span>
-        <span className="flex-1 font-medium">{group.name}</span>
+        <span className="min-w-0 flex-1 font-medium wrap-anywhere">{group.name}</span>
         <span className="text-sm text-on-surface-variant">{tasks.length}</span>
         <motion.span animate={{ rotate: open ? 0 : -90 }} transition={expressive.fastSpatial}>
           <ExpandMore className="size-6 text-on-surface-variant" aria-hidden />
@@ -59,12 +68,19 @@ function GroupSection({
           >
             {tasks.length === 0 && <li className="rounded-3xl bg-surface-low px-4 py-3 text-sm text-on-surface-variant">Nothing open here.</li>}
             <AnimatePresence initial={false} mode="popLayout">
-              {tasks.map((t) => (
+              {tasks.slice(0, shown).map((t) => (
                 <motion.li key={t.id} layout="position" exit={{ opacity: 0, scale: 0.95 }} transition={expressive.defaultSpatial}>
                   {render(t)}
                 </motion.li>
               ))}
             </AnimatePresence>
+            {rest > 0 && (
+              <li>
+                <button type="button" onClick={() => setShown((n) => n + MORE)} className="h-12 w-full rounded-full text-sm font-medium text-primary hover:bg-surface-low">
+                  Show {Math.min(rest, MORE)} more
+                </button>
+              </li>
+            )}
           </motion.ul>
         )}
       </AnimatePresence>
@@ -74,6 +90,7 @@ function GroupSection({
 
 export function Backlog() {
   const me = useMe();
+  const { data: household } = useMembers();
   const { data: groups } = useGroups();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -103,7 +120,7 @@ export function Backlog() {
   const [tidying, setTidying] = useState(false);
   const { data: ai } = useAi();
   const { online } = useSyncState();
-  const params: Record<string, string> = {};
+  const params: Record<string, string> = { limit: String(MOST) };
   if (debouncedQuery) params.q = debouncedQuery;
   if (mine && me) params.assignee = me.id;
   if (unplanned) params.unplanned = '1';
@@ -111,10 +128,13 @@ export function Backlog() {
   const today = todayIso();
 
   const render = (t: Task) => <TaskRow task={t} today={today} meId={me?.id ?? ''} onMove={setMoving} showDay showGroup={false} />;
-  const lists = groups?.filter((g) => g.kind === 'list') ?? [];
+  // A search finds lists by name too. They have no person or day, so the filters leave them out.
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const lists = groups?.filter((g) => g.kind === 'list' && words.every((w) => g.name.toLowerCase().includes(w))) ?? [];
   const taskGroups = groups?.filter((g) => g.kind === 'tasks') ?? [];
   const ungrouped = tasks?.filter((t) => !t.groupId) ?? [];
   const filtering = Boolean(query.trim() || mine || unplanned);
+  const showLists = !filtering || (words.length > 0 && !mine && !unplanned && lists.length > 0);
 
   return (
     <>
@@ -126,15 +146,17 @@ export function Backlog() {
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search tasks"
-          aria-label="Search tasks"
+          placeholder="Search tasks and lists"
+          aria-label="Search tasks and lists"
           className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-on-surface-variant"
         />
       </label>
       <ScrollRow className="-mx-4 mt-1 -mb-2 flex gap-2 overflow-x-auto px-4 py-2">
-        <Chip selected={mine} onClick={() => setMine((v) => !v)}>
-          Just mine
-        </Chip>
+        {(household?.members.length ?? 0) > 1 && (
+          <Chip selected={mine} onClick={() => setMine((v) => !v)}>
+            Just mine
+          </Chip>
+        )}
         <Chip selected={unplanned} onClick={() => setUnplanned((v) => !v)}>
           Not planned yet
         </Chip>
@@ -147,14 +169,16 @@ export function Backlog() {
 
       {/* Lists come first, always with a way to start one, so a new list is never hunted for
           under every task. */}
-      {!filtering && (
+      {showLists && (
         <>
           <SectionTitle
             action={
-              <button type="button" onClick={() => setCreating('list')} className={`${titleAction} flex items-center gap-1`}>
-                <Add className="size-5" aria-hidden />
-                New list
-              </button>
+              !filtering && (
+                <button type="button" onClick={() => setCreating('list')} className={`${titleAction} flex items-center gap-1`}>
+                  <Add className="size-5" aria-hidden />
+                  New list
+                </button>
+              )
             }
           >
             Lists
@@ -174,8 +198,8 @@ export function Backlog() {
                   <span className={`grid size-12 place-items-center rounded-2xl ${tone(g.color)}`}>
                     <GroupIcon name={g.icon} className="size-6" />
                   </span>
-                  <span className="flex-1">
-                    <span className="block font-medium">{g.name}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium wrap-anywhere">{g.name}</span>
                     <span className="block text-sm text-on-surface-variant">
                       {g.open === 0 ? 'Nothing on it' : `${g.open} ${g.open === 1 ? 'item' : 'items'}`}
                     </span>
@@ -202,9 +226,10 @@ export function Backlog() {
       </SectionTitle>
       {tasks && tasks.length === 0 && (
         <p className="rounded-3xl bg-surface-low p-5 text-on-surface-variant">
-          {filtering ? 'Nothing matches.' : 'The backlog is empty. Add something with the plus button.'}
+          {!filtering ? 'No tasks yet. Add one with the plus button.' : showLists ? 'No tasks match.' : 'Nothing matches.'}
         </p>
       )}
+      {tasks && tasks.length >= MOST && <p className="px-1 text-sm text-on-surface-variant">These are the first {MOST} tasks. Search finds the rest.</p>}
       {taskGroups.map((g) => {
         const inGroup = tasks?.filter((t) => t.groupId === g.id) ?? [];
         // Empty groups show too, unless it's a search or filter, so one just made doesn't seem to vanish.

@@ -196,7 +196,7 @@ await check('removing a task, then undoing it', async (p) => {
 
 await check('backlog search finds it', async (p) => {
   await p.goto(`${base}/backlog`);
-  await p.getByLabel('Search tasks').fill(TASK);
+  await p.getByLabel('Search tasks and lists').fill(TASK);
   await p.getByRole('main').getByText(TASK).locator('visible=true').waitFor({ timeout: 5000 });
 });
 
