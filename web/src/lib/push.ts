@@ -42,8 +42,16 @@ export async function pushState(): Promise<PushState> {
   return Notification.permission === 'granted' && (await currentSubscription()) ? 'on' : 'off';
 }
 
+// Everything on screen that shows whether they're on, told when that changes here.
+const watching = new Set<() => void>();
+const changed = () => watching.forEach((check) => check());
+
 /** Asks for permission (call it from a tap) and signs this device up for reminders. */
-export async function enablePush(): Promise<PushState> {
+export function enablePush(): Promise<PushState> {
+  return turnOn().finally(changed);
+}
+
+async function turnOn(): Promise<PushState> {
   if (!pushSupported()) return pushState();
   const permission = native ? await askPhoneNotifyPermission() : await Notification.requestPermission();
   if (permission !== 'granted') return permission === 'denied' ? 'blocked' : 'off';
@@ -54,12 +62,39 @@ export async function enablePush(): Promise<PushState> {
   return 'on';
 }
 
+/** A reminder was just set here (call it from that tap): the first one turns them on for this device. */
+export async function allowReminders(): Promise<PushState> {
+  const state = await pushState();
+  return state === 'off' ? enablePush() : state;
+}
+
+const DECLINED = 'amble.remindersDeclined';
+
+/** Whether someone said this device needn't show reminders, so Today doesn't offer it again. */
+export function remindersDeclined() {
+  try {
+    return localStorage.getItem(DECLINED) != null;
+  } catch {
+    return true;
+  }
+}
+
+export function declineReminders() {
+  try {
+    localStorage.setItem(DECLINED, '1');
+  } catch {
+    // Nowhere to keep it, and then it isn't offered either.
+  }
+}
+
 /** Stops reminders on this device. */
 export async function disablePush() {
+  declineReminders();
   const sub = await currentSubscription();
   if (!sub) return;
   await api('/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
   await sub.unsubscribe();
+  changed();
   if (native) await cancelPhoneReminders();
 }
 
@@ -73,7 +108,7 @@ export async function syncPhoneReminders() {
   await checkInBackground();
 }
 
-/** This device's notification state, checked again whenever the app comes back to the front. */
+/** This device's notification state, checked again when it's changed here and whenever the app comes back to the front. */
 export function usePushState() {
   const [state, setState] = useState<PushState | null>(null);
   const [endpoint, setEndpoint] = useState<string | null>(null);
@@ -85,7 +120,11 @@ export function usePushState() {
     void check();
     const onVisible = () => document.visibilityState === 'visible' && void check();
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    watching.add(check);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      watching.delete(check);
+    };
   }, [check]);
   return { state, endpoint, check };
 }

@@ -27,11 +27,13 @@ import { expressive } from '../lib/motion.ts';
 import { useMotion } from '../lib/motion-settings.ts';
 import { peekOrigin } from '../lib/morph.ts';
 import { useSend, useTaskActions } from '../lib/mutations.ts';
+import { allowReminders } from '../lib/push.ts';
 import { useAi, useGroups, useMe, useMembers } from '../lib/queries.ts';
 import { useSyncState, wrote } from '../lib/sync.ts';
 import { DateChip, GroupChips, PersonChips, TimeChips, WhenChips } from './fields.tsx';
 import { GroupIcon } from './icons.tsx';
 import { ProposalCard, type Draft } from './ProposalCard.tsx';
+import { pushHint } from './ReminderSheet.tsx';
 import { LoadingShape, ShimmerText, WaitingCard } from './SmartReading.tsx';
 import { DoneMark, ScrollRow, Sheet } from './ui.tsx';
 
@@ -315,6 +317,17 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
   const addAsTyped = (raw: string, why?: string) => {
     const lines = raw
       .split('\n')
+  /** Asks to show reminders on this device the first time one's set here, and says so if they won't show. */
+  const askToRemind = (tell: (why: string) => void) => {
+    allowReminders().then(
+      (state) => {
+        const why = pushHint(state);
+        if (why) tell(why);
+      },
+      () => {},
+    );
+  };
+
       .map((l) => l.trim())
       .filter(Boolean);
     const titles: string[] = [];
@@ -324,7 +337,9 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
       titles.push(t.title);
       // The parser moves a reminder that's gone by; this is for one that went by while the sheet was open.
       const at = remindAt ? localTime(remindAt.date, remindAt.minutes) : null;
-      ids.push(actions.create({ ...t, remindAt: at && at > new Date() ? at.toISOString() : null }).id);
+      const coming = at !== null && at > new Date();
+      reminding ||= coming;
+      ids.push(actions.create({ ...t, remindAt: coming ? at.toISOString() : null }).id);
     }
     setAdded({ ids, typed: raw });
     setText('');
@@ -333,7 +348,9 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
     setPhase('compose');
     setDrafts([]);
     setStreaming(false);
-    setNotice(`${why ? `${why} ` : ''}Added ${titles.length === 1 ? `"${titles[0]}"` : plural(titles.length, 'task')}.`);
+    const message = `${why ? `${why} ` : ''}Added ${titles.length === 1 ? `"${titles[0]}"` : plural(titles.length, 'task')}.`;
+    setNotice(message);
+    if (reminding) askToRemind((off) => setNotice((now) => (now === message ? `${message} ${off}` : now)));
     input.current?.focus({ preventScroll: true });
   };
 
@@ -351,6 +368,7 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
       const outcome = addListItem(qc, to.id, { id, name });
       send('POST', `/lists/${to.id}/items`, { id, name }, `Add ${name}`);
       return outcome;
+    let reminding = false;
     });
     setAdded(null);
     setText('');
@@ -475,7 +493,9 @@ export function AddSheet({ open, onClose, plannedByDefault }: { open: boolean; o
       .then((r) => {
         wrote('/smart-add/apply');
         const onlyTasks = r.added > 0 && r.added === chosen.length;
-        setDoneMessage(appliedMessage(r));
+        const message = appliedMessage(r);
+        setDoneMessage(message);
+        if (chosen.some((d) => (d.proposal.kind === 'task' ? d.proposal.task.remindAt : d.proposal.kind === 'update' && d.proposal.changes.remindAt))) askToRemind((off) => setDoneMessage(`${message}. ${off}`));
         setAdded(onlyTasks ? { ids: r.taskIds } : null);
         setPhase('done');
         // The check draws, Undo stays in reach a moment, then the sheet gets out of the way.
