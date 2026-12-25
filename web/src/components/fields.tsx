@@ -1,5 +1,5 @@
 // Chip pickers for a task's fields, shared by quick add and the smart add review cards.
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import Add from '~icons/material-symbols/add-rounded';
 import Event from '~icons/material-symbols/event-outline-rounded';
 import Flag from '~icons/material-symbols/flag-rounded';
@@ -18,22 +18,59 @@ export function ChipRow({ label, children, tight }: { label?: string; children: 
   );
 }
 
+const LAST_DATE = '2099-12-31';
+const TYPED_MS = 500;
+
 /**
- * The date box under a chip or a button. Typed on a keyboard, a year comes one digit at a time, and
- * the browser reports each as a date (year 0002, then 0020), so only one someone could mean counts.
+ * The date box under a chip or a button. Picked from the calendar, a date counts at once. Typed on a
+ * keyboard, it goes through others on the way (over March 5, the 1 of 12 is January 5, and a year
+ * starts as 0002), so it counts once the typing stops and it's a date someone could mean.
  */
 export function DateInput({ value = null, min = '2000-01-01', label, onPick, className = 'absolute inset-0 opacity-0' }: { value?: string | null; min?: string; label: string; onPick: (d: string | null) => void; className?: string }) {
+  const box = useRef<HTMLInputElement>(null);
+  const typing = useRef(false);
+  const wait = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // The date both sides have: the box is left to the browser, so it can be halfway through one.
+  const agreed = useRef(value ?? '');
+  const show = () => {
+    agreed.current = value ?? '';
+    if (box.current && box.current.value !== agreed.current) box.current.value = agreed.current;
+  };
+  useEffect(() => {
+    if (!typing.current) show();
+  }, [value]);
+  useEffect(() => () => clearTimeout(wait.current), []);
+  const take = () => {
+    clearTimeout(wait.current);
+    const el = box.current;
+    if (!el || el.value === agreed.current) return;
+    // Empty with a part of a date still in it (badInput) is one being typed, not one taken off.
+    if (el.value ? el.value < min || el.value > LAST_DATE : el.validity.badInput) return;
+    agreed.current = el.value;
+    onPick(el.value || null);
+  };
+  const latest = useRef(take);
+  latest.current = take;
   return (
     <input
-      // Left to the browser while it's being typed; a new value from elsewhere starts it afresh.
-      key={value ?? ''}
+      ref={box}
       type="date"
       min={min}
-      max="2099-12-31"
+      max={LAST_DATE}
       defaultValue={value ?? ''}
+      onKeyDown={(e) => {
+        if (e.key !== 'Tab') typing.current = true;
+      }}
       onChange={(e) => {
-        const typed = e.target.value;
-        if (typed ? typed >= min && typed <= '2099-12-31' : value) onPick(typed || null);
+        if (!typing.current) return take();
+        clearTimeout(wait.current);
+        // Emptied, it may be about to have another date typed in: that counts on leaving the box.
+        if (e.target.value) wait.current = setTimeout(() => latest.current(), TYPED_MS);
+      }}
+      onBlur={() => {
+        if (typing.current) take();
+        typing.current = false;
+        show();
       }}
       onClick={(e) => {
         try {
