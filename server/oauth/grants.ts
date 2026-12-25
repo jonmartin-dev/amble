@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { and, desc, eq, isNotNull, lt, or } from 'drizzle-orm';
+import { and, desc, eq, lt } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import { isAllowed } from '../auth/members.ts';
 import type { Db } from '../db/index.ts';
@@ -10,7 +10,8 @@ export const SCOPE = 'almanac';
 export const ACCESS_TTL_MS = 60 * 60 * 1000;
 export const REFRESH_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 // A refresh token that was just rotated still works briefly, in case the response carrying its
-// replacement got lost. Reuse after that means it leaked, so the whole connection is revoked.
+// replacement got lost. Reuse after that means it leaked, so the whole connection is revoked. To
+// tell, it's kept until it would have run out.
 const ROTATION_GRACE_MS = 2 * 60 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
 const REQUEST_TTL_MS = 15 * 60 * 1000;
@@ -79,15 +80,7 @@ export function createGrantStore(db: Db, config: Config) {
       .run();
     // Drop this connection's dead tokens as we go.
     db.delete(oauthTokens)
-      .where(
-        and(
-          eq(oauthTokens.grantId, grantId),
-          or(
-            lt(oauthTokens.expiresAt, new Date(now)),
-            and(isNotNull(oauthTokens.rotatedAt), lt(oauthTokens.rotatedAt, new Date(now - ROTATION_GRACE_MS))),
-          ),
-        ),
-      )
+      .where(and(eq(oauthTokens.grantId, grantId), lt(oauthTokens.expiresAt, new Date(now))))
       .run();
     return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_MS / 1000, refresh_token: refresh, scope: SCOPE };
   }

@@ -2,7 +2,7 @@
 // dynamic registration, consent, tokens and refresh rotation, then real MCP calls over HTTP.
 import { createHash, randomBytes } from 'node:crypto';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
 import { createSession } from './auth/sessions.ts';
@@ -273,6 +273,29 @@ describe('connecting Claude', () => {
     expect(db.select().from(oauthGrants).all()).toHaveLength(0);
     const after = await request('/mcp', { method: 'POST', headers: { authorization: `Bearer ${second.access_token}`, 'content-type': 'application/json' }, body: '{}' });
     expect(after.status).toBe(401);
+  });
+
+  it('knows an old refresh token however much later it comes back', async () => {
+    const first = (await tokens(await connect())).body;
+    const refresh = (token: string) => request('/oauth/token', form({ grant_type: 'refresh_token', refresh_token: token, client_id: CLAUDE }));
+    let latest = first;
+    for (let i = 0; i < 3; i++) {
+      // Each one an hour after the last.
+      latest = await (await refresh(latest.refresh_token)).json();
+      db.update(oauthTokens).set({ rotatedAt: sql`${oauthTokens.rotatedAt} - 3600000` }).run();
+    }
+    expect(await (await refresh(first.refresh_token)).json()).toMatchObject({ error: 'invalid_grant' });
+    expect(db.select().from(oauthGrants).all()).toHaveLength(0);
+    expect((await refresh(latest.refresh_token)).status).toBe(400);
+  });
+
+  it("answers a request it can't read as the caller's mistake", async () => {
+    const odd = await request('/oauth/token', { ...form({ grant_type: 'refresh_token', refresh_token: 'x' }), headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${btoa('%zz:secret')}` } });
+    expect(odd.status).toBe(400);
+    expect(await odd.json()).toMatchObject({ error: 'invalid_request' });
+    const torn = await request('/oauth/token', { method: 'POST', headers: { 'content-type': 'multipart/form-data' }, body: 'not a form' });
+    expect(torn.status).toBe(400);
+    expect(await torn.json()).toMatchObject({ error: expect.any(String) });
   });
 
   it('disconnecting from Amble revokes every token', async () => {
