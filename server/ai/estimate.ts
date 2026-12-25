@@ -13,6 +13,8 @@ const EXAMPLES = 30;
 // Give someone a moment to size a task themselves before the model does.
 const SETTLE_MS = 30_000;
 const MAX_TRIES = 2;
+// Then it's left for a day: the model being out of reach twice says nothing about the task.
+const TRY_AGAIN_MS = 24 * 3_600_000;
 const MAX_TRACKED_TRIES = 1_000;
 
 const Output = z.object({
@@ -30,7 +32,11 @@ Match this household's own estimates when similar tasks are listed; they know th
 
 export function createEstimator(db: Db, ai: Ai, timezone: string) {
   // Tasks the model skipped or that failed, so a bad one isn't sent forever.
-  const tries = new Map<string, number>();
+  const tries = new Map<string, { count: number; at: number }>();
+  const tried = (id: string) => {
+    const last = tries.get(id);
+    return last && Date.now() - last.at < TRY_AGAIN_MS ? last.count : 0;
+  };
 
   /** Sizes up to one batch of unsized open tasks. Returns how many got an estimate. */
   async function run(): Promise<number> {
@@ -43,7 +49,7 @@ export function createEstimator(db: Db, ai: Ai, timezone: string) {
       .orderBy(desc(tasks.createdAt))
       .limit(BATCH * 2)
       .all()
-      .filter((t) => (tries.get(t.id) ?? 0) < MAX_TRIES)
+      .filter((t) => tried(t.id) < MAX_TRIES)
       .slice(0, BATCH);
     if (pending.length === 0) return 0;
 
@@ -55,7 +61,7 @@ export function createEstimator(db: Db, ai: Ai, timezone: string) {
       throw err;
     }
     for (const t of pending) {
-      tries.set(t.id, (tries.get(t.id) ?? 0) + 1);
+      tries.set(t.id, { count: tried(t.id) + 1, at: Date.now() });
       while (tries.size > MAX_TRACKED_TRIES) {
         const oldest = tries.keys().next().value;
         if (oldest === undefined) break;
