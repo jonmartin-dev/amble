@@ -16,7 +16,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
-import { guessLimit, NeedsName, redeemCode } from '../auth/pairing.ts';
+import { guessLimit, NeedsName, NeedsOwnCode, redeemCode } from '../auth/pairing.ts';
 import { createSession, deleteSession, resolveSession } from '../auth/sessions.ts';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
@@ -286,6 +286,7 @@ export function registerSyncHub(
       member = redeemCode(db, config, code, { ...person, name: person?.name || name });
     } catch (err) {
       if (err instanceof NeedsName) return c.json({ error: err.message, needName: true }, 400);
+      if (err instanceof NeedsOwnCode) return c.json({ error: err.message }, 400);
       throw err;
     }
     if (!member) {

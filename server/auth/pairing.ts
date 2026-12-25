@@ -82,11 +82,19 @@ export class NeedsName extends Error {
   }
 }
 
+/** The household's invite, used by a device of someone who's an admin there: anyone it's shared with could say they are. */
+export class NeedsOwnCode extends Error {
+  constructor() {
+    super('You’re an admin there, so this device needs a code made for you. On one that’s already in, open Settings, Your server, Add a phone or computer, and choose A code for me.');
+  }
+}
+
 /**
  * Uses a code: the member it signs in as, or for an invite, the member the newcomer is here (only
  * on an admin bootstrap code or a household migration invite, and never matching an admin through
- * a member invite) or becomes. Null when the code doesn't work. Throws NeedsName, leaving the code
- * unused, when an invite brings in someone new with no name to go by.
+ * a member invite) or becomes. Null when the code doesn't work. Throws, leaving the code unused:
+ * NeedsName when an invite brings in someone new with no name to go by, and NeedsOwnCode when a
+ * household migration invite is used as an admin.
  */
 export function redeemCode(db: Db, config: Config, code: string, who: Newcomer = {}, now = Date.now()): Member | null {
   const row = find(db, code, now);
@@ -103,7 +111,7 @@ export function redeemCode(db: Db, config: Config, code: string, who: Newcomer =
       const mayMatchExisting = row.role === 'admin' || row.usesLeft == null;
       if (mayMatchExisting) {
         const matched = knownMatches(db, who);
-        if (row.role !== 'admin' && matched.some((m) => m.role === 'admin')) return null;
+        if (row.role !== 'admin' && matched.some((m) => m.role === 'admin')) throw new NeedsOwnCode();
         member = matched[0];
       }
       if (!member) {

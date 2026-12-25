@@ -161,8 +161,14 @@ export function SyncSettings() {
   const move = (to: string) => {
     if (!status?.householdJoin) return setServer(true);
     void run('Moving', async () => {
-      if ((await pairWithServer(to, status.householdJoin!)) === 'joined') await moved();
-      else setServer(true);
+      try {
+        if ((await pairWithServer(to, status.householdJoin!)) === 'joined') return await moved();
+        setServer(true);
+      } catch (err) {
+        // The invite isn't for this device, or ran out: a code of its own gets it in.
+        setServer(true);
+        throw err;
+      }
     });
   };
 
