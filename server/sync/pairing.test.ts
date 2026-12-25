@@ -343,6 +343,21 @@ describe('a household moving from Google Drive to its own server', () => {
     await sams.run();
     expect(onServer(home)).toEqual(['Book the vet', 'Fix the fence']);
   });
+
+  it("tells an admin's other phone it needs a code of its own, however often it tries the household's invite", async () => {
+    const { home, drive, samToken, sams, noted } = await onDrive();
+    const tablet = phone(home, drive, samToken);
+    await tablet.connect({ mode: 'join', fileId: drive.files()[0]!.id });
+    await sams.pair(adminCode(home));
+    await sams.run();
+    await tablet.run();
+    const join = noted()[JOIN_PROPERTY]!;
+    // It isn't a wrong guess, so it doesn't lock the phone out of trying with the right code.
+    for (let i = 0; i < 12; i++) expect(await tablet.pair(join)).toMatchObject({ status: 400, json: { error: expect.stringMatching(/needs a code made for you.*A code for me/) } });
+    expect((await tablet.call('GET', '/sync')).json).toMatchObject({ target: { kind: 'household' } });
+    expect((await tablet.pair((await sams.code('me')).code)).json).toMatchObject({ target: { kind: 'server' }, account: { email: 'sam@example.com' } });
+    expect((await tablet.me()).role).toBe('admin');
+  });
 });
 
 describe('files on their way to the server', () => {
