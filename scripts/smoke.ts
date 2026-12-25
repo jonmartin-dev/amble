@@ -4,6 +4,7 @@
 // Usage: node scripts/smoke.ts <email>
 import { chromium, type Page } from 'playwright-core';
 import { joinHousehold, local } from './lib/household.ts';
+import { steps, until } from './lib/steps.ts';
 
 const base = process.env.AMBLE_URL ?? 'http://localhost:8787';
 const email = process.argv[2];
@@ -12,26 +13,9 @@ if (!email) throw new Error('Usage: node scripts/smoke.ts <email>');
 const browser = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
 const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const page = await context.newPage();
-const errors: string[] = [];
-let step = 0;
-page.on('pageerror', (e) => errors.push(`step ${step}: ${e.message}`));
-page.on('console', (m) => m.type() === 'error' && errors.push(`step ${step}: ${m.text()}`));
-
-async function check(name: string, fn: (p: Page) => Promise<void>) {
-  step++;
-  try {
-    await fn(page);
-    console.log(`ok ${step} ${name}`);
-  } catch (err) {
-    // The error, and from Playwright's call log what it was waiting for, which says which wait gave up.
-    const waiting = err instanceof Error ? /waiting for (.+)/.exec(err.message)?.[1]?.replace(/\x1b\[\d+m/g, '') : undefined;
-    console.error(`FAILED ${step} ${name}: ${err instanceof Error ? err.message.split('\n')[0] : err}${waiting ? ` (waiting for ${waiting})` : ''}`);
-    await page.screenshot({ path: `design/screens/_smoke-fail-${step}.png`, fullPage: true });
-    process.exitCode = 1;
-  }
-}
-// Visible only: the tabs stay built in the background, and one may say the same thing.
-const until = (p: Page, text: string | RegExp) => p.getByText(text).locator('visible=true').first().waitFor({ timeout: 5000 });
+const { watch, check: step, finish } = steps('smoke');
+watch(page);
+const check = (name: string, fn: (p: Page) => Promise<void>) => step(page, name, fn);
 // Each run makes its own things, so runs against the same database don't collide.
 const run = Date.now().toString(36).slice(-4);
 const TASK = `Smoke ${run}: buy stamps`;
@@ -391,7 +375,7 @@ await check('quick add puts lines on a list picked in the row, as typed', async 
   const name = `Trip ${run}`;
   await p.goto(`${base}/`);
   await p.getByRole('button', { name: 'Add a task' }).click();
-  await p.getByRole('button', { name: 'Group', exact: true }).click();
+  await p.getByRole('button', { name: 'Group or list' }).click();
   await p.getByRole('button', { name }).click();
   await p.getByLabel(`Add to ${name}`).fill(`phone charger ${run}\nslippers ${run}`);
   await p.keyboard.press('Enter');
@@ -492,8 +476,4 @@ await check('on a tablet a task opens beside the backlog, the next takes its pla
 });
 
 await browser.close();
-if (errors.length) {
-  console.error(`\n${errors.length} console errors:\n${errors.join('\n')}`);
-  process.exitCode = 1;
-}
-console.log(process.exitCode ? 'smoke: FAILED' : 'smoke: all passed');
+finish();
