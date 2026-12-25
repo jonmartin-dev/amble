@@ -10,6 +10,8 @@ A server is worth it for what only a server can do:
 - **Syncing without Google.** Nothing goes through Google at all.
 - **The AI key kept on the server.** A household on Google Drive shares its model through the household's file, where anyone in it could read the key. On a server it stays locked on the server.
 
+Private lists are hidden in the app, not kept from the household's devices. Every device that syncs with the server holds the whole household, private lists included, so someone who knows how could read them outside Amble. The photos and files on them do stay with whoever's they are.
+
 Once a household has a server, everyone uses the Android app or the web app it serves, and both sync through it.
 
 ## What you need
