@@ -197,6 +197,14 @@ export function SyncSettings() {
         </p>
       </section>
 
+      {/* Why it stopped, if someone took this person out of the household. */}
+      {status && !status.on && status.error && (
+        <p role="alert" className="mt-6 flex gap-3 rounded-3xl bg-warm-container p-4 text-on-warm-container">
+          <Warning className="size-6 shrink-0" aria-hidden />
+          {status.error}
+        </p>
+      )}
+
       {!status?.on && offered ? (
         <div className="mt-6 flex flex-col items-start gap-3">
           {server ? (

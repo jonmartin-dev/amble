@@ -4,7 +4,7 @@
 // renews with a quick trip to Google at a moment nobody's using the page (google.ts), and asks for a
 // tap only if that trip needed the person.
 import { useSyncExternalStore } from 'react';
-import { api } from './api.ts';
+import { api, displayEmail } from './api.ts';
 import { canRenewQuietly, forgetToken, googleConfigured, pickHouseholdFile, renewQuietly, resumeAfterGoogle, syncToken, tokenFromTap } from './google.ts';
 import { native } from './native.ts';
 
@@ -87,6 +87,26 @@ export async function bringIn(action: string) {
   if (households.length) return joinOne(token, households);
   if (!personal) throw new Error('This Google account has nothing from Amble yet. If someone shared their household with you, choose Join a household below.');
   return api<DriveSyncStatus>('/sync/connect', { method: 'POST', body: JSON.stringify({ token, mode: 'personal' }) });
+}
+
+/**
+ * Once someone's out of the household: takes the household's Drive file away from them too, so their
+ * devices can't go on using it. Returns what's left to do by hand, if it couldn't.
+ */
+export async function takeFileFrom(person: { name: string; email: string }): Promise<string | null> {
+  const { target, account } = state.status ?? {};
+  if (target?.kind !== 'household' || !displayEmail(person.email) || person.email === target.owner) return null;
+  const mine = target.owner != null && target.owner === account?.email;
+  try {
+    const token = mine ? await syncToken(false, account.email) : null;
+    if (token) {
+      await api('/sync/unshare', { method: 'POST', body: JSON.stringify({ token, email: person.email }) });
+      return null;
+    }
+  } catch {
+    // Said below.
+  }
+  return `They can open “${target.name}” in Google Drive until ${mine ? 'you stop' : `${target.owner ?? 'whoever made it'} stops`} sharing it with them.`;
 }
 
 export const driveSyncState = () => state;
