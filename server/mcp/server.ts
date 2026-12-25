@@ -439,7 +439,7 @@ export function createMcpServer({
       if (found.length !== 1) return text(found.length ? 'More than one file starts with that id. Use more of it.' : `No file with id ${id}.`, true);
       const file = found[0]!;
       const sha = file.previewSha256 ?? file.sha256;
-      const stored = await files.get(sha);
+      const stored = file.withheld?.includes(sha) ? null : await files.get(sha);
       if (!stored) return text(`${file.name} is missing from the server.`, true);
       const { size } = stored;
       if (READABLE_IMAGES.has(file.mime) || file.previewSha256) {

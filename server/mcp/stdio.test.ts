@@ -161,11 +161,14 @@ describe('local connector over stdio', () => {
     const save = (bytes: Buffer | string) => store.save(new Blob([typeof bytes === 'string' ? bytes : new Uint8Array(bytes)]).stream(), 1_000_000);
     const db = openDatabase(path.join(dataDir, 'almanac.db'));
     const taskId = db.select().from(tasks).where(eq(tasks.title, 'Call the vet')).get()!.id;
+    const named = await save('Someone else’s note');
     db.insert(attachments)
       .values([
         { taskId, name: 'card.png', mime: 'image/png', ...(await save(png)) },
         { taskId, name: 'vet.txt', mime: 'text/plain', ...(await save('Dr. Ruiz, 555-0100')) },
         { taskId, name: 'records.pdf', mime: 'application/pdf', ...(await save('%PDF-1.4')) },
+        // Named by someone's phone, which hasn't shown it has the file (server/sync/hub.ts).
+        { taskId, name: 'named.txt', mime: 'text/plain', ...named, withheld: named.sha256 },
       ])
       .run();
     db.$client.close();
@@ -175,12 +178,14 @@ describe('local connector over stdio', () => {
       expect.stringMatching(/^card\.png \(image\/png, 1 KB, id [0-9a-f]{8}\)$/),
       expect.stringMatching(/^vet\.txt/),
       expect.stringMatching(/^records\.pdf/),
+      expect.stringMatching(/^named\.txt/),
     ]);
     const ids = (detail.files as string[]).map((f) => f.match(/id ([0-9a-f]{8})/)![1]!);
     const open = (id: string) => client.callTool({ name: 'read_file', arguments: { id } }) as Promise<{ content: { type: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean }>;
     expect((await open(ids[0]!)).content[1]).toEqual({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' });
     expect((await open(ids[1]!)).content[0]!.text).toBe('vet.txt:\n\nDr. Ruiz, 555-0100');
     expect(await open(ids[2]!)).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("can't be opened") }] });
+    expect(await open(ids[3]!)).toMatchObject({ isError: true, content: [{ text: 'named.txt is missing from the server.' }] });
   });
 
   it('returns readable errors Claude can act on', async () => {

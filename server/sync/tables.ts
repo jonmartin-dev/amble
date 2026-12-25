@@ -20,7 +20,7 @@ export const SYNCED: SyncedTable[] = [
   { name: 'task_links', pk: ['id'] },
   { name: 'list_items', pk: ['id'] },
   { name: 'activity', pk: ['id'] },
-  { name: 'attachments', pk: ['id'] },
+  { name: 'attachments', pk: ['id'], local: ['withheld'] },
   // Each device shows a reminder itself when there's no server, so whether it went out here is its own.
   { name: 'reminders', pk: ['id'], local: ['sent_at', 'outcome'] },
   { name: 'day_records', pk: ['member_id', 'date'] },

@@ -142,7 +142,8 @@ describe('syncing with the household’s own server', () => {
     expect((await alis.call('POST', '/sync/run', {})).json).toMatchObject({ error: null });
 
     const roles = (db: typeof home.db) => Object.fromEntries(db.select({ email: members.email, role: members.role }).from(members).all().map((m) => [m.email, m.role]));
-    const kept = { 'sam@example.com': 'admin', 'ali@example.com': 'member', 'new@example.com': 'member', 'max@example.com': 'admin' };
+    // Someone new comes in without the address, which would let whoever has it sign in.
+    const kept = { 'sam@example.com': 'admin', 'ali@example.com': 'member', 'm-new@device.invalid': 'member', 'max@example.com': 'admin' };
     // The task made it; the roles didn't, and Ali's phone has the server's back.
     expect(listTasks(home.db, home.sam, {}).map((t) => t.title)).toContain('Water the plants');
     expect(roles(home.db)).toEqual(kept);
@@ -178,6 +179,76 @@ describe('syncing with the household’s own server', () => {
     expect(everyone(alis.db)).toMatchObject({ 'Sam Lee': 'sam@example.com', 'Kai Ito': 'kai@example.com' });
   });
 
+  it("keeps someone's private group theirs, and its files, when someone else's phone opens it up", async () => {
+    const home = server();
+    const sams = phone(home);
+    await sams.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.sam.id)) });
+    const alis = phone(home);
+    await alis.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.ali.id)) });
+    /** A private task of Sam's with a file on it, and the file's hash. */
+    const secret = async (name: string) => {
+      const group = (await sams.call('POST', '/groups', { name, private: true })).json.group as { id: string };
+      const { task } = (await sams.call('POST', '/tasks', { title: name, groupId: group.id })).json as { task: { id: string } };
+      const bytes = new TextEncoder().encode(`${name} receipt`);
+      await sams.app.request(`https://localhost/api/tasks/${task.id}/files?name=receipt.txt`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: bytes });
+      return { group: group.id, task: task.id, bytes, sha: createHash('sha256').update(bytes).digest('hex') };
+    };
+    const [opened, folded, removed, moved, named] = [await secret('Opened'), await secret('Folded'), await secret('Removed'), await secret('Moved'), await secret('Named')];
+    await sams.call('POST', '/sync/run', {});
+    await alis.call('POST', '/sync/run', {});
+
+    // Ali's own copy, edited by hand, every way there is to get at Sam's files.
+    const edit = (sql: string, ...args: string[]) => alis.db.$client.prepare(sql).run(...args);
+    const { task: own } = (await alis.call('POST', '/tasks', { title: 'Water the plants' })).json as { task: { id: string } };
+    const home1 = (alis.db.$client.prepare(`SELECT id FROM groups WHERE private_to IS NULL AND kind = 'tasks' LIMIT 1`).get() as { id: string }).id;
+    edit(`UPDATE groups SET private_to = NULL WHERE id = ?`, opened.group);
+    edit(`UPDATE tasks SET group_id = ? WHERE group_id = ?`, home1, folded.group);
+    edit(`INSERT INTO sync_aliases (tbl, from_pk, to_pk) VALUES ('groups', json_array(?), json_array(?))`, folded.group, home1);
+    edit(`DELETE FROM groups WHERE id = ?`, removed.group);
+    edit(`UPDATE tasks SET group_id = NULL WHERE id = ?`, moved.task);
+    edit(`INSERT INTO attachments (id, task_id, name, mime, size, sha256, preview_sha256, created_at) VALUES ('a-own', ?, 'x.txt', 'text/plain', 1, ?, ?, 0)`, own.id, 'a'.repeat(64), named.sha);
+    expect((await alis.call('POST', '/sync/run', {})).json).toMatchObject({ error: null });
+
+    const theirs = (db: typeof home.db) => (db.$client.prepare(`SELECT id FROM groups WHERE private_to = ?`).all(home.sam.id) as { id: string }[]).map((g) => g.id).sort();
+    const all = [opened, folded, removed, moved, named].map((s) => s.group).sort();
+    expect(listTasks(home.db, home.sam, {}).map((t) => t.title)).toContain('Water the plants');
+    expect(theirs(home.db)).toEqual(all);
+    const alisToken = { authorization: `Bearer ${createSession(home.db, home.ali.id, 'test')}` };
+    const samsToken = { authorization: `Bearer ${createSession(home.db, home.sam.id, 'test')}` };
+    const get = async (sha: string, headers: Record<string, string>) => (await home.app.request(`${HOME}/sync/files/${sha}`, { headers })).status;
+    for (const s of [opened, folded, removed, moved, named]) expect(await get(s.sha, alisToken), s.sha).toBe(404);
+    for (const s of [opened, named]) expect(await get(s.sha, samsToken)).toBe(200);
+    // Ali's phone gets the groups back as they were.
+    await alis.call('POST', '/sync/run', {});
+    expect(theirs(alis.db)).toEqual(expect.arrayContaining([opened.group, removed.group]));
+
+    // Sending the file shows Ali has it, so then it's Ali's to have.
+    const put = (sha: string, body: Uint8Array) => home.app.request(`${HOME}/sync/files/${sha}`, { method: 'PUT', headers: alisToken, body: body as BodyInit });
+    expect((await put(named.sha, new TextEncoder().encode('a guess'))).status).toBe(400);
+    expect(await get(named.sha, alisToken)).toBe(404);
+    expect((await put(named.sha, named.bytes)).status).toBe(204);
+    expect(await get(named.sha, alisToken)).toBe(200);
+    // The server asks a device that has the others for them again, and gives them out from then on.
+    const asked = await home.app.request(`${HOME}/sync/files/check`, { method: 'POST', headers: { ...samsToken, 'content-type': 'application/json' }, body: JSON.stringify({ have: [opened.sha, moved.sha] }) });
+    expect(await asked.json()).toEqual({ need: [moved.sha], stored: [opened.sha] });
+  });
+
+  it("gives out a file once its owner shares the task it's on", async () => {
+    const home = server();
+    const sams = phone(home);
+    await sams.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.sam.id)) });
+    const { group } = (await sams.call('POST', '/groups', { name: 'Trip', private: true })).json as { group: { id: string } };
+    const { task } = (await sams.call('POST', '/tasks', { title: 'Book the cabin', groupId: group.id })).json as { task: { id: string } };
+    await sams.app.request(`https://localhost/api/tasks/${task.id}/files?name=cabin.txt`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: new TextEncoder().encode('the cabin') });
+    await sams.call('POST', '/sync/run', {});
+    const [sha] = [...home.files.stored.keys()];
+    const headers = { authorization: `Bearer ${createSession(home.db, home.ali.id, 'test')}` };
+    expect((await home.app.request(`${HOME}/sync/files/${sha}`, { headers })).status).toBe(404);
+    await sams.call('PATCH', `/tasks/${task.id}`, { groupId: null });
+    await sams.call('POST', '/sync/run', {});
+    expect((await home.app.request(`${HOME}/sync/files/${sha}`, { headers })).status).toBe(200);
+  });
+
   it('lets a sign-in be used once, by the device that started it, going back only where it may', async () => {
     const home = server();
     const p = phone(home);
@@ -191,6 +262,12 @@ describe('syncing with the household’s own server', () => {
     const refused = await home.app.request(`${HOME}/auth/app?${odd}`, { headers: { cookie: home.cookie(home.sam.id) } });
     expect(refused.status).toBe(400);
     expect(await refused.text()).toContain('go back somewhere this server');
+    // Someone who got in with a code has no address of their own to show.
+    const jo = home.db.insert(members).values({ id: 'm-jo', email: 'm-jo@device.invalid', name: 'Jo Park', timezone: 'America/Chicago' }).returning().get();
+    const ask = new URLSearchParams({ redirect_uri: APP_RETURN, state: 's', code_challenge: 'c', code_challenge_method: 'S256' });
+    const consent = await (await home.app.request(`${HOME}/auth/app?${ask}`, { headers: { cookie: home.cookie(jo.id) } })).text();
+    expect(consent).toContain('as Jo Park.');
+    expect(consent).not.toContain('device.invalid');
     // Not signed in on the server yet: off to sign in first, then back here.
     const fresh = new URLSearchParams({ redirect_uri: APP_RETURN, state: 's', code_challenge: 'c', code_challenge_method: 'S256' });
     const away = await home.app.request(`${HOME}/auth/app?${fresh}`, { redirect: 'manual' });
@@ -262,12 +339,6 @@ describe('syncing with the household’s own server', () => {
     home.files.stored.delete(sha256!);
     expect((await home.app.request(`${HOME}/sync/files/${sha256}`, { method: 'PUT', headers: auth, body: 'not the manual' })).status).toBe(400);
     expect(home.files.stored.has(sha256!)).toBe(false);
-    // Someone who got in with a code has no address of their own to show.
-    const jo = home.db.insert(members).values({ id: 'm-jo', email: 'm-jo@device.invalid', name: 'Jo Park', timezone: 'America/Chicago' }).returning().get();
-    const ask = new URLSearchParams({ redirect_uri: APP_RETURN, state: 's', code_challenge: 'c', code_challenge_method: 'S256' });
-    const consent = await (await home.app.request(`${HOME}/auth/app?${ask}`, { headers: { cookie: home.cookie(jo.id) } })).text();
-    expect(consent).toContain('as Jo Park.');
-    expect(consent).not.toContain('device.invalid');
   });
 
   it("lets the app show the server's own settings, and an admin set the household's AI model there", async () => {
