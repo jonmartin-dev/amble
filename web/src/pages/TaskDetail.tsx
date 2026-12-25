@@ -91,7 +91,9 @@ function useDraft(value: string, save: (v: string) => void | false) {
   // from another phone waits rather than taking their words away.
   const base = useRef(value);
   useEffect(() => {
-    setDraft((d) => (d === base.current ? value : d));
+    // Read now: React may run the function below after the line after it.
+    const had = base.current;
+    setDraft((d) => (d === had ? value : d));
     base.current = value;
   }, [value]);
   const flush = () => {
