@@ -2,6 +2,7 @@
 // proposes tasks, list items and changes. The person reviews them; nothing is saved here.
 import { and, desc, eq, isNotNull, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
+import { fitName } from '../../shared/pasted.ts';
 import type { AddHints, Proposal, ProposedTask, TaskChanges } from '../../shared/proposals.ts';
 import { listSections, listTemplate } from '../../shared/templates.ts';
 import type { Db } from '../db/index.ts';
@@ -303,10 +304,12 @@ export const roundEstimate = (m: Maybe<number>) =>
   m && Number.isFinite(m) && m > 0 ? Math.min(1440, m < 10 ? Math.round(m) : Math.round(m / 5) * 5) : null;
 const clean = (s: Maybe<string>) => s?.trim().replace(/\s+/g, ' ') || null;
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const urls = (list: Maybe<string[]>) => (list ?? []).filter((u) => URL.canParse(u) && /^https?:$/.test(new URL(u).protocol)).slice(0, 20);
+/** No longer than saving takes (`proposal` in server/api.ts): one field over would turn down everything they added. */
+const fit = (s: Maybe<string>, max: number) => (s = clean(s)) && fitName(s, max).name;
+const urls = (list: Maybe<string[]>) => (list ?? []).filter((u) => u.length <= 2000 && URL.canParse(u) && /^https?:$/.test(new URL(u).protocol)).slice(0, 20);
 const steps = (list: Maybe<string[]>) =>
   (list ?? [])
-    .map((s) => clean(s))
+    .map((s) => fit(s, 300))
     .filter((s): s is string => !!s)
     .slice(0, 50);
 
@@ -354,9 +357,10 @@ export function toProposals(output: Output, refs: Refs, me: Member, today: strin
       const title = clean(t.title);
       if (!title) continue;
       const assignee = person(t.for);
+      const { name, full } = fitName(capital(title).replace(/\.$/, ''), 500);
       const task: ProposedTask = {
-        title: capital(title).replace(/\.$/, ''),
-        notes: clean(t.notes),
+        title: name,
+        notes: fit([full, clean(t.notes)].filter(Boolean).join(' '), 20_000),
         groupId: (t.group && refs.groups.get(t.group)) || null,
         assigneeId: assignee === undefined ? me.id : assignee,
         plannedDate: isDate(t.planned) && t.planned >= today ? t.planned : null,
@@ -377,14 +381,14 @@ export function toProposals(output: Output, refs: Refs, me: Member, today: strin
       if (!list || !name) continue;
       const asked = clean(item.section);
       const section = (asked && list.sections.find((s) => s.toLowerCase() === asked.toLowerCase())) ?? (list.free && asked ? capital(asked) : null);
-      const store = list.stores ? clean(item.store) : null;
-      proposals.push({ kind: 'list_item', listId: list.id, name: capital(name), quantity: clean(item.quantity), section, note: clean(item.note), ...(store && { store }) });
+      const store = list.stores ? fit(item.store, 60) : null;
+      proposals.push({ kind: 'list_item', listId: list.id, name: capital(fit(name, 200)!), quantity: fit(item.quantity, 40), section: fit(section, 60), note: fit(item.note, 300), ...(store && { store }) });
     } else if (item.kind === 'update_task') {
       const task = refs.tasks.get(item.task);
       if (!task) continue;
       const changes: TaskChanges = {};
-      if (clean(item.title)) changes.title = capital(clean(item.title)!);
-      if (clean(item.notes)) changes.notes = clean(item.notes);
+      if (clean(item.title)) changes.title = capital(fit(item.title, 500)!);
+      if (clean(item.notes)) changes.notes = fit(item.notes, 20_000);
       if (item.group) changes.groupId = item.group === 'none' ? null : refs.groups.get(item.group);
       const p = person(item.for);
       if (p !== undefined) changes.assigneeId = p;

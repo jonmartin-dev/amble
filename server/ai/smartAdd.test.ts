@@ -126,6 +126,33 @@ describe('turning answers into proposals', () => {
   });
 });
 
+describe('fields longer than saving takes', () => {
+  it('are cut to fit, so the rest still saves, and a cut title is whole in the notes', () => {
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
+    const { refs } = buildContext(db, jon);
+    const [long, item] = toProposals(
+      {
+        items: [
+          task({ title: words(200), steps: [words(100)], links: ['https://example.com', `https://example.com/${'a'.repeat(3000)}`] }),
+          { kind: 'add_to_list', list: 'l1', name: words(60), quantity: words(20), section: '', store: '', note: words(100) },
+        ],
+        unclear: '',
+      },
+      refs,
+      jon,
+      today,
+    );
+    if (long?.kind !== 'task' || item?.kind !== 'list_item') throw new Error('not a task and an item');
+    expect(long.task.title.length).toBeLessThanOrEqual(500);
+    expect(long.task.notes).toContain('word199');
+    expect(long.task.subtasks[0]!.length).toBeLessThanOrEqual(300);
+    expect(long.task.links).toEqual(['https://example.com']);
+    expect(item.name.length).toBeLessThanOrEqual(200);
+    expect(item.quantity!.length).toBeLessThanOrEqual(40);
+    expect(item.note!.length).toBeLessThanOrEqual(300);
+  });
+});
+
 describe('notes on a task already there', () => {
   it('go after what it says, once', () => {
     const [dentist] = createTasks(db, asJon, [{ title: 'Dentist', notes: 'Gate code 4417.' }]);
