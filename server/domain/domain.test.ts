@@ -238,6 +238,21 @@ describe('lists', () => {
     expect(getListItems(db, updated).open.find((i) => i.name === 'Apples')!.section).toBeNull();
   });
 
+  it('moves items once when one section takes the name another had', () => {
+    const groceries = resolveGroup(db, jon, 'Groceries', 'list');
+    addListItems(db, asJon, groceries, [{ name: 'Apples', section: 'Produce' }, { name: 'Ice cream', section: 'Frozen' }]);
+    const updated = setListSections(db, asJon, groceries, ['Frozen', 'Freezer'], [{ from: 'Produce', to: 'Frozen' }, { from: 'Frozen', to: 'Freezer' }]);
+    expect(Object.fromEntries(getListItems(db, updated).open.map((i) => [i.name, i.section]))).toEqual({ Apples: 'Frozen', 'Ice cream': 'Freezer' });
+  });
+
+  it('knows an accented item is already on the list, whatever its capitals', () => {
+    const groceries = resolveGroup(db, jon, 'Groceries', 'list');
+    addListItems(db, asJon, groceries, [{ name: 'Éclairs' }]);
+    const outcomes = addListItems(db, asJon, groceries, [{ name: 'Éclairs' }, { name: 'éclairs' }, { name: 'Jalapeños' }, { name: 'JALAPEÑOS' }]).map((r) => r.outcome);
+    expect(outcomes).toEqual(['already on the list', 'already on the list', 'added', 'already on the list']);
+    expect(getListItems(db, groceries).open).toHaveLength(2);
+  });
+
   it('leaves a section only checked-off items remember, which nobody was shown to remove', () => {
     const gifts = createGroup(db, asJon, { name: 'Gift ideas', kind: 'list', template: 'gifts' });
     addListItems(db, asJon, gifts, [
