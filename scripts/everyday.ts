@@ -272,6 +272,15 @@ await check('nothing runs off the side of a narrow phone, long links included', 
   }
 });
 
+await check('closing the + card with the keyboard goes back to the button that opened it', async (p) => {
+  await p.goto(base);
+  await button(p, 'Add a task').focus();
+  await p.keyboard.press('Enter');
+  await box(p).waitFor();
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Add a task');
+});
+
 await check('arrow keys move through a group of choices', async (p) => {
   await p.goto(`${base}/calendar`);
   await p.getByRole('radio', { name: 'Week' }).focus();
