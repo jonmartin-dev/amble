@@ -349,7 +349,7 @@ body::after {
     flex-shrink: 0;
     align-items: center;
     gap: 0.5rem;
-    height: 2rem;
+    min-height: 2rem;
     padding-inline: 1rem;
     border: 1px solid var(--md-outline-variant);
     border-radius: 12px;
