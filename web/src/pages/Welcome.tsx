@@ -264,7 +264,7 @@ export function Welcome({ onSettingUp }: { onSettingUp: (on: boolean) => void })
                     Sign in with Google
                   </button>
                   <button type="button" onClick={() => void fromDrive('welcome-join')} disabled={saving} className={quiet}>
-                    Join a household someone shared with you
+                    Join a household on Google Drive
                   </button>
                 </>
               )}
