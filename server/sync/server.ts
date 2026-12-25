@@ -52,7 +52,7 @@ export function createServerSync({
     fetchImpl,
     hub: true,
     serverUrl: config.publicUrl,
-    adopt: (_account, localGroups, remote) => remote && foldDuplicateGroups(db, localGroups),
+    adopt: () => (_account, remote) => remote && foldDuplicateGroups(db, remote),
   });
   let access: { token: string; expiresAt: number } | null = null;
   let soon: ReturnType<typeof setTimeout> | undefined;
@@ -89,7 +89,7 @@ export function createServerSync({
       access = grant.expiresIn ? { token: grant.accessToken, expiresAt: Date.now() + grant.expiresIn * 1000 } : null;
     },
 
-    households: async () => service.households(await token()),
+    households: async () => (await service.found(await token())).households,
 
     connect: async (how: Parameters<typeof service.connect>[1]) => service.connect(await token(), how),
 

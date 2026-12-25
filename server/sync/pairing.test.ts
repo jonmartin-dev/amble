@@ -7,12 +7,12 @@ import { makeCode } from '../auth/pairing.ts';
 import { createOidc } from '../auth/oidc.ts';
 import { config, type Config } from '../config.ts';
 import { openDatabase, SCHEMA } from '../db/index.ts';
-import { members, pairCodes, tasks } from '../db/schema.ts';
+import { attachments, members, pairCodes, tasks } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import { createTasks, listTasks } from '../domain/tasks.ts';
 import { createGoogle } from '../lib/google.ts';
 import { memoryFiles } from '../lib/memory-files.ts';
-import { createLocalApp, deviceAdopt, deviceConfig } from '../local.ts';
+import { createLocalApp, deviceAdopt, deviceConfig, deviceMember } from '../local.ts';
 import { createLocalPush } from '../notify/local-push.ts';
 import { createFakeDrive, type FakeDrive } from './fake-drive.ts';
 import { createServerSync } from './server.ts';
@@ -37,28 +37,33 @@ function server() {
   const db = openDatabase(':memory:');
   seedStarterGroups(db);
   const sync = createServerSync({ db, config: serverConfig, google: createGoogle(serverConfig), schema: SCHEMA });
-  const app = createApp({ db, config: serverConfig, oidc: createOidc(serverConfig), sync, files: memoryFiles() });
-  return { db, app, sync };
+  const files = memoryFiles();
+  const app = createApp({ db, config: serverConfig, oidc: createOidc(serverConfig), sync, files });
+  return { db, app, sync, files };
 }
 type Server = ReturnType<typeof server>;
 
-/** A phone with Amble on it, which reaches the server, and Google Drive if it's given one. */
-function phone(home: Server, drive?: FakeDrive, token = '') {
+/** A phone with Amble on it, which reaches the server, and Google Drive if it's given one. `down` stands in for a connection that drops. */
+function phone(home: Server, drive?: FakeDrive, token = '', down: (method: string, path: string) => boolean = () => false) {
   const db = openDatabase(':memory:');
+  const files = memoryFiles();
   const cfg = deviceConfig('https://localhost', '', 'America/Chicago');
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
-    if (url.startsWith(`${HOME}/`)) return home.app.request(input instanceof Request ? input : url, init);
+    if (url.startsWith(`${HOME}/`)) {
+      if (down(init?.method ?? 'GET', url.slice(HOME.length))) throw new TypeError('fetch failed');
+      return home.app.request(input instanceof Request ? input : url, init);
+    }
     if (drive) return drive.fetch(input, init);
     throw new TypeError('fetch failed');
   }) as typeof fetch;
-  const sync = createSyncService({ db, schema: SCHEMA, fetchImpl, adopt: deviceAdopt(db, cfg) });
+  const sync = createSyncService({ db, schema: SCHEMA, fetchImpl, adopt: deviceAdopt(db, cfg), person: () => deviceMember(db)?.id ?? null, files });
   const app = createLocalApp({
     db,
     config: cfg,
     ai: createAi(cfg, db, fetchImpl, { seal: (k) => k, open: (k) => k }),
     push: createLocalPush(db, async () => true),
-    files: memoryFiles(),
+    files,
     sync,
     fetchImpl,
   });
@@ -68,6 +73,7 @@ function phone(home: Server, drive?: FakeDrive, token = '') {
   };
   return {
     db,
+    files,
     call,
     me: async () => (await call('GET', '/session')).json.member,
     titles: async () => ((await call('GET', '/tasks')).json.tasks as { title: string }[]).map((t) => t.title).sort(),
@@ -277,5 +283,107 @@ describe('a household moving from Google Drive to its own server', () => {
     expect((await sams.call('DELETE', '/sync/bridge', { token: samToken })).json.bridge).toBeNull();
     expect(drive.files().find((f) => f.id === fileId)!.properties[JOIN_PROPERTY]).toBeUndefined();
     expect((await phone(home).pair(status.householdJoin, 'Someone')).json.error).toMatch(/doesn't work/);
+  });
+
+  /** Sam's household on Drive, shared with Ali, whose phone is on it too. */
+  async function onDrive(down?: (method: string, path: string) => boolean) {
+    const home = server();
+    const drive = createFakeDrive();
+    const samToken = drive.user('sam@example.com', 'Sam Lee');
+    const aliToken = drive.user('ali@example.com', 'Ali Kim');
+    const sams = phone(home, drive, samToken, down);
+    const alis = phone(home, drive, aliToken);
+    await sams.call('POST', '/device/start', { name: 'Sam' });
+    await sams.call('POST', '/tasks', { title: 'Fix the fence' });
+    const fileId = (await sams.connect({ mode: 'create', name: 'Household' })).json.target.fileId as string;
+    await sams.call('POST', '/sync/share', { token: samToken, email: 'ali@example.com', name: 'Ali' });
+    await sams.run();
+    drive.pick('ali@example.com', fileId);
+    await alis.connect({ mode: 'join', fileId });
+    await alis.run();
+    await sams.run();
+    const noted = () => drive.files().find((f) => f.id === fileId)!.properties;
+    return { home, drive, samToken, sams, alis, noted };
+  }
+
+  it('stays on Drive if the connection drops before the server answers, and moves with the same tap later', async () => {
+    let off = true;
+    const { home, sams, alis } = await onDrive((method, path) => off && method === 'GET' && path === '/sync/state');
+    expect((await sams.pair(adminCode(home))).json.error).toMatch(/Couldn't reach home.example/);
+    expect((await sams.call('GET', '/sync')).json).toMatchObject({ on: true, target: { kind: 'household' }, bridge: null });
+    await sams.call('POST', '/tasks', { title: 'Still on Drive' });
+    expect((await sams.run()).json.error).toBeNull();
+    await alis.run();
+    expect(await alis.titles()).toContain('Still on Drive');
+    off = false;
+    expect((await sams.pair(adminCode(home))).json).toMatchObject({ target: { kind: 'server' }, bridge: { name: 'Household' }, error: null });
+    expect(onServer(home)).toEqual(['Fix the fence', 'Still on Drive']);
+  });
+
+  it("has moved, with the others still looked after, if it drops while sending what's here", async () => {
+    let off = true;
+    const { home, sams, alis, noted } = await onDrive((method, path) => off && (method === 'PUT' || path === '/sync/server/codes'));
+    // It's in, and says what's wrong rather than that joining failed.
+    expect((await sams.pair(adminCode(home))).json).toMatchObject({
+      on: true,
+      target: { kind: 'server' },
+      bridge: { name: 'Household' },
+      waiting: true,
+      error: "Couldn't reach home.example. Check the address, and that this device can reach it.",
+    });
+    expect(onServer(home)).toEqual([]);
+    off = false;
+    // The next rounds send everything, and make the invite that wasn't made.
+    expect((await sams.run()).json.error).toBeNull();
+    expect(onServer(home)).toEqual(['Fix the fence']);
+    expect((await sams.call('GET', '/sync')).json).toMatchObject({ waiting: false, error: null });
+    expect(noted()[JOIN_PROPERTY]).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    await alis.call('POST', '/tasks', { title: 'Book the vet' });
+    await alis.run();
+    await sams.run();
+    expect(onServer(home)).toEqual(['Book the vet', 'Fix the fence']);
+  });
+});
+
+describe('files on their way to the server', () => {
+  it("sends them again to a server that lost them, and doesn't let one it won't take hold up the rest", async () => {
+    const home = server();
+    let sent: string[] = [];
+    const jos = phone(home, undefined, '', (method, path) => {
+      if (path.startsWith('/sync/files/')) sent.push(`${method} ${path.split('/').at(-1)!.slice(0, 5)}`);
+      return false;
+    });
+    await jos.call('POST', '/device/start', { name: 'Jo' });
+    const { task } = (await jos.call('POST', '/tasks', { title: 'Fix the fence' })).json;
+    await jos.pair(adminCode(home));
+    const add = async (text: string) => {
+      const kept = await jos.files.save(new Response(text).body, 1000);
+      jos.db.insert(attachments).values({ taskId: task.id, sha256: kept.sha256, name: `${text}.txt`, mime: 'text/plain', size: kept.size }).run();
+      return kept.sha256;
+    };
+    const first = await add('first');
+    const second = await add('second');
+    const get = jos.files.get;
+    // This one's bytes went bad on the phone, so the server turns them down.
+    jos.files.get = async (sha) => (sha === first ? { ...(await get(second))!, sha256: first } : get(sha));
+    expect((await jos.run()).json.error).toBeNull();
+    expect(await home.files.get(first)).toBeNull();
+    expect(await home.files.get(second)).not.toBeNull();
+    // Neither is asked about again while Amble stays open.
+    sent = [];
+    await jos.run();
+    expect(sent).toEqual([]);
+
+    // Set up again from its database, without the files.
+    jos.files.get = get;
+    await home.files.remove!(second);
+    const right = Date.now;
+    try {
+      Date.now = () => right() + 25 * 60 * 60_000;
+      await jos.run();
+    } finally {
+      Date.now = right;
+    }
+    for (const sha of [first, second]) expect(await home.files.get(sha)).not.toBeNull();
   });
 });
