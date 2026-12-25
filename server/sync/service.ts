@@ -290,6 +290,20 @@ export function createSyncService({
     return result;
   }
 
+  /** The file synced with, as it is now. Google calls one that's deleted and one that's no longer shared both "not found", so this says what that means here. */
+  async function lookUp(drive: Drive, target: SyncTarget): Promise<DriveFile> {
+    try {
+      return await drive.meta(target.fileId);
+    } catch (err) {
+      if (!(err instanceof DriveError) || err.status !== 404) throw err;
+      throw new SyncSetupError(
+        target.kind === 'personal'
+          ? "Amble's copy is gone from this Google Drive. Stop syncing and start again to make a new one from this device."
+          : `“${target.name}” isn't in this Google account any more: it was deleted, or whoever made it stopped sharing it. Everything here stays on this device.`,
+      );
+    }
+  }
+
   async function fetchState(drive: Drive, file: DriveFile): Promise<SyncState> {
     return unpack<SyncState>(await drive.download(file.id));
   }
@@ -478,12 +492,12 @@ export function createSyncService({
   /** One round with the file: take in what changed there, then send what it lacks. */
   async function round(drive: Drive, on: SyncTarget) {
     let target = on;
-    let file = await drive.meta(target.fileId);
+    let file = await lookUp(drive, target);
     let others: DriveFile[] = [];
     if (target.kind === 'personal' && settings?.account && (!settled || file.name === FOLDED_FILE)) {
       others = await settle(drive, settings.account);
       target = settings.target ?? target;
-      if (target.fileId !== file.id) file = await drive.meta(target.fileId);
+      if (target.fileId !== file.id) file = await lookUp(drive, target);
     }
     if (file.trashed) throw new SyncSetupError(`"${file.name}" is in the trash in Google Drive. Take it out, or stop syncing and start again.`);
     // Someone renamed the file in Drive: the Sync page says what it's called now.
@@ -532,7 +546,7 @@ export function createSyncService({
       return 0;
     }
     if (b.code === undefined) save({ bridge: (b = { ...b, code: await householdCode(url) }) });
-    const file = await drive.meta(b.target.fileId);
+    const file = await lookUp(drive, b.target);
     if (file.trashed) {
       save({ bridge: null });
       return 0;

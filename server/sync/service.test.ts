@@ -461,6 +461,19 @@ describe('who is in a household on Google Drive', () => {
     expect((await kai.connect({ mode: 'join', fileId })).json.error).toMatch(/took you out of this household/);
     expect((await sam.call('POST', '/sync/unshare', { token: samToken, email: 'kai@example.com' })).status).toBe(200);
     expect((await sam.call('POST', '/sync/people', { token: samToken })).json.people).toHaveLength(1);
+    // Usually the file's gone from them before their phone hears why. It says so, and goes on trying in case it's shared again.
+    const tablet = device(drive, kaiToken);
+    await share();
+    await tablet.connect({ mode: 'join', fileId });
+    await sam.run();
+    await remove('kai@example.com');
+    await sam.call('POST', '/sync/unshare', { token: samToken, email: 'kai@example.com' });
+    expect((await tablet.run()).json.error).toMatch(/^“Household” isn't in this Google account any more/);
+    expect((await tablet.call('GET', '/sync')).json.on).toBe(true);
+    await share();
+    expect((await tablet.run()).json.error).toBeNull();
+    expect(await tablet.me()).toMatchObject({ email: 'kai@example.com', role: 'member' });
+    await remove('kai@example.com');
     // Added again, they're back as anyone new is.
     await share();
     expect((await kai.connect({ mode: 'join', fileId })).json).toMatchObject({ on: true, error: null });
