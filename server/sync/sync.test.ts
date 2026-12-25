@@ -312,6 +312,34 @@ describe('sync', () => {
     expect(stamp(server, serverClock)).toBe(0);
   });
 
+  it("takes changes from a phone that hasn't updated, and keeps what only this version has", () => {
+    const { a, b } = household();
+    const weekly = { mode: 'schedule', every: 1, unit: 'week' } as const;
+    const [mine] = createTasks(a.db, a.actor(), [{ title: 'Water the ferns', plannedDate: '2090-01-18', repeat: weekly }]);
+    b.take(a.state());
+    updateTask(b.db, b.actor(), mine!.id, { notes: 'Not the cactus' });
+    const [theirs] = createTasks(b.db, b.actor(), [{ title: 'Bins out', plannedDate: '2090-01-19', repeat: weekly }]);
+    // What an Amble from before these columns writes.
+    const state = b.state();
+    for (const [table, col] of [['tasks', 'series_date'], ['reminders', 'usual_at']] as const) {
+      const t = state.tables[table]!;
+      const at = t.cols.indexOf(col);
+      expect(at).toBeGreaterThan(-1);
+      state.tables[table] = {
+        ...t,
+        cols: t.cols.filter((_, i) => i !== at),
+        rows: t.rows.map(([pk, values, hlcs]) => [pk, values.filter((_, i) => i !== at), hlcs.filter((_, i) => i !== at)]),
+      };
+    }
+    a.take({ ...state, schema: '0009_before' });
+    const row = (id: string) => a.db.select().from(tasks).where(eq(tasks.id, id)).get();
+    expect(row(mine!.id)).toMatchObject({ notes: 'Not the cactus', seriesDate: '2090-01-18' });
+    expect(row(theirs!.id)).toMatchObject({ title: 'Bins out', seriesDate: null });
+    // One made there still comes back a week on.
+    completeTasks(a.db, a.actor(), [theirs!.id]);
+    expect(a.db.select().from(tasks).all().find((t) => t.title === 'Bins out' && !t.completedAt)?.plannedDate).toBe('2090-01-26');
+  });
+
   it('prunes old busy_days (>90d) without creating tombstones, prunes old tombstones (>180d), and keeps activity forever', () => {
     const now = Date.UTC(2026, 6, 1, 12); // 2026-07-01
     const a = device('aaaa');
