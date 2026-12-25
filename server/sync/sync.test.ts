@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { openDatabase, type Db } from '../db/index.ts';
 import { activity, busyDays, groups, listItems, members, reminders, subtasks, tasks, type Member } from '../db/schema.ts';
@@ -7,8 +7,8 @@ import { removeMember, type Actor } from '../domain/household.ts';
 import { addListItems } from '../domain/lists.ts';
 import { setReminder } from '../domain/reminders.ts';
 import { completeTasks, createTasks, getTask, listTasks, moveTasks, skipTask, updateTask } from '../domain/tasks.ts';
-import { startCapture, stamp } from './capture.ts';
-import { Clock, formatHlc } from './hlc.ts';
+import { pullBack, startCapture, stamp } from './capture.ts';
+import { Clock, formatHlc, parse } from './hlc.ts';
 import { exportState, mergeState, missingMine, pruneHistory, type SyncState } from './state.ts';
 import { SYNCED } from './tables.ts';
 
@@ -131,6 +131,135 @@ describe('sync', () => {
     exchange(a, b);
     for (const d of [a, b]) {
       expect(getTask(d.db, d.member, t!.id).subtasks.map((s) => [s.title, s.done])).toEqual([['Charger', true]]);
+    }
+    expect(contents(b.db)).toEqual(contents(a.db));
+  });
+
+  it("keeps someone who was taken out out, whatever their own phone changed before it heard, until they're added again", () => {
+    const { a, b } = household();
+    const ali = a.db.insert(members).values({ email: 'ali@example.com', name: 'Ali', timezone: 'America/Chicago' }).returning().get();
+    b.take(a.state());
+    a.later(1000);
+    removeMember(a.db, ali);
+    b.later(60_000);
+    b.db.update(members).set({ smartAdd: false }).where(eq(members.id, ali.id)).run();
+    exchange(b, a);
+    for (const d of [a, b]) expect(d.db.select().from(members).all().map((m) => m.name)).toEqual(['Sam']);
+    // As a server does when Ali's phone comes back with a code, under the id it always had.
+    a.later(120_000);
+    a.db.insert(members).values({ id: ali.id, email: 'ali@example.com', name: 'Ali', timezone: 'America/Chicago' }).run();
+    exchange(a, b);
+    for (const d of [a, b]) expect(d.db.select().from(members).all().map((m) => m.name).sort()).toEqual(['Ali', 'Sam']);
+    expect(contents(b.db)).toEqual(contents(a.db));
+  });
+
+  it('takes in someone taken out and added again under a new id, whichever id sorts first', () => {
+    for (const [first, second] of [['a', 'b'], ['b', 'a']] as const) {
+      const { a, b } = household();
+      const ali = { email: 'ali@example.com', name: 'Ali', timezone: 'America/Chicago' };
+      a.db.insert(members).values({ id: first, ...ali }).run();
+      b.take(a.state());
+      a.later();
+      a.db.delete(members).where(eq(members.id, first)).run();
+      a.db.insert(members).values({ id: second, ...ali }).run();
+      exchange(a, b);
+      for (const d of [a, b]) expect(d.db.select().from(members).all().filter((m) => m.name === 'Ali').map((m) => m.id)).toEqual([second]);
+    }
+  });
+
+  it("goes on syncing with a device whose date is days ahead, and takes its changes once the date's right", () => {
+    const { a, b } = household();
+    const [fence, shed] = createTasks(a.db, a.actor(), [{ title: 'Fix the fence' }, { title: 'Paint the shed' }]);
+    const c = device('cccc', a);
+    exchange(a, b, c);
+    const DAY = 86_400_000;
+    // B's date is ten days on. It renames one task, removes another, and adds one.
+    b.later(10 * DAY);
+    updateTask(b.db, b.actor(), fence!.id, { title: 'Mend the fence' });
+    b.db.delete(tasks).where(eq(tasks.id, shed!.id)).run();
+    const [bins] = createTasks(b.db, b.actor(), [{ title: 'Bins out' }]);
+    a.later(60_000);
+    createTasks(a.db, a.actor(), [{ title: 'Call mom' }]);
+    const taken = a.take(b.state());
+    // When A's date gets within a day of B's, it's worth another look.
+    expect(taken.ahead).toBe(1_800_000_000_000 + 9 * DAY);
+    c.take(b.state());
+    exchange(a, b, c);
+    const titles = (d: Device) => d.db.select().from(tasks).all().map((t) => t.title).sort();
+    // What's new comes in; what it changed waits, and no one is stuck.
+    for (const d of [a, c]) expect(titles(d)).toEqual(['Bins out', 'Call mom', 'Fix the fence', 'Paint the shed']);
+    expect(titles(b)).toEqual(['Bins out', 'Call mom', 'Mend the fence']);
+    // None of the others' own times ran ahead with it.
+    a.later();
+    updateTask(a.db, a.actor(), bins!.id, { title: 'Bins out tonight' });
+    expect(Object.values(a.state().sites).every((hlc) => parse(hlc).ms < 1_800_000_000_000 + DAY)).toBe(true);
+
+    // B's date is put right: its changes are from now on ordinary ones, in the order they were made.
+    b.later(-10 * DAY + 3 * 60_000);
+    expect(pullBack(b.db, b.clock)).toBe(true);
+    expect(pullBack(b.db, b.clock)).toBe(false);
+    exchange(a, b, c);
+    for (const d of [a, b, c]) expect(titles(d)).toEqual(['Bins out', 'Call mom', 'Mend the fence']);
+    expect(contents(b.db)).toEqual(contents(a.db));
+    expect(contents(c.db)).toEqual(contents(a.db));
+    b.later();
+    updateTask(b.db, b.actor(), fence!.id, { title: 'Fence, again' });
+    exchange(a, b, c);
+    expect(titles(c)).toContain('Fence, again');
+  });
+
+  it("leaves its changes as they are when it's this device's date that is behind", () => {
+    const { a, b } = household();
+    createTasks(a.db, a.actor(), [{ title: 'Fix the fence' }]);
+    exchange(a, b);
+    b.later();
+    createTasks(b.db, b.actor(), [{ title: 'Call mom' }]);
+    stamp(b.db, b.clock);
+    const before = b.state();
+    // A server that starts before it knows the time, years back.
+    b.later(-3 * 365 * 86_400_000);
+    expect(pullBack(b.db, b.clock)).toBe(false);
+    expect(b.state()).toEqual(before);
+    // With only its own changes to go by, there's no telling.
+    const alone = device('dddd');
+    alone.later(10 * 86_400_000);
+    startCapture(alone.db);
+    alone.db.insert(members).values({ email: 'jo@example.com', name: 'Jo', timezone: 'America/Chicago' }).run();
+    stamp(alone.db, alone.clock);
+    alone.later(-10 * 86_400_000);
+    expect(pullBack(alone.db, alone.clock)).toBe(false);
+  });
+
+  it("doesn't bring back what was removed while a device was away longer than removals are kept", () => {
+    const { a, b } = household();
+    const ali = a.db.insert(members).values({ email: 'ali@example.com', name: 'Ali', timezone: 'America/Chicago' }).returning().get();
+    const secret = a.db.insert(groups).values({ name: 'Surprises', privateTo: ali.id }).returning().get();
+    const [old, touched] = createTasks(a.db, a.actor(), [{ title: 'Old one', subtasks: ['Step'] }, { title: 'Touched while away' }]);
+    a.db.insert(tasks).values({ title: 'Ring for Sam', groupId: secret.id, updatedAt: new Date() }).run();
+    b.take(a.state());
+    const seen = b.state().sites;
+    const DAY = 86_400_000;
+    a.later(DAY);
+    removeMember(a.db, ali);
+    a.db.delete(tasks).where(inArray(tasks.id, [old!.id, touched!.id])).run();
+    a.later(200 * DAY);
+    pruneHistory(a.db, 1_800_000_000_000 + 201 * DAY);
+    b.later(201 * DAY);
+    updateTask(b.db, b.actor(), touched!.id, { title: 'Touched while away, just now' });
+    createTasks(b.db, b.actor(), [{ title: 'New while away' }]);
+
+    // Taken in as usual, everything from then would still be here, and go back to everyone.
+    b.take(a.state());
+    expect(b.db.select().from(members).all()).toHaveLength(2);
+    mergeState(b.db, b.clock, a.state(), SCHEMA, { gone: seen });
+    // Nothing's left of them that would look like changes the other copy lacks.
+    const cells = (d: Device) => (d.db.$client.prepare(`SELECT count(*) AS n FROM sync_cells WHERE tbl = 'tasks' AND pk = ?`).get(JSON.stringify([old!.id])) as { n: number }).n;
+    expect(cells(b)).toBe(0);
+    a.take(b.state());
+    for (const d of [a, b]) {
+      expect(d.db.select().from(members).all().map((m) => m.name)).toEqual(['Sam']);
+      expect(d.db.select().from(tasks).all().map((t) => t.title).sort()).toEqual(['New while away', 'Touched while away, just now']);
+      expect(d.db.select().from(subtasks).all()).toEqual([]);
     }
     expect(contents(b.db)).toEqual(contents(a.db));
   });

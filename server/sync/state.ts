@@ -4,7 +4,7 @@
 // whatever order they arrive. A row is gone if its removal is later than every change to it.
 import type { Db } from '../db/open.ts';
 import { pkExpr, quote, setRecording, stamp, syncedColumns } from './capture.ts';
-import { formatHlc, isValidHlc, parse as parseHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
+import { formatHlc, isValidHlc, MAX_FUTURE_SKEW_MS, parse as parseHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
 import { SYNCED, type SyncedTable } from './tables.ts';
 
 type Client = Db['$client'];
@@ -48,27 +48,33 @@ function canonicalPk(raw: unknown): string {
   return JSON.stringify(parsed);
 }
 
-function checkHlc(raw: unknown, allowEmpty: boolean, maxMs?: number): string {
+function checkHlc(raw: unknown, allowEmpty: boolean): string {
   if (typeof raw !== 'string') throw new InvalidSyncState('Invalid timestamp.');
   if (raw === '' && allowEmpty) return '';
   if (!isValidHlc(raw)) throw new InvalidSyncState('Invalid timestamp.');
-  if (maxMs != null && parseHlc(raw).ms > maxMs) throw new InvalidSyncState('Timestamp is too far in the future.');
   return raw;
 }
 
 /**
  * Validates an incoming sync payload and puts every primary key and alias into SQLite's canonical
- * json_array() form, rejecting duplicate columns and malformed or far-future HLCs before any guard
- * or merge looks at it.
+ * json_array() form, rejecting duplicate columns and malformed HLCs before any guard or merge looks
+ * at it. A time past `maxMs` is from a device whose date is wrong: that change counts as older than
+ * any other, and that removal isn't one yet, so everything else still comes in. `ahead` hears of each.
  */
-export function normalizeSyncState(raw: unknown, maxMs?: number): SyncState {
+export function normalizeSyncState(raw: unknown, maxMs = Infinity, ahead: (ms: number) => void = () => {}): SyncState {
+  const tooFar = (hlc: string) => {
+    const ms = hlc ? parseHlc(hlc).ms : 0;
+    if (ms > maxMs) ahead(ms);
+    return ms > maxMs;
+  };
   if (!isPlain(raw) || raw.v !== 1 || typeof raw.schema !== 'string' || raw.schema.length > 100 || !isPlain(raw.sites) || !isPlain(raw.tables)) {
     throw new InvalidSyncState("That isn't Amble's sync data.");
   }
   const sites: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw.sites)) {
     if (typeof k !== 'string' || k.length > 32) throw new InvalidSyncState('Invalid site map.');
-    sites[k] = checkHlc(v, false, maxMs);
+    const latest = checkHlc(v, false);
+    if (!tooFar(latest)) sites[k] = latest;
   }
   const tables: Record<string, TableState> = {};
   for (const [name, entry] of Object.entries(raw.tables)) {
@@ -86,12 +92,13 @@ export function normalizeSyncState(raw: unknown, maxMs?: number): SyncState {
     for (const r of entry.rows) {
       if (!Array.isArray(r) || r.length !== 3 || !Array.isArray(r[1]) || !Array.isArray(r[2])) throw new InvalidSyncState(`Invalid row in ${name}.`);
       if (r[1].length !== cols.length || r[2].length !== cols.length || !r[1].every(isValue)) throw new InvalidSyncState(`Invalid row values in ${name}.`);
-      rows.push([canonicalPk(r[0]), [...(r[1] as Value[])], r[2].map((h) => checkHlc(h, true, maxMs))]);
+      rows.push([canonicalPk(r[0]), [...(r[1] as Value[])], r[2].map((h) => checkHlc(h, true)).map((h) => (tooFar(h) ? '' : h))]);
     }
     const dead: TableState['dead'] = [];
     for (const d of entry.dead) {
       if (!Array.isArray(d) || d.length !== 2) throw new InvalidSyncState(`Invalid tombstone in ${name}.`);
-      dead.push([canonicalPk(d[0]), checkHlc(d[1], true, maxMs)]);
+      const at = checkHlc(d[1], true);
+      if (!tooFar(at)) dead.push([canonicalPk(d[0]), at]);
     }
     tables[name] = { cols, rows, dead };
   }
@@ -164,7 +171,8 @@ export function stateFingerprint(db: Db, clock: Clock, schema: string): string {
 }
 
 const BUSY_DAYS_RETENTION_DAYS = 90;
-const TOMBSTONE_RETENTION_DAYS = 180;
+/** How long a removal is kept for copies that haven't heard of it. One that comes back later needs `gone` (mergeState). */
+export const TOMBSTONE_RETENTION_DAYS = 180;
 
 /**
  * Removes old busy_days (>90d) and old sync_tombstones (>180d) so sync payloads and SQLite stay
@@ -260,6 +268,8 @@ const where = (t: SyncedTable) => t.pk.map((c) => `${quote(c)} = ?`).join(' AND 
 export interface MergeResult {
   /** Rows added, changed or removed here. */
   changed: number;
+  /** When the first change left out for its time being too far ahead would come in, if any was. */
+  ahead: number | null;
 }
 
 /**
@@ -268,9 +278,14 @@ export interface MergeResult {
  * on every copy. Afterwards, references to rows that are gone move to the row that took their
  * place, or are settled the way the schema says (cleared, or removed with them), and the few rules
  * that span rows are put right again.
+ *
+ * `gone` is for a copy that was away so long that removals since may have been pruned: each
+ * device's latest change in the other copy when this one last looked. What it had then and has now
+ * neither as a row nor as removed was removed there, so it goes here too, unless it changed since.
  */
-export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string): MergeResult {
-  const remote = normalizeSyncState(raw, clock.maxAcceptableMs());
+export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string, { gone }: { gone?: Record<string, string> } = {}): MergeResult {
+  let ahead: number | null = null;
+  const remote = normalizeSyncState(raw, clock.maxAcceptableMs(), (ms) => (ahead = Math.min(ahead ?? ms, ms)));
   if (remote.schema > schema) throw new NewerSchema(`That copy was written by a newer Amble (${remote.schema}).`);
   // Local changes get their times first, so they can be weighed against the incoming ones.
   stamp(db, clock);
@@ -296,6 +311,7 @@ export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string)
         for (const t of SYNCED) {
           const theirs = remote.tables[t.name];
           if (!theirs) continue;
+          if (gone) changed += dropGone(client, t, theirs, gone);
           changed += mergeTable(client, t, theirs, record);
         }
       } finally {
@@ -313,7 +329,23 @@ export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string)
     if (enforced) client.pragma('foreign_keys = ON');
   }
   stamp(db, clock);
-  return { changed };
+  return { changed, ahead: ahead == null ? null : ahead - MAX_FUTURE_SKEW_MS };
+}
+
+/** Takes out rows the other copy had when this one last looked, and has forgotten since (`gone` in mergeState). */
+function dropGone(client: Client, t: SyncedTable, theirs: TableState, seen: Record<string, string>): number {
+  const known = new Set([...theirs.rows, ...theirs.dead].map(([pk]) => pk));
+  const cells = cellsOf(client, t.name);
+  const remove = client.prepare(`DELETE FROM ${quote(t.name)} WHERE ${where(t)}`);
+  const forget = client.prepare(`DELETE FROM sync_cells WHERE tbl = ? AND pk = ?`);
+  let dropped = 0;
+  for (const [pk] of rowsOf(client, t, t.pk)) {
+    if (known.has(pk) || [...(cells.get(pk)?.values() ?? [])].some((hlc) => hlc && hlc > (seen[siteOf(hlc)] ?? ''))) continue;
+    remove.run(...(JSON.parse(pk) as Value[]));
+    forget.run(t.name, pk);
+    dropped++;
+  }
+  return dropped;
 }
 
 /** The table's unique column sets other than its primary key, like members' email. */
@@ -341,6 +373,18 @@ function mergeTable(client: Client, t: SyncedTable, theirs: TableState, record: 
   const addAlias = client.prepare(`INSERT OR REPLACE INTO sync_aliases (tbl, from_pk, to_pk) VALUES (?, ?, ?)`);
   let changed = 0;
 
+  const idAt = theirs.cols.indexOf('id');
+  /**
+   * The latest change that keeps a row from an earlier removal: any to it, except for people. Someone
+   * taken out stays out whatever their own phone changed before it heard; only adding them again,
+   * which times their id again, brings them back.
+   */
+  const keeps = (pk: string, hlcs: string[] = []) => {
+    const mine = cells.get(pk);
+    if (t.name === 'members') return max(mine?.get('id'), hlcs[idAt]);
+    return [...(mine?.values() ?? []), ...hlcs].reduce(max, '');
+  };
+
   const kill = (pk: string, hlc: string) => {
     if (local.has(pk)) {
       remove.run(...(JSON.parse(pk) as Value[]));
@@ -365,6 +409,16 @@ function mergeTable(client: Client, t: SyncedTable, theirs: TableState, record: 
     return null;
   };
 
+  // Removals of rows they no longer have at all. First, so someone taken out and added again
+  // (the same email under a new id) isn't taken for one person made twice.
+  const theirRows = new Set(theirs.rows.map((r) => r[0]));
+  for (const [pk, hlc] of theirs.dead) {
+    if (theirRows.has(pk)) continue;
+    if (local.has(pk) && keeps(pk) >= hlc) continue;
+    if ((tombs.get(pk) ?? '') >= hlc && !local.has(pk)) continue;
+    kill(pk, max(hlc, tombs.get(pk)));
+  }
+
   for (const [pk, values, hlcs] of theirs.rows) {
     // Folded into another row already: it lives on as that one.
     if (folded.has(pk)) continue;
@@ -372,17 +426,14 @@ function mergeTable(client: Client, t: SyncedTable, theirs: TableState, record: 
     const tomb = max(tombs.get(pk), theirDead.get(pk));
     // The later of each field.
     const wins: { col: string; value: Value; hlc: string }[] = [];
-    let latest = '';
     theirs.cols.forEach((col, i) => {
       if (!known.has(col)) return;
       const ours = mine?.get(col) ?? '';
       const theirsAt = hlcs[i] ?? '';
-      latest = max(latest, max(ours, theirsAt));
       if (theirsAt > ours || (!local.has(pk) && theirsAt >= ours)) wins.push({ col, value: values[i] ?? null, hlc: theirsAt });
     });
-    for (const hlc of mine?.values() ?? []) latest = max(latest, hlc);
     // A removal wins only if it's later than every change; the same moment is a row kept.
-    const alive = !tomb || latest >= tomb;
+    const alive = !tomb || keeps(pk, hlcs) >= tomb;
     if (!alive) {
       kill(pk, tomb);
       continue;
@@ -415,16 +466,6 @@ function mergeTable(client: Client, t: SyncedTable, theirs: TableState, record: 
     for (const w of wins) if (w.hlc) upsertCell.run(t.name, pk, w.col, w.hlc);
   }
 
-  // Removals of rows they no longer have at all.
-  const theirRows = new Set(theirs.rows.map((r) => r[0]));
-  for (const [pk, hlc] of theirs.dead) {
-    if (theirRows.has(pk)) continue;
-    let latest = '';
-    for (const at of cells.get(pk)?.values() ?? []) latest = max(latest, at);
-    if (local.has(pk) && latest >= hlc) continue;
-    if ((tombs.get(pk) ?? '') >= hlc && !local.has(pk)) continue;
-    kill(pk, max(hlc, tombs.get(pk)));
-  }
   return changed;
 }
 

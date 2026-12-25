@@ -3,7 +3,7 @@
 // single clock reading. Working that way, nothing in the database calls back into JavaScript, so
 // any process can write to it: the connector, a migration, the command-line tools.
 import type { Db } from '../db/open.ts';
-import type { Clock } from './hlc.ts';
+import { formatHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
 import { SYNCED, type SyncedTable } from './tables.ts';
 
 type Client = Db['$client'];
@@ -63,6 +63,11 @@ export function startCapture(db: Db) {
     client.exec(`INSERT INTO sync_capture (id, "on") VALUES (1, 1) ON CONFLICT(id) DO UPDATE SET "on" = 1`);
     dropTriggers(client);
     createTriggers(client);
+    // Times of columns a migration took away would look like changes no other copy ever gets.
+    for (const t of SYNCED) {
+      const cols = syncedColumns(client, t);
+      client.prepare(`DELETE FROM sync_cells WHERE tbl = ? AND col NOT IN (${cols.map(() => '?').join(', ')})`).run(t.name, ...cols);
+    }
   });
 }
 
@@ -93,10 +98,37 @@ export function stamp(db: Db, clock: Clock): number {
   return pending;
 }
 
-/** The latest reading in the database, so a restarted clock carries on after it. */
-export function latestReading(db: Db): string | null {
-  const row = db.$client.prepare(`SELECT max(h) AS h FROM (SELECT max(hlc) AS h FROM sync_cells UNION ALL SELECT max(hlc) FROM sync_tombstones)`).get() as {
-    h: string | null;
-  };
+/** The latest reading in the database (up to one, if given), so a restarted clock carries on after it. */
+export function latestReading(db: Db, upTo = 'z'): string | null {
+  const row = db.$client
+    .prepare(`SELECT max(h) AS h FROM (SELECT max(hlc) AS h FROM sync_cells WHERE hlc <= ? UNION ALL SELECT max(hlc) FROM sync_tombstones WHERE hlc <= ?)`)
+    .get(upTo, upTo) as { h: string | null };
   return row.h;
+}
+
+/**
+ * Changes made while this device's date was days ahead have times other copies leave out until that
+ * day comes. Once the date is right again, they become changes made now, in the order they were in.
+ * Returns whether there were any. If other devices' changes are ahead too, it's this one's date
+ * that's behind (a server that started before it knew the time), and with none of theirs there's no
+ * telling which it is, and nobody waiting, so then everything stays as it is.
+ */
+export function pullBack(db: Db, clock: Clock): boolean {
+  const client = db.$client;
+  const limit = formatHlc(clock.maxAcceptableMs(), 36 ** 4 - 1, 'zzzzzzzz');
+  const ahead = client.prepare(`SELECT hlc FROM sync_cells WHERE hlc > ? UNION SELECT hlc FROM sync_tombstones WHERE hlc > ? ORDER BY hlc`).all(limit, limit) as { hlc: string }[];
+  if (ahead.length === 0 || ahead.some(({ hlc }) => siteOf(hlc) !== clock.site)) return false;
+  const others = client
+    .prepare(`SELECT 1 FROM sync_cells WHERE substr(hlc, -${SITE_LENGTH}) <> ? UNION ALL SELECT 1 FROM sync_tombstones WHERE substr(hlc, -${SITE_LENGTH}) <> ? LIMIT 1`)
+    .get(clock.site, clock.site);
+  if (!others) return false;
+  db.transaction(() => {
+    clock.restart(latestReading(db, limit));
+    for (const { hlc } of ahead) {
+      const now = clock.tick();
+      client.prepare(`UPDATE sync_cells SET hlc = ? WHERE hlc = ?`).run(now, hlc);
+      client.prepare(`UPDATE sync_tombstones SET hlc = ? WHERE hlc = ?`).run(now, hlc);
+    }
+  });
+  return true;
 }
