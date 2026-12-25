@@ -233,7 +233,7 @@ export function TaskRow({ task, today, meId, onMove, showDay = false, showGroup 
                 e.stopPropagation();
                 openTask();
               }}
-              className={`cursor-[inherit] bg-none text-left ${checked && !(motion.finish && tapped?.done) ? 'line-through' : ''}`}
+              className={`line-clamp-4 cursor-[inherit] bg-none text-left ${checked && !(motion.finish && tapped?.done) ? 'line-through' : ''}`}
             >
               {/* Just finished: the line draws itself through the title. */}
               {checked && motion.finish && tapped?.done ? <span className="strike-draw">{task.title}</span> : task.title}
