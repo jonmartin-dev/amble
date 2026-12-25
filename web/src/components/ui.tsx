@@ -539,10 +539,11 @@ function SheetPanel({
 export function useDialogFocus(ref: React.RefObject<HTMLDivElement | null>, onClose?: () => void) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  // Read as it first renders: by the time an effect runs, a box to type in may have taken the focus.
+  const [opener] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement.matches(':focus-visible') ? document.activeElement : null));
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const opener = document.activeElement instanceof HTMLElement && document.activeElement.matches(':focus-visible') ? document.activeElement : null;
     if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       const sheets = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
@@ -568,7 +569,7 @@ export function useDialogFocus(ref: React.RefObject<HTMLDivElement | null>, onCl
       document.removeEventListener('keydown', onKey);
       if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus({ preventScroll: true });
     };
-  }, [ref]);
+  }, [ref, opener]);
 }
 
 /** Calm M3 confirmation bottom sheet replacing browser-native confirm() dialogs. */
