@@ -7,8 +7,8 @@ import { addDays, planningDate } from '../lib/dates.ts';
 import { addAttachment } from './files.ts';
 import type { Actor } from './household.ts';
 import { anchorRule, cleanRepeat, firstOccurrence, matches, nextDate } from './repeat.ts';
-import { snoozeReminder } from './reminders.ts';
-import { archiveTasks, completeTasks, createTasks, getTask, listTasks, moveTasks, skipTask, updateTask } from './tasks.ts';
+import { dueReminders, openReminderTimes, snoozeReminder, upcomingReminders } from './reminders.ts';
+import { archiveTasks, completeTasks, createTasks, getTask, listTasks, moveTasks, skipTask, unskipTask, updateTask } from './tasks.ts';
 
 const weekly = (weekdays: number[], every = 1): Repeat => ({ mode: 'schedule', every, unit: 'week', weekdays });
 
@@ -173,6 +173,53 @@ describe('repeating tasks', () => {
     expect(skipTask(db, asJon, skipped!.id).plannedDate).toBe(addDays(today, 8));
   });
 
+  it('goes on from where it was when a skip is undone', () => {
+    const [mop] = createTasks(db, asJon, [{ title: 'Mop', repeat: weekly([dow()]) }]);
+    skipTask(db, asJon, mop!.id);
+    expect(unskipTask(db, asJon, mop!.id)).toMatchObject({ plannedDate: today, movedFrom: null });
+    completeTasks(db, asJon, [mop!.id]);
+    const next = listTasks(db, jon, { query: 'Mop' })[0]!;
+    expect(next.plannedDate).toBe(addDays(today, 7));
+    // Moved since, it stays where it was put.
+    skipTask(db, asJon, next.id);
+    moveTasks(db, asJon, [next.id], addDays(today, 9));
+    expect(() => unskipTask(db, asJon, next.id)).toThrow('has changed since');
+  });
+
+  it('skips on from the day one was put off to', () => {
+    const put = (days: number) => {
+      const [task] = createTasks(db, asJon, [{ title: 'Mop', repeat: weekly([dow()]) }]);
+      moveTasks(db, asJon, [task!.id], addDays(today, days));
+      return skipTask(db, asJon, task!.id).plannedDate;
+    };
+    expect(put(3)).toBe(addDays(today, 7));
+    expect(put(7)).toBe(addDays(today, 14));
+    expect(put(9)).toBe(addDays(today, 14));
+  });
+
+  it('puts the next deadline where it always is after this one was put off with its task', () => {
+    const next = (title: string, ...moves: { plannedDate?: string; dueDate?: string }[]) => {
+      const [task] = createTasks(db, asJon, [{ title, plannedDate: today, dueDate: addDays(today, 1), repeat: weekly([dow()]) }]);
+      for (const m of moves) updateTask(db, asJon, task!.id, m);
+      completeTasks(db, asJon, [task!.id]);
+      const { plannedDate, dueDate } = listTasks(db, jon, { query: title })[0]!;
+      return { plannedDate, dueDate };
+    };
+    const usual = { plannedDate: addDays(today, 7), dueDate: addDays(today, 8) };
+    expect(next('Both at once', { plannedDate: addDays(today, 3), dueDate: addDays(today, 4) })).toEqual(usual);
+    expect(next('Day then deadline', { plannedDate: addDays(today, 3) }, { dueDate: addDays(today, 4) })).toEqual(usual);
+    expect(next('Deadline then day', { dueDate: addDays(today, 4) }, { plannedDate: addDays(today, 3) })).toEqual(usual);
+    // The deadline alone is a new one for the ones after it too.
+    expect(next('Deadline alone', { dueDate: addDays(today, 2) })).toEqual({ ...usual, dueDate: addDays(today, 9) });
+
+    // Due by a day, put off, and planned ahead of that: the next one isn't planned after it's due.
+    const [rent] = createTasks(db, asJon, [{ title: 'Rent', dueDate: today, repeat: { ...weekly([dow()]), on: 'due' } }]);
+    updateTask(db, asJon, rent!.id, { dueDate: addDays(today, 4) });
+    updateTask(db, asJon, rent!.id, { plannedDate: addDays(today, 2) });
+    completeTasks(db, asJon, [rent!.id]);
+    expect(listTasks(db, jon, { query: 'Rent' })[0]).toMatchObject({ dueDate: addDays(today, 7), plannedDate: addDays(today, 5) });
+  });
+
   it("doesn't put a chore that's back after it's done on a day someone picked for the last one", () => {
     const [filter] = createTasks(db, asJon, [{ title: 'Filter', dueDate: addDays(today, 40), plannedDate: today, repeat: { mode: 'after', every: 3, unit: 'month' } }]);
     completeTasks(db, asJon, [filter!.id]);
@@ -227,9 +274,48 @@ describe('repeating tasks', () => {
       later(7 * 24 + 8);
       completeTasks(db, asJon, [task!.id]);
       const next = open('Bins');
-      expect(next.reminder).toMatchObject({ at: at(addDays(today, 7), 19), sentAt: expect.any(Date) });
+      // Nothing to show for this one, here or on another device, which can't tell what went out here.
+      expect(next.reminder).toBeNull();
+      expect(dueReminders(db).filter((r) => r.task.id === next.id)).toEqual([]);
+      expect(upcomingReminders(db, jon)).toEqual([]);
+      expect(upcomingReminders(db, jon, new Date(Date.now() - 6 * 3_600_000))).toEqual([]);
+      expect(openReminderTimes(db, jon)).toEqual({});
       completeTasks(db, asJon, [next.id]);
       expect(open('Bins').reminder).toMatchObject({ at: at(addDays(today, 14), 19), sentAt: null });
+    });
+
+    it('take the time picked for one that had none coming', () => {
+      const [task] = createTasks(db, asJon, [{ title: 'Bins', plannedDate: addDays(today, 1), repeat: weekly([dow() + 1]), remindAt: at(today, 19) }]);
+      later(7 * 24 + 8);
+      completeTasks(db, asJon, [task!.id]);
+      updateTask(db, asJon, open('Bins').id, { remindAt: at(addDays(today, 8), 9) });
+      completeTasks(db, asJon, [open('Bins').id]);
+      expect(open('Bins').reminder!.at).toEqual(at(addDays(today, 15), 9));
+    });
+
+    it('go back with the task when a skip is undone', () => {
+      const task = bins();
+      moveTasks(db, asJon, [task.id], addDays(today, 1));
+      const moved = updateTask(db, asJon, task.id, { remindAt: at(addDays(today, 1), 20) });
+      expect(skipTask(db, asJon, task.id)).toMatchObject({ plannedDate: addDays(today, 7), reminder: { at: at(addDays(today, 7), 20) } });
+      expect(unskipTask(db, asJon, task.id, moved.reminder!.at)).toMatchObject({ plannedDate: addDays(today, 1), reminder: { at: at(addDays(today, 1), 20) } });
+      completeTasks(db, asJon, [task.id]);
+      expect(open('Bins')).toMatchObject({ plannedDate: addDays(today, 7), reminder: { at: at(addDays(today, 7), 20) } });
+      // One that had gone out already goes back too, without going out again.
+      const next = open('Bins');
+      later(7 * 24 + 9);
+      skipTask(db, asJon, next.id);
+      expect(unskipTask(db, asJon, next.id)).toMatchObject({ plannedDate: addDays(today, 7), reminder: null });
+      expect(dueReminders(db).filter((r) => r.task.id === next.id)).toEqual([]);
+    });
+
+    it('count from the day a moved task was on when its rule changes', () => {
+      const task = bins();
+      moveTasks(db, asJon, [task.id], addDays(today, 3));
+      updateTask(db, asJon, task.id, { remindAt: at(addDays(today, 3), 18) });
+      expect(updateTask(db, asJon, task.id, { repeat: weekly([dow() + 3]) }).reminder!.at).toEqual(at(addDays(today, 3), 18));
+      completeTasks(db, asJon, [task.id]);
+      expect(open('Bins')).toMatchObject({ plannedDate: addDays(today, 10), reminder: { at: at(addDays(today, 10), 18) } });
     });
 
     it("come with a chore that had no date of its own yet", () => {
@@ -265,6 +351,21 @@ describe('repeating tasks', () => {
     const due = listTasks(db, jon, { query: 'Filter' })[0]!;
     expect(updateTask(db, asJon, due.id, { pausedUntil: addDays(today, 60) }).dueDate).toBe(addDays(today, 60));
     expect(updateTask(db, asJon, due.id, { pausedUntil: null }).dueDate).toBe(addDays(today, 21));
+  });
+
+  it('ends a pause on one that was never done, and starts later, back where it was', () => {
+    const later = addDays(today, 28);
+    const [filter, lesson, loose] = createTasks(db, asJon, [
+      { title: 'Filter', dueDate: later, repeat: { mode: 'after', every: 3, unit: 'month' } },
+      { title: 'Class', plannedDate: later, dueDate: addDays(later, 2), repeat: weekly([dow()]) },
+      { title: 'Drains', repeat: { mode: 'after', every: 1, unit: 'year' } },
+    ]);
+    for (const task of [filter!, lesson!, loose!]) {
+      updateTask(db, asJon, task.id, { pausedUntil: addDays(today, 60) });
+      // Longer, then over.
+      expect(updateTask(db, asJon, task.id, { pausedUntil: addDays(today, 90) })).not.toMatchObject({ plannedDate: task.plannedDate, dueDate: task.dueDate });
+      expect(updateTask(db, asJon, task.id, { pausedUntil: null })).toMatchObject({ plannedDate: task.plannedDate, dueDate: task.dueDate, movedFrom: null });
+    }
   });
 
   it('changes and stops a repeat, and archiving the open one ends it', () => {

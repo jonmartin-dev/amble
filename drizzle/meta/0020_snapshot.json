@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "41646dc2-da59-477e-8b32-e9b81c33db46",
+  "id": "3c850515-110d-40ba-bb20-d78027d617b6",
   "prevId": "0d13f65e-7f21-470d-9dbb-423c3513ea33",
   "tables": {
     "activity": {
@@ -2420,8 +2420,8 @@
           "notNull": false,
           "autoincrement": false
         },
-        "series_date": {
-          "name": "series_date",
+        "moved_from": {
+          "name": "moved_from",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

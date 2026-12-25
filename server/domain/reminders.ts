@@ -5,7 +5,7 @@ import { and, asc, eq, gt, inArray, isNull, lte, or } from 'drizzle-orm';
 import type { Db } from '../db/index.ts';
 import { attachments, groups, listItems, members, reminders, series, subtasks, taskLinks, tasks, type Member, type Task } from '../db/schema.ts';
 import { DomainError } from './household.ts';
-import { currentDate } from './repeat.ts';
+import { currentDate, ruleDate } from './repeat.ts';
 import { daysBetween } from '../lib/dates.ts';
 import { reminderId } from '../lib/ids.ts';
 
@@ -19,6 +19,9 @@ export interface ReminderView {
 const MAX_AHEAD_MS = 2 * 366 * 24 * 60 * 60 * 1000;
 // A picker rounds to the minute and a phone's clock can be a little off, so "now" counts.
 const GRACE_MS = 2 * 60 * 1000;
+// A repeating task's reminder that had already passed when its task came round. It doesn't go out
+// this time, on any device, and it's only kept for `usualAt`, so the one after still has it.
+const QUIET = new Date(0);
 
 /** Each task's reminder for one person. */
 export function remindersFor(db: Db, memberId: string, taskIds: string[]): Map<string, ReminderView> {
@@ -26,7 +29,7 @@ export function remindersFor(db: Db, memberId: string, taskIds: string[]): Map<s
   const rows = db
     .select()
     .from(reminders)
-    .where(and(eq(reminders.memberId, memberId), inArray(reminders.taskId, taskIds)))
+    .where(and(eq(reminders.memberId, memberId), inArray(reminders.taskId, taskIds), gt(reminders.fireAt, QUIET)))
     .all();
   return new Map(rows.map((r) => [r.taskId, { id: r.id, at: r.fireAt, sentAt: r.sentAt }]));
 }
@@ -60,11 +63,11 @@ function usualTime(db: Db, member: Member, taskId: string, at: Date): Date | nul
   const row = db.select({ task: tasks, rule: series.rule }).from(tasks).innerJoin(series, eq(tasks.seriesId, series.id)).where(eq(tasks.id, taskId)).get();
   if (!row) return null;
   const had = db.select().from(reminders).where(and(eq(reminders.taskId, taskId), eq(reminders.memberId, member.id))).get();
-  const usual = had && (had.usualAt ?? had.fireAt);
+  const usual = had && had.fireAt > QUIET && (had.usualAt ?? had.fireAt);
   if (usual && usual.getTime() <= Date.now()) return usual;
   const on = currentDate(row.task, row.rule);
-  const { seriesDate } = row.task;
-  return on && seriesDate && on !== seriesDate ? laterBy(at, daysBetween(on, seriesDate), member.timezone) : null;
+  const own = ruleDate(row.task, row.rule);
+  return on && own && on !== own ? laterBy(at, daysBetween(on, own), member.timezone) : null;
 }
 
 /**
@@ -213,7 +216,7 @@ export function upcomingReminders(db: Db, member: Member, since?: Date) {
     .where(
       and(
         eq(reminders.memberId, member.id),
-        since ? gt(reminders.fireAt, since) : isNull(reminders.sentAt),
+        since ? gt(reminders.fireAt, since) : and(isNull(reminders.sentAt), gt(reminders.fireAt, QUIET)),
         eq(tasks.status, 'open'),
         or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, member.id)),
       ),
@@ -251,6 +254,7 @@ export function openReminderTimes(db: Db, member: Member): Record<string, number
     .where(
       and(
         eq(reminders.memberId, member.id),
+        gt(reminders.fireAt, QUIET),
         eq(tasks.status, 'open'),
         or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, member.id)),
       ),
@@ -266,7 +270,7 @@ export function dueReminders(db: Db, now = new Date()) {
     .from(reminders)
     .innerJoin(tasks, eq(reminders.taskId, tasks.id))
     .innerJoin(members, eq(reminders.memberId, members.id))
-    .where(and(isNull(reminders.sentAt), lte(reminders.fireAt, now)))
+    .where(and(isNull(reminders.sentAt), gt(reminders.fireAt, QUIET), lte(reminders.fireAt, now)))
     .orderBy(asc(reminders.fireAt))
     .all();
 }
@@ -289,14 +293,10 @@ function withZones(db: Db, taskId: string) {
     .all();
 }
 
-/**
- * A reminder's time once its repeating task is some days on, whatever it was snoozed to. One already
- * past stays quiet this time, but it's kept, so the one after still has it.
- */
+/** A reminder's time once its repeating task is some days on, whatever it was snoozed to. */
 function onBy({ reminder, timezone }: ReturnType<typeof withZones>[number], days: number) {
-  const fireAt = laterBy(reminder.usualAt ?? reminder.fireAt, days, timezone);
-  const past = fireAt.getTime() <= Date.now();
-  return { fireAt, usualAt: null, sentAt: past ? new Date() : null, outcome: past ? ('skipped' as const) : null };
+  const at = laterBy(reminder.usualAt ?? reminder.fireAt, days, timezone);
+  return { ...(at.getTime() <= Date.now() ? { fireAt: QUIET, usualAt: at } : { fireAt: at, usualAt: null }), sentAt: null, outcome: null };
 }
 
 /**
@@ -313,6 +313,13 @@ export function carryReminders(db: Db, fromTaskId: string, toTaskId: string, day
 /** Skipping or pausing a repeating task moves its reminders with it, ready to go out again. */
 export function shiftReminders(db: Db, taskId: string, days: number) {
   for (const row of withZones(db, taskId)) db.update(reminders).set(onBy(row, days)).where(eq(reminders.id, row.reminder.id)).run();
+}
+
+/** Counts a repeating task's usual reminder times from another day, leaving this one's as they are. */
+export function recountReminders(db: Db, taskId: string, days: number) {
+  for (const { reminder, timezone } of withZones(db, taskId)) {
+    db.update(reminders).set({ usualAt: laterBy(reminder.usualAt ?? reminder.fireAt, days, timezone) }).where(eq(reminders.id, reminder.id)).run();
+  }
 }
 
 /**

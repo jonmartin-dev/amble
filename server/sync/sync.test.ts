@@ -6,7 +6,7 @@ import { seedStarterGroups } from '../db/seed.ts';
 import { removeMember, type Actor } from '../domain/household.ts';
 import { addListItems } from '../domain/lists.ts';
 import { setReminder } from '../domain/reminders.ts';
-import { completeTasks, createTasks, getTask, updateTask } from '../domain/tasks.ts';
+import { completeTasks, createTasks, getTask, listTasks, moveTasks, skipTask, updateTask } from '../domain/tasks.ts';
 import { startCapture, stamp } from './capture.ts';
 import { Clock, formatHlc } from './hlc.ts';
 import { exportState, mergeState, missingMine, pruneHistory, type SyncState } from './state.ts';
@@ -312,16 +312,43 @@ describe('sync', () => {
     expect(stamp(server, serverClock)).toBe(0);
   });
 
+  it('goes by where a repeating task ended up when one device skipped it and another moved it', () => {
+    const next = (first: 'skip' | 'move') => {
+      const { a, b } = household();
+      const [mop] = createTasks(a.db, a.actor(), [{ title: 'Mop', plannedDate: '2090-01-20', repeat: { mode: 'schedule', every: 1, unit: 'week' } }]);
+      a.later();
+      b.later(2000);
+      b.take(a.state());
+      const skip = () => skipTask(a.db, a.actor(), mop!.id);
+      const move = () => moveTasks(b.db, b.actor(), [mop!.id], '2090-01-21');
+      if (first === 'skip') skip();
+      else move();
+      a.later(5000);
+      b.later(5000);
+      if (first === 'skip') move();
+      else skip();
+      exchange(a, b);
+      expect(contents(b.db)).toEqual(contents(a.db));
+      const { plannedDate } = getTask(a.db, a.member, mop!.id);
+      completeTasks(a.db, a.actor(), [mop!.id]);
+      return [plannedDate, listTasks(a.db, a.member, { query: 'Mop' })[0]!.plannedDate];
+    };
+    // Moved last, it's still the 20th's one, and the 27th's comes after it.
+    expect(next('skip')).toEqual(['2090-01-21', '2090-01-27']);
+    expect(next('move')).toEqual(['2090-01-27', '2090-02-03']);
+  });
+
   it("takes changes from a phone that hasn't updated, and keeps what only this version has", () => {
     const { a, b } = household();
     const weekly = { mode: 'schedule', every: 1, unit: 'week' } as const;
     const [mine] = createTasks(a.db, a.actor(), [{ title: 'Water the ferns', plannedDate: '2090-01-18', repeat: weekly }]);
+    moveTasks(a.db, a.actor(), [mine!.id], '2090-01-20');
     b.take(a.state());
     updateTask(b.db, b.actor(), mine!.id, { notes: 'Not the cactus' });
     const [theirs] = createTasks(b.db, b.actor(), [{ title: 'Bins out', plannedDate: '2090-01-19', repeat: weekly }]);
     // What an Amble from before these columns writes.
     const state = b.state();
-    for (const [table, col] of [['tasks', 'series_date'], ['reminders', 'usual_at']] as const) {
+    for (const [table, col] of [['tasks', 'moved_from'], ['reminders', 'usual_at']] as const) {
       const t = state.tables[table]!;
       const at = t.cols.indexOf(col);
       expect(at).toBeGreaterThan(-1);
@@ -333,8 +360,8 @@ describe('sync', () => {
     }
     a.take({ ...state, schema: '0009_before' });
     const row = (id: string) => a.db.select().from(tasks).where(eq(tasks.id, id)).get();
-    expect(row(mine!.id)).toMatchObject({ notes: 'Not the cactus', seriesDate: '2090-01-18' });
-    expect(row(theirs!.id)).toMatchObject({ title: 'Bins out', seriesDate: null });
+    expect(row(mine!.id)).toMatchObject({ notes: 'Not the cactus', movedFrom: { plannedDate: '2090-01-18', on: '2090-01-20' } });
+    expect(row(theirs!.id)).toMatchObject({ title: 'Bins out', movedFrom: null });
     // One made there still comes back a week on.
     completeTasks(a.db, a.actor(), [theirs!.id]);
     expect(a.db.select().from(tasks).all().find((t) => t.title === 'Bins out' && !t.completedAt)?.plannedDate).toBe('2090-01-26');

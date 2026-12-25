@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import type { Task } from '../db/schema.ts';
 import { repeatOn, type Repeat } from '../../shared/repeat.ts';
+import { addDays, daysBetween } from '../lib/dates.ts';
 import { DomainError } from './household.ts';
 
 export type { Repeat };
@@ -128,14 +129,66 @@ export function nextDate(rule: Repeat, anchor: string, current: string | null, d
   return firstOccurrence(rule, anchor, plain(after).add({ days: 1 }).toString(), pausedUntil);
 }
 
+export type Dates = Pick<Task, 'plannedDate' | 'dueDate'>;
+type Movable = Dates & Pick<Task, 'movedFrom'>;
+
 /** The date a repeating task is on now: its day, or its deadline where the rule sets that. */
-export function currentDate(task: Pick<Task, 'plannedDate' | 'dueDate'>, rule: Repeat) {
+export function currentDate(task: Dates, rule: Repeat) {
   return repeatOn(rule) === 'due' ? task.dueDate : task.plannedDate;
 }
 
+/**
+ * The dates a task had before it was moved, or before a pause put it off. They only count while it's
+ * still on the day it went to then: moved on by another device, or by a version that doesn't keep
+ * them, it's simply on the day it's on.
+ */
+function datesBefore({ movedFrom, ...task }: Movable, rule: Repeat, paused: boolean): Dates | null {
+  if (!movedFrom || !!movedFrom.paused !== paused || movedFrom.on !== currentDate(task, rule)) return null;
+  return { plannedDate: movedFrom.plannedDate, dueDate: movedFrom.dueDate };
+}
+
+/** What a pause put off, to go back to if it ends early. */
+export const datesBeforePause = (task: Movable, rule: Repeat) => datesBefore(task, rule, true);
+
+/** A task's dates as the rule has them, wherever it has been moved since. */
+export const ruleDates = (task: Movable, rule: Repeat): Dates => datesBefore(task, rule, false) ?? { plannedDate: task.plannedDate, dueDate: task.dueDate };
+
 /** The rule's own date for a task, wherever it has been moved since. */
-export function ruleDate(task: Pick<Task, 'plannedDate' | 'dueDate' | 'seriesDate'>, rule: Repeat) {
-  return task.seriesDate ?? currentDate(task, rule);
+export function ruleDate(task: Movable, rule: Repeat) {
+  return currentDate(ruleDates(task, rule), rule) ?? currentDate(task, rule);
+}
+
+/** The date its next one comes after: the rule's, or the day it was put off to when that's later still. */
+export function takenUntil(task: Movable, rule: Repeat) {
+  const own = ruleDate(task, rule);
+  const now = currentDate(task, rule);
+  return own && now && now > own ? now : own;
+}
+
+/** A task moved to other dates, with the rule's own kept beside them. */
+export function movedTo(task: Movable, rule: Repeat | null, to: Partial<Dates>): Partial<Movable> {
+  if (!rule) return to;
+  const own = ruleDates(task, rule);
+  const now = { plannedDate: task.plannedDate, dueDate: task.dueDate, ...to };
+  const back = now.plannedDate === own.plannedDate && now.dueDate === own.dueDate;
+  return { ...to, movedFrom: back ? null : { ...own, on: currentDate(now, rule) } };
+}
+
+/**
+ * A task's dates on another of the rule's days. Its other date (say a deadline) stays as far from it
+ * as it was. When both were moved, that was for this one only, and it's as far as before the move. A
+ * chore that comes back some time after it's done is only ever due: the day someone picked for the
+ * last one says nothing about the next.
+ */
+export function datesOn(task: Movable, rule: Repeat, date: string): Movable {
+  const on = repeatOn(rule) === 'due' ? 'dueDate' : 'plannedDate';
+  const other = on === 'dueDate' ? 'plannedDate' : 'dueDate';
+  const own = ruleDates(task, rule);
+  const moved = task[on] !== own[on];
+  const pair = moved && own[on] && own[other] && task[other] ? own : { [on]: task[on] ?? own[on], [other]: task[other] };
+  const onlyDue = rule.mode === 'after' && on === 'dueDate';
+  const shifted = !onlyDue && pair[on] && pair[other] ? addDays(date, daysBetween(pair[on], pair[other])) : null;
+  return { plannedDate: shifted, dueDate: shifted, [on]: date, movedFrom: null };
 }
 
 const UNIT_DAYS = { day: 1, week: 7, month: 30, year: 365 };

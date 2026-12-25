@@ -100,6 +100,14 @@ export const series = sqliteTable('series', {
   createdAt: createdAt(),
 });
 
+/** The dates a repeating task had, and the day it went to: moved there by hand, or put off by a pause. */
+export interface MovedFrom {
+  plannedDate: string | null;
+  dueDate: string | null;
+  on: string | null;
+  paused?: true;
+}
+
 export const tasks = sqliteTable(
   'tasks',
   {
@@ -123,9 +131,9 @@ export const tasks = sqliteTable(
     completedById: text('completed_by_id').references(() => members.id, { onDelete: 'set null' }),
     handedBackNote: text('handed_back_note'),
     seriesId: text('series_id').references(() => series.id, { onDelete: 'set null' }),
-    // Which of its series' dates this one is, kept when it's moved to another day: the next one's
-    // dates and reminders count from here. Null on one made before this was kept, until it's moved.
-    seriesDate: text('series_date'),
+    // A repeating task's own dates, kept while it's on another day: the next one's dates and
+    // reminders count from here.
+    movedFrom: text('moved_from', { mode: 'json' }).$type<MovedFrom>(),
     // A trip for a list, like a grocery run: the task opens the list and counts what's left on it.
     listId: text('list_id').references(() => groups.id, { onDelete: 'set null' }),
     sortOrder: integer('sort_order').notNull().default(0),

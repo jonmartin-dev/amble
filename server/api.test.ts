@@ -213,7 +213,7 @@ describe('phase 5 API', () => {
     const api = as(jon);
     const { json } = await api.post('/tasks', { title: 'Bins out', repeat: { mode: 'schedule', every: 1, unit: 'day' } });
     expect(json.task).toMatchObject({ plannedDate: today, repeat: { unit: 'day' } });
-    expect((await api.post(`/tasks/${json.task.id}/skip`)).json.task.plannedDate).toBe(addDays(today, 1));
+    expect((await api.post(`/tasks/${json.task.id}/skip`, {})).json.task.plannedDate).toBe(addDays(today, 1));
     expect((await api.post('/tasks', { title: 'x', repeat: { mode: 'schedule', every: 0, unit: 'day' } })).status).toBe(400);
     const capacity = (await api.get('/capacity')).json.days;
     expect(capacity).toHaveLength(7);
