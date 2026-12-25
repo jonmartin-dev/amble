@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type Db } from '../db/index.ts';
 import { aiUsage, members, tasks, type Member } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
@@ -22,6 +22,8 @@ beforeEach(() => {
   // Made a minute ago, so the estimator doesn't wait for someone to size them first.
   earlier = { member: jon, via: 'app', at: new Date(Date.now() - 60_000) };
 });
+
+afterEach(() => vi.useRealTimers());
 
 describe('background estimates', () => {
   it('sizes unsized open tasks in one call, with the household\'s own sizes as examples', async () => {
@@ -65,6 +67,10 @@ describe('background estimates', () => {
     await estimator.run();
     await estimator.run();
     expect(skipping.requests).toHaveLength(2);
+    // Not for good: it gets another go the next day.
+    vi.useFakeTimers({ now: Date.now() + 25 * 3_600_000, toFake: ['Date'] });
+    await estimator.run();
+    expect(skipping.requests).toHaveLength(3);
   });
 
   it('does nothing without an API key', async () => {
