@@ -62,14 +62,31 @@ export function useDriveSync() {
   );
 }
 
-/** Joins a household someone shared: Google's picker, then the file comes in. */
-export async function joinHousehold(action: string, email?: string) {
-  const token = await tokenFromTap(action, email);
-  // Files this account made or picked before show up without the picker.
-  const { households } = await api<{ households: { id: string; name: string }[] }>('/sync/households', { method: 'POST', body: JSON.stringify({ token }) });
+/** What a Google account has from Amble: households (files it made, or picked before; Google shows Amble no others), and a copy of its own. */
+const foundIn = (token: string) =>
+  api<{ households: { id: string; mine: boolean }[]; personal: boolean }>('/sync/households', { method: 'POST', body: JSON.stringify({ token }) });
+
+/** Joins the only household there is, or one picked in Google's picker. Null if they closed it. */
+async function joinOne(token: string, households: { id: string }[], email?: string) {
   const fileId = households.length === 1 ? households[0]!.id : await pickHouseholdFile(token, email);
   if (!fileId) return null;
   return api<DriveSyncStatus>('/sync/connect', { method: 'POST', body: JSON.stringify({ token, mode: 'join', fileId }) });
+}
+
+/** Joins a household someone shared, which may not be the one this account has already. Null if they closed the picker. */
+export async function joinHousehold(action: string, email?: string) {
+  const token = await tokenFromTap(action, email);
+  const { households } = await foundIn(token);
+  return joinOne(token, households.filter((h) => !h.mine), email);
+}
+
+/** For a new device: brings in whatever this Google account has already. Null if they closed the picker. */
+export async function bringIn(action: string) {
+  const token = await tokenFromTap(action);
+  const { households, personal } = await foundIn(token);
+  if (households.length) return joinOne(token, households);
+  if (!personal) throw new Error('This Google account has nothing from Amble yet. If someone shared their household with you, choose Join a household below.');
+  return api<DriveSyncStatus>('/sync/connect', { method: 'POST', body: JSON.stringify({ token, mode: 'personal' }) });
 }
 
 export const driveSyncState = () => state;

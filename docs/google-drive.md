@@ -9,7 +9,7 @@ Google Drive keeps a household's copies in step with nobody hosting anything. Ea
 | | Just you | A household |
 |---|---|---|
 | Where the copy lives | Amble's hidden folder in your Drive (`drive.appdata`), which only Amble can open | A file named like "Sam's Amble household" in the Drive of whoever made the household, shared with the others |
-| Your other devices | Choose "I already use Amble" on first open and sign in with the same Google account | The same |
+| Your other devices | On first open, choose "Sign in with Google" and use the same Google account | The same |
 | Adding someone | | Make the household and add them in Sync and backup. Google emails them a link; in Amble they choose "Join a household" and pick the file once in Google's picker |
 | A server | | The first phone to join it brings the household; the others move with a tap ([below](#a-server-in-the-household)) |
 
