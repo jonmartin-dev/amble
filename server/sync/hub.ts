@@ -7,7 +7,7 @@
 // the whole household. Files on tasks come and go here too, since Drive can't share them.
 // Everything is a bearer token, never a cookie, so any address the app is served from may call it.
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, isNull, or } from 'drizzle-orm';
+import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { adoptHouseholdAi, AiUnavailable, ask, effortFor, type Ai } from '../ai/client.ts';
 import { isLocalHost } from '../../shared/links.ts';
 import { linesResponse } from '../../shared/lines.ts';
@@ -28,9 +28,11 @@ import { deviceName } from '../notify/devices.ts';
 import { richReminder, STALE_MS } from '../notify/reminders.ts';
 import type { Env } from '../env.ts';
 import { html, page } from '../pages.ts';
+import { pkExpr, quote } from './capture.ts';
 import { pack, unpack } from './drive.ts';
 import type { SyncService } from './service.ts';
 import { exportState, InvalidSyncState, mergeState, NewerSchema, normalizeSyncState, stateFingerprint, type SyncState } from './state.ts';
+import { syncedTable } from './tables.ts';
 
 /** Where the Android app asks to be sent back to after signing in. */
 export const APP_RETURN = 'dev.jonmartin.amble://signed-in';
@@ -91,15 +93,56 @@ export type CodeGuesses = ReturnType<typeof codeGuesses>;
 type Person = { pk: string; id: string; role: Member['role']; email: string };
 const people = (db: Db) => db.$client.prepare(`SELECT json_array(id) AS pk, id, role, email FROM members`).all() as Person[];
 
+/** A field the server kept as it had it, to be put right on the device that sent something else. */
+type Kept = [tbl: string, pk: string, col: string];
+
+/** Times fields again as changes here, so the server's are the later ones and win on every device. */
+function retime(db: Db, kept: Kept[]) {
+  const time = db.$client.prepare(`INSERT INTO sync_cells (tbl, pk, col, hlc) VALUES (?, ?, ?, NULL) ON CONFLICT(tbl, pk, col) DO UPDATE SET hlc = NULL`);
+  for (const [tbl, pk, col] of kept) {
+    const t = syncedTable(tbl)!;
+    if (db.$client.prepare(`SELECT 1 FROM ${quote(tbl)} WHERE ${pkExpr(t)} = ?`).get(pk)) time.run(tbl, pk, col);
+  }
+}
+
+/**
+ * Takes out of a round what only a private group's owner may do to it: show it to others, or fold it
+ * into another. Removing it is theirs too, or an admin's, since it goes with someone who's removed.
+ * No Amble offers any of these to anyone else. Expects `remote` to have been normalized first.
+ */
+function sparePrivateGroups(db: Db, remote: SyncState, by: Member): Kept[] {
+  const kept: Kept[] = [];
+  const theirs = new Map(
+    (db.$client.prepare(`SELECT json_array(id) AS pk, private_to AS owner FROM groups WHERE private_to IS NOT NULL AND private_to != ?`).all(by.id) as { pk: string; owner: string }[]).map((g) => [g.pk, g.owner]),
+  );
+  remote.aliases = remote.aliases?.filter(([tbl, from]) => tbl !== 'groups' || !theirs.has(from));
+  const t = remote.tables.groups;
+  if (!t) return kept;
+  if (by.role !== 'admin') {
+    for (const [pk] of t.dead) if (theirs.has(pk)) kept.push(['groups', pk, 'id']);
+    t.dead = t.dead.filter(([pk]) => !theirs.has(pk));
+  }
+  const ownerAt = t.cols.indexOf('private_to');
+  for (const [pk, values] of t.rows) {
+    const owner = theirs.get(pk);
+    if (!owner || ownerAt < 0 || values[ownerAt] === owner) continue;
+    values[ownerAt] = owner;
+    kept.push(['groups', pk, 'private_to']);
+  }
+  return kept;
+}
+
 /**
  * Takes out of a round from someone else's device what it may not do to the household's people or
  * admin-only household settings: remove someone the server has, fold them into someone else, change
- * their email or role, or modify household_settings. Returns who was here, and the fields to put
- * right on that device afterwards. Expects `remote` to have been normalized first.
+ * their email or role, add an address that could then sign in, or modify household_settings.
+ * Returns who was here, and the fields to put right on that device afterwards. Expects `remote` to
+ * have been normalized first.
  */
 function sparePeople(db: Db, remote: SyncState) {
   const before = new Map(people(db).map((p) => [p.pk, p]));
-  const redo: [tbl: string, pk: string, col: string][] = [];
+  const emails = new Set([...before.values()].map((p) => p.email));
+  const redo: Kept[] = [];
   // Two rows that really are one person (the same email) still fold, from the rows themselves.
   remote.aliases = remote.aliases?.filter(([tbl, from]) => tbl !== 'household_settings' && (tbl !== 'members' || !before.has(from)));
   // Non-admins may not change household_settings (such as shared AI endpoints or keys).
@@ -124,6 +167,12 @@ function sparePeople(db: Db, remote: SyncState) {
         values[roleAt] = 'member';
         redo.push(['members', pk, 'role']);
       }
+      // Whoever has an address in the household can sign in, so only an admin adds one. Someone
+      // here already keeps theirs, and the two become one person.
+      if (emailAt >= 0 && !emails.has(String(values[emailAt])) && !isDeviceEmail(String(values[emailAt]))) {
+        values[emailAt] = deviceEmail(String((JSON.parse(pk) as unknown[])[0]));
+        redo.push(['members', pk, 'email']);
+      }
       continue;
     }
     if (emailAt >= 0 && values[emailAt] !== was.email) {
@@ -140,20 +189,16 @@ function sparePeople(db: Db, remote: SyncState) {
 
 /**
  * After that round: who's an admin goes back (someone new is a member, and someone folded into
- * another row keeps their role there), and the fields sparePeople kept are timed again. Both are
- * changes here, so the server's are the later ones and win on every device, the one that sent it
- * included.
+ * another row keeps their role there), and the fields sparePeople kept are timed again, so every
+ * device, the one that sent the round included, takes the server's.
  */
 function keepPeople(db: Db, { before, redo }: ReturnType<typeof sparePeople>) {
   const folded = db.$client.prepare(`SELECT from_pk, to_pk FROM sync_aliases WHERE tbl = 'members'`).all() as { from_pk: string; to_pk: string }[];
-  const now = people(db);
-  for (const p of now) {
+  for (const p of people(db)) {
     const role = before.get(p.pk)?.role ?? (folded.some((a) => a.to_pk === p.pk && before.get(a.from_pk)?.role === 'admin') ? 'admin' : 'member');
     if (p.role !== role) db.update(members).set({ role }).where(eq(members.id, p.id)).run();
   }
-  const here = new Set(now.map((p) => p.pk));
-  const retime = db.$client.prepare(`INSERT INTO sync_cells (tbl, pk, col, hlc) VALUES (?, ?, ?, NULL) ON CONFLICT(tbl, pk, col) DO UPDATE SET hlc = NULL`);
-  for (const [tbl, pk, col] of redo) if (tbl !== 'members' || here.has(pk)) retime.run(tbl, pk, col);
+  retime(db, redo);
 }
 
 export const WRONG_CODE = "That code doesn't work. Codes work once and last 10 minutes, so make a new one and try again.";
@@ -293,9 +338,12 @@ export function registerSyncHub(
     } catch {
       return c.json({ error: "That isn't Amble's sync data." }, 400);
     }
-    // Anyone in the household may change what it shares, but only an admin's device who's in it,
-    // who's an admin, how each person signs in, and household_settings.
+    // Anyone in the household may change what it shares, but only its owner's device what a private
+    // group shows, and only an admin's who's in the household, who's an admin, how each person signs
+    // in, and household_settings.
+    const kept = sparePrivateGroups(db, remote, member);
     const spared = member.role === 'admin' ? null : sparePeople(db, remote);
+    const seen = new Set(filesFor(member.id).flatMap((f) => f.given));
     try {
       mergeState(db, service.clock, remote, schema);
     } catch (err) {
@@ -304,6 +352,14 @@ export function registerSyncHub(
       throw err;
     }
     if (spared) keepPeople(db, spared);
+    retime(db, kept);
+    // A file the round newly shows this person, by adding it or by moving its task out of someone's
+    // private group, doesn't show that they have it: its hash is in everyone's sync data. So the
+    // bytes wait until a device sends them, as the one a file was added on does next.
+    for (const { id, given } of filesFor(member.id)) {
+      const unproven = given.filter((sha) => !seen.has(sha));
+      if (unproven.length) db.update(attachments).set({ withheld: sql`trim(coalesce(${attachments.withheld}, '') || ' ' || ${unproven.join(' ')})` }).where(eq(attachments.id, id)).run();
+    }
     // A model the household set while it was on Google Drive becomes the server's own (admins only).
     if (member.role === 'admin' && adoptHouseholdAi(ai)) service.stamp();
     const state = exportState(db, service.clock, schema);
@@ -316,20 +372,29 @@ export function registerSyncHub(
   // SHA-256, and fetches the ones it lacks when someone opens them. Only bytes a file on a task
   // visible to this member points at are taken or given out, so private-group files stay private.
 
-  const onATask = (sha256: string, memberId: string) =>
-    SHA256.test(sha256) &&
+  /** The files on tasks this member can see (or those with one hash): their hashes, and which of them the server gives out. */
+  const filesFor = (memberId: string, sha256?: string) =>
     db
-      .select({ id: attachments.id })
+      .select({ id: attachments.id, sha: attachments.sha256, preview: attachments.previewSha256, withheld: attachments.withheld })
       .from(attachments)
       .innerJoin(tasks, eq(attachments.taskId, tasks.id))
       .leftJoin(groups, eq(tasks.groupId, groups.id))
       .where(
         and(
-          or(eq(attachments.sha256, sha256), eq(attachments.previewSha256, sha256)),
+          sha256 ? or(eq(attachments.sha256, sha256), eq(attachments.previewSha256, sha256)) : undefined,
           or(isNull(tasks.groupId), isNull(groups.privateTo), eq(groups.privateTo, memberId)),
         ),
       )
-      .get() != null;
+      .all()
+      .map(({ id, sha, preview, withheld }) => {
+        const held = withheld?.split(' ') ?? [];
+        return { id, held, given: [sha, preview].filter((h) => h != null && !held.includes(h)) as string[] };
+      });
+  /** Whether a member may send these bytes, and whether they may have them. */
+  const access = (sha256: string, memberId: string) => {
+    const on = SHA256.test(sha256) ? filesFor(memberId, sha256) : [];
+    return { onATask: on.length > 0, given: on.some((f) => f.given.includes(sha256)), waiting: on.filter((f) => f.held.includes(sha256)) };
+  };
 
   const anyTaskUses = (sha256: string) =>
     SHA256.test(sha256) &&
@@ -344,8 +409,9 @@ export function registerSyncHub(
     const need: string[] = [];
     const stored: string[] = [];
     for (const sha256 of new Set(parsed.data.have)) {
-      if (!onATask(sha256, member.id)) continue;
-      ((await files.get(sha256)) ? stored : need).push(sha256);
+      const { onATask, waiting } = access(sha256, member.id);
+      if (!onATask) continue;
+      (!waiting.length && (await files.get(sha256)) ? stored : need).push(sha256);
     }
     return c.json({ need, stored });
   });
@@ -354,8 +420,9 @@ export function registerSyncHub(
     const member = deviceMember(c);
     if (!member) return c.json({ error: 'Sign in again.' }, 401);
     const sha256 = c.req.param('sha256');
-    if (!onATask(sha256, member.id)) return c.json({ error: 'No file on a task has those bytes.' }, 404);
-    if (await files.get(sha256)) return c.body(null, 204);
+    const { onATask, waiting } = access(sha256, member.id);
+    if (!onATask) return c.json({ error: 'No file on a task has those bytes.' }, 404);
+    if (!waiting.length && (await files.get(sha256))) return c.body(null, 204);
     if (Number(c.req.header('content-length')) > config.maxFileBytes) return c.json({ error: tooBigMessage(config.maxFileBytes) }, 413);
     try {
       const saved = await files.save(c.req.raw.body, config.maxFileBytes);
@@ -367,6 +434,8 @@ export function registerSyncHub(
       if (err instanceof FileTooBig) return c.json({ error: tooBigMessage(config.maxFileBytes) }, 413);
       throw err;
     }
+    // Whoever sent the bytes has the file, so it's given out from here on.
+    for (const { id, held } of waiting) db.update(attachments).set({ withheld: held.filter((h) => h !== sha256).join(' ') || null }).where(eq(attachments.id, id)).run();
     return c.body(null, 204);
   });
 
@@ -374,7 +443,7 @@ export function registerSyncHub(
     const member = deviceMember(c);
     if (!member) return c.json({ error: 'Sign in again.' }, 401);
     const sha256 = c.req.param('sha256');
-    const file = onATask(sha256, member.id) ? await files.get(sha256) : null;
+    const file = access(sha256, member.id).given ? await files.get(sha256) : null;
     if (!file) return c.json({ error: "The server doesn't have that file." }, 404);
     return c.body(file.stream(), 200, {
       'Content-Type': 'application/octet-stream',
