@@ -11,6 +11,19 @@ export function pastedLines(text: string): string[] {
   return lines.map((l) => l.replace(/^(?:[-*•◦–]|\d{1,3}[.)])\s+/, '').replace(/^\[[ x]?\]\s*/i, '') || l);
 }
 
+/** A line longer than one may be, as several cut between words, so none of it is lost. */
+export function cutInto(line: string, max: number): string[] {
+  const out: string[] = [];
+  let rest = line;
+  while (rest.length > max) {
+    const space = rest.lastIndexOf(' ', max);
+    const at = space > 0 ? space : max;
+    out.push(rest.slice(0, at));
+    rest = rest.slice(at).trimStart();
+  }
+  return [...out, rest];
+}
+
 /**
  * A name cut to the length it may have, at a word where there is one, and all of it to keep in the
  * notes when it was cut. Someone pasting a paragraph then loses nothing.

@@ -409,6 +409,9 @@ export function ListPage({ groupId }: { groupId: string }) {
             if (lines.length < 2) return;
             e.preventDefault();
             lines.forEach((line) => addItem({ name: line }));
+            // Adding empties the row, and something may have been half typed in it.
+            setName(name);
+            setQuantity(quantity);
             snack({ message: `Added ${lines.length} items` });
           }}
           placeholder={placeholder}
