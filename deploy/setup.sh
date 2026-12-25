@@ -62,7 +62,7 @@ while [ $# -gt 0 ]; do
     --ai-key-file) ai_key_file=$(value "$@"); shift ;;
     --privacy-contact) privacy=$(value "$@"); shift ;;
     -h | --help)
-      sed -n '/^set -euo/q; 2,$p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '/^set -euo/q; 2,$p' deploy/setup.sh | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -261,7 +261,8 @@ check() {
   esac
 
   reachable=0
-  if [ -n "$u" ] && curl "${via[@]}" -fsS --max-time 10 "$u/healthz" >/dev/null 2>&1; then
+  # "${via[@]}" alone is an error while it's empty in the bash Macs come with (3.2), under set -u.
+  if [ -n "$u" ] && curl ${via[@]+"${via[@]}"} -fsS --max-time 10 "$u/healthz" >/dev/null 2>&1; then
     reachable=1
     ok "Reachable at $u (from this computer)"
   elif [ -n "$u" ]; then
@@ -291,7 +292,7 @@ check() {
     :
   elif [ "$reachable" = 1 ] && [ "$i" = https://accounts.google.com ]; then
     local start page
-    start=$(curl "${via[@]}" -sS -o /dev/null --max-time 10 -w '%{redirect_url}' "$u/auth/login?direct=1" 2>/dev/null || true)
+    start=$(curl ${via[@]+"${via[@]}"} -sS -o /dev/null --max-time 10 -w '%{redirect_url}' "$u/auth/login?direct=1" 2>/dev/null || true)
     case "$start" in
       https://accounts.google.com/*)
         # The page Google ends on, then the address it ended at on the last line.
@@ -343,9 +344,11 @@ if [ "$mode" = update ]; then
   [ -f .env ] || die "There's no .env here yet: run $me first."
   port=$(env_get AMBLE_PORT)
   port=${port:-18085}
-  if local_health "$port"; then
-    docker compose exec -T amble node server/backup.ts && ok "Backed up the database to data/snapshots/almanac-latest.db"
-  fi
+  # In the server's container, or in one just for this while the server isn't running.
+  how='run --rm --no-deps'
+  if local_health "$port"; then how=exec; fi
+  docker compose $how -T amble node server/backup.ts || die "Couldn't back up the database, so nothing was updated; what went wrong is above. To update without a backup: git pull, then docker compose up -d --build"
+  ok "Backed up the database to data/snapshots/almanac-latest.db"
   if [ -d .git ]; then git pull --ff-only; else note "This isn't a git clone, so it rebuilds the code that's here."; fi
   docker compose up -d --build
   wait_healthy "$port" || {
