@@ -3,7 +3,7 @@
 // its own.
 import { and, asc, eq, gt, inArray, isNull, lte, or } from 'drizzle-orm';
 import type { Db } from '../db/index.ts';
-import { attachments, groups, listItems, members, reminders, series, subtasks, taskLinks, tasks, type Member, type Task } from '../db/schema.ts';
+import { attachments, groups, listItems, members, reminders, series, subtasks, taskLinks, tasks, type Member, type Reminder, type Task } from '../db/schema.ts';
 import { DomainError } from './household.ts';
 import { currentDate, ruleDate } from './repeat.ts';
 import { daysBetween } from '../lib/dates.ts';
@@ -34,40 +34,63 @@ export function remindersFor(db: Db, memberId: string, taskIds: string[]): Map<s
   return new Map(rows.map((r) => [r.taskId, { id: r.id, at: r.fireAt, sentAt: r.sentAt }]));
 }
 
-/**
- * Sets or moves a person's reminder on a task, or clears it with null. A change the app sends
- * late (made offline) may name a time that has passed by now; it goes out straight away.
- */
+/** A change the app sends late (made offline) may name a time that has passed by now; it goes out straight away. */
+function checkTime(at: Date, late = false) {
+  if (Number.isNaN(at.getTime())) throw new DomainError("That isn't a time.");
+  const now = Date.now();
+  if (!late && at.getTime() < now - GRACE_MS) throw new DomainError('That time has already passed. Pick a later one.');
+  if (at.getTime() > now + MAX_AHEAD_MS) throw new DomainError('A reminder can be at most two years ahead.');
+}
+
+/** Sets or moves a person's reminder on a task, or clears it with null. */
 export function setReminder(db: Db, member: Member, taskId: string, at: Date | null, late = false) {
   if (at === null) {
     db.delete(reminders).where(and(eq(reminders.taskId, taskId), eq(reminders.memberId, member.id))).run();
     return;
   }
-  if (Number.isNaN(at.getTime())) throw new DomainError("That isn't a time.");
-  const now = Date.now();
-  if (!late && at.getTime() < now - GRACE_MS) throw new DomainError('That time has already passed. Pick a later one.');
-  if (at.getTime() > now + MAX_AHEAD_MS) throw new DomainError('A reminder can be at most two years ahead.');
-  const usualAt = usualTime(db, member, taskId, at);
+  checkTime(at, late);
+  const usual = usualTime(db, member, taskId, at);
   db.insert(reminders)
-    .values({ id: reminderId(taskId, member.id), taskId, memberId: member.id, fireAt: at, usualAt })
-    .onConflictDoUpdate({ target: [reminders.taskId, reminders.memberId], set: { fireAt: at, usualAt, sentAt: null, outcome: null } })
+    .values({ id: reminderId(taskId, member.id), taskId, memberId: member.id, fireAt: at, ...usual })
+    .onConflictDoUpdate({ target: [reminders.taskId, reminders.memberId], set: { fireAt: at, ...usual, sentAt: null, outcome: null } })
     .run();
 }
 
 /**
  * What a new time on a repeating task's reminder means for the ones after it. Picked once this one
- * has gone out, it's a snooze, and they keep the time they had. Otherwise it's the time from now
- * on, counted from the day the task would be on if nobody had moved it.
+ * has gone out, it's a snooze, and they keep the time they had. Otherwise it's the time from now on.
  */
-function usualTime(db: Db, member: Member, taskId: string, at: Date): Date | null {
+function usualTime(db: Db, member: Member, taskId: string, at: Date): Pick<Reminder, 'usualAt' | 'snoozed'> {
+  const own = ownTime(db, member, taskId, at);
+  const had = own && reminderOn(db, member, taskId);
+  if (had && had.fireAt > QUIET && (had.snoozed || had.fireAt.getTime() <= Date.now())) return { usualAt: had.usualAt ?? had.fireAt, snoozed: true };
+  return { usualAt: own?.getTime() === at.getTime() ? null : own, snoozed: false };
+}
+
+/** A repeating task's reminder time, counted from the day the task would be on if nobody had moved it. */
+function ownTime(db: Db, member: Member, taskId: string, at: Date): Date | null {
   const row = db.select({ task: tasks, rule: series.rule }).from(tasks).innerJoin(series, eq(tasks.seriesId, series.id)).where(eq(tasks.id, taskId)).get();
   if (!row) return null;
-  const had = db.select().from(reminders).where(and(eq(reminders.taskId, taskId), eq(reminders.memberId, member.id))).get();
-  const usual = had && had.fireAt > QUIET && (had.usualAt ?? had.fireAt);
-  if (usual && usual.getTime() <= Date.now()) return usual;
   const on = currentDate(row.task, row.rule);
   const own = ruleDate(row.task, row.rule);
-  return on && own && on !== own ? laterBy(at, daysBetween(on, own), member.timezone) : null;
+  return on && own ? laterBy(at, daysBetween(on, own), member.timezone) : at;
+}
+
+function reminderOn(db: Db, member: Member, taskId: string) {
+  return db.select().from(reminders).where(and(eq(reminders.taskId, taskId), eq(reminders.memberId, member.id))).get();
+}
+
+/**
+ * Puts a person's reminder back at the time it was waiting for before its task was skipped. The ones
+ * after keep their usual time, and when that isn't this one's, on either day, this one was a snooze.
+ */
+export function putBackReminder(db: Db, member: Member, taskId: string, at: Date) {
+  const had = reminderOn(db, member, taskId);
+  if (!had) return setReminder(db, member, taskId, at);
+  checkTime(at);
+  const usualAt = had.usualAt ?? had.fireAt;
+  const snoozed = ![at, ownTime(db, member, taskId, at)].some((t) => t?.getTime() === usualAt.getTime());
+  db.update(reminders).set({ fireAt: at, usualAt, snoozed, sentAt: null, outcome: null }).where(eq(reminders.id, had.id)).run();
 }
 
 /**
@@ -82,12 +105,9 @@ export function snoozeReminder(db: Db, member: Member, id: string, target: numbe
     .get();
   if (!row) throw new DomainError('That reminder is gone.');
   const fireAt = target instanceof Date ? target : new Date(Date.now() + target * 60_000);
-  if (Number.isNaN(fireAt.getTime())) throw new DomainError("That isn't a time.");
-  const now = Date.now();
-  if (!late && fireAt.getTime() < now - GRACE_MS) throw new DomainError('That time has already passed. Pick a later one.');
-  if (fireAt.getTime() > now + MAX_AHEAD_MS) throw new DomainError('A reminder can be at most two years ahead.');
+  checkTime(fireAt, late);
   db.update(reminders)
-    .set({ fireAt, usualAt: row.usualAt ?? row.fireAt, sentAt: null, outcome: null })
+    .set({ fireAt, usualAt: row.usualAt ?? row.fireAt, snoozed: true, sentAt: null, outcome: null })
     .where(eq(reminders.id, id))
     .run();
   return row.taskId;
@@ -296,7 +316,7 @@ function withZones(db: Db, taskId: string) {
 /** A reminder's time once its repeating task is some days on, whatever it was snoozed to. */
 function onBy({ reminder, timezone }: ReturnType<typeof withZones>[number], days: number) {
   const at = laterBy(reminder.usualAt ?? reminder.fireAt, days, timezone);
-  return { ...(at.getTime() <= Date.now() ? { fireAt: QUIET, usualAt: at } : { fireAt: at, usualAt: null }), sentAt: null, outcome: null };
+  return { ...(at.getTime() <= Date.now() ? { fireAt: QUIET, usualAt: at } : { fireAt: at, usualAt: null }), snoozed: false, sentAt: null, outcome: null };
 }
 
 /**

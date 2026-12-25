@@ -345,10 +345,10 @@ describe('sync', () => {
     moveTasks(a.db, a.actor(), [mine!.id], '2090-01-20');
     b.take(a.state());
     updateTask(b.db, b.actor(), mine!.id, { notes: 'Not the cactus' });
-    const [theirs] = createTasks(b.db, b.actor(), [{ title: 'Bins out', plannedDate: '2090-01-19', repeat: weekly }]);
+    const [theirs] = createTasks(b.db, b.actor(), [{ title: 'Bins out', plannedDate: '2090-01-19', repeat: weekly, remindAt: new Date(Date.now() + 3_600_000) }]);
     // What an Amble from before these columns writes.
     const state = b.state();
-    for (const [table, col] of [['tasks', 'moved_from'], ['reminders', 'usual_at']] as const) {
+    for (const [table, col] of [['tasks', 'moved_from'], ['reminders', 'usual_at'], ['reminders', 'snoozed']] as const) {
       const t = state.tables[table]!;
       const at = t.cols.indexOf(col);
       expect(at).toBeGreaterThan(-1);
@@ -362,6 +362,7 @@ describe('sync', () => {
     const row = (id: string) => a.db.select().from(tasks).where(eq(tasks.id, id)).get();
     expect(row(mine!.id)).toMatchObject({ notes: 'Not the cactus', movedFrom: { plannedDate: '2090-01-18', on: '2090-01-20' } });
     expect(row(theirs!.id)).toMatchObject({ title: 'Bins out', movedFrom: null });
+    expect(a.db.select().from(reminders).get()).toMatchObject({ taskId: theirs!.id, usualAt: null, snoozed: false });
     // One made there still comes back a week on.
     completeTasks(a.db, a.actor(), [theirs!.id]);
     expect(a.db.select().from(tasks).all().find((t) => t.title === 'Bins out' && !t.completedAt)?.plannedDate).toBe('2090-01-26');

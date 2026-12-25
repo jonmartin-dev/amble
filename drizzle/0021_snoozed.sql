@@ -1,0 +1,1 @@
+ALTER TABLE `reminders` ADD `snoozed` integer DEFAULT false NOT NULL;

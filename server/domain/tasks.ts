@@ -8,7 +8,7 @@ import { dateOf, daysBetween, planningDate, planningDayStart } from '../lib/date
 import { uuidFrom } from '../lib/ids.ts';
 import { attachmentsFor, copyAttachments, type FileView } from './files.ts';
 import { DomainError, logActivity, type Actor } from './household.ts';
-import { carryReminders, recountReminders, remindersFor, setReminder, shiftReminders, type ReminderView } from './reminders.ts';
+import { carryReminders, putBackReminder, recountReminders, remindersFor, setReminder, shiftReminders, type ReminderView } from './reminders.ts';
 import { anchorRule, cleanRepeat, currentDate, datesBeforePause, datesOn, firstOccurrence, movedTo, nextDate, ruleDate, ruleDates, takenUntil, type Repeat } from './repeat.ts';
 
 export type TimeOfDay = NonNullable<Task['timeOfDay']>;
@@ -664,7 +664,7 @@ export function unskipTask(db: Db, actor: Actor, ref: string, remindAt?: Date): 
   db.transaction(() => {
     db.update(tasks).set({ ...was, updatedAt: new Date() }).where(eq(tasks.id, task.id)).run();
     shiftReminders(db, task.id, -days);
-    if (remindAt) setReminder(db, actor.member, task.id, remindAt);
+    if (remindAt) putBackReminder(db, actor.member, task.id, remindAt);
     logActivity(db, actor, 'task.moved', task.id, { from: skip.to, to: skip.from });
   });
   return getTask(db, actor.member, task.id);
