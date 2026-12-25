@@ -14,15 +14,14 @@ import Lock from '~icons/material-symbols/lock-outline-rounded';
 import OpenInNew from '~icons/material-symbols/open-in-new-rounded';
 import { api, ApiError, appUrl, servedBy, type DayFill, type Member } from '../lib/api.ts';
 import { deviceFailure, useHere, type DeviceState } from '../lib/device.ts';
-import { refreshStatus } from '../lib/drive-sync.ts';
+import { bringIn, joinHousehold, refreshStatus } from '../lib/drive-sync.ts';
 import { applyUpdate, useUpdateReady } from '../lib/pwa.ts';
-import { googleConfigured, resumeAfterGoogle, tokenFromTap } from '../lib/google.ts';
+import { googleConfigured, resumeAfterGoogle } from '../lib/google.ts';
 import { useServerReturn } from '../lib/server-sync.ts';
 import { useRestoreCopy } from '../components/CopySection.tsx';
 import { ServerForm } from '../components/ServerForm.tsx';
 import { ChoiceList } from '../components/ui.tsx';
 import { FILL_CHOICES, START_CHOICES } from '../lib/capacity.ts';
-import { joinHousehold } from '../lib/drive-sync.ts';
 import { expressive } from '../lib/motion.ts';
 import { PROJECT_URL } from '../lib/project.ts';
 import { onceSheetsClose, useBackToClose } from '../lib/viewport.ts';
@@ -113,17 +112,16 @@ export function Welcome({ onSettingUp }: { onSettingUp: (on: boolean) => void })
     }
   });
 
-  /** A second device: whatever this Google account syncs comes in, and the device is theirs. */
-  const fromDrive = async () => {
+  /**
+   * A second device: whatever this Google account syncs comes in, and the device is theirs. Google
+   * doesn't show Amble a household someone shared until they pick it, so joining one is its own choice.
+   */
+  const fromDrive = async (how: 'welcome' | 'welcome-join') => {
     setStep('you');
     setSaving(true);
     setError(null);
     try {
-      const token = await tokenFromTap('welcome');
-      const { households } = await api<{ households: { id: string }[] }>('/sync/households', { method: 'POST', body: JSON.stringify({ token }) });
-      if (households.length) await joinHousehold('welcome');
-      else await api('/sync/connect', { method: 'POST', body: JSON.stringify({ token, mode: 'personal' }) });
-      await joined();
+      if (await (how === 'welcome-join' ? joinHousehold : bringIn)(how)) await joined();
     } catch (err) {
       setError(err instanceof Error ? err.message : "That didn't work. Try again.");
     } finally {
@@ -133,11 +131,13 @@ export function Welcome({ onSettingUp }: { onSettingUp: (on: boolean) => void })
 
   // Back from Google after "Sign in with Google": carry on.
   useEffect(() => {
-    const back = resumeAfterGoogle('welcome');
-    if (back?.error) {
-      setStep('you');
-      setError(back.error);
-    } else if (back) void fromDrive();
+    for (const how of ['welcome', 'welcome-join'] as const) {
+      const back = resumeAfterGoogle(how);
+      if (back?.error) {
+        setStep('you');
+        setError(back.error);
+      } else if (back) void fromDrive(how);
+    }
   }, []);
 
   // The device is set up as them, but the app waits behind the last step until they carry on.
@@ -260,10 +260,12 @@ export function Welcome({ onSettingUp }: { onSettingUp: (on: boolean) => void })
               )}
               {googleConfigured && !here && (
                 <>
-                  <button type="button" onClick={() => void fromDrive()} disabled={saving} className={quiet}>
+                  <button type="button" onClick={() => void fromDrive('welcome')} disabled={saving} className={quiet}>
                     Sign in with Google
                   </button>
-                  <p className="px-6 text-center text-sm text-on-surface-variant">Brings in what you have, or joins a household someone shared.</p>
+                  <button type="button" onClick={() => void fromDrive('welcome-join')} disabled={saving} className={quiet}>
+                    Join a household someone shared with you
+                  </button>
                 </>
               )}
               {!here && !server && (
