@@ -211,6 +211,20 @@ export function useTaskActions() {
     snack({ message: `${task.title} is back` });
   };
 
+  // The database keeps where a skipped task was. Your own reminder goes with it if it was still to come.
+  const unskip = useMutation({
+    mutationFn: ({ id, reminder }: Task) => {
+      const coming = reminder && !reminder.sentAt && new Date(reminder.at) > new Date();
+      return post<{ task: Task }>(`/tasks/${id}/skip`, { undo: true, ...(coming && { remindAt: reminder.at }) }).then((r) => r.task);
+    },
+    onSuccess: (back, task) => {
+      putTask(qc, findTask(qc, task.id) ?? task, back);
+      wrote(`/tasks/${task.id}/skip`);
+    },
+    onError: (e: Error) => snack({ message: e.message || "Couldn't undo that." }),
+    onSettled: () => refreshViews(qc),
+  });
+
   // Skipping works out the next date from the repeat rule on the device's database.
   const skip = useMutation({
     mutationFn: (task: Task) => post<{ task: Task }>(`/tasks/${task.id}/skip`, {}).then((r) => r.task),
@@ -219,15 +233,7 @@ export function useTaskActions() {
       wrote(`/tasks/${task.id}/skip`);
       snack({
         message: `Skipped. Next one ${next.plannedDate ?? next.dueDate ? dayLabel((next.plannedDate ?? next.dueDate)!, todayIso(), true) : 'later'}`,
-        action: {
-          label: 'Undo',
-          run: () =>
-            update(task.id, {
-              plannedDate: task.plannedDate,
-              dueDate: task.dueDate,
-              ...(task.reminder?.at !== next.reminder?.at && { remindAt: task.reminder?.at ?? null }),
-            }),
-        },
+        action: { label: 'Undo', run: () => unskip.mutate(task) },
       });
     },
     onError: (e: Error) => snack({ message: e.message || "Couldn't skip this task." }),

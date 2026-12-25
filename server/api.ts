@@ -64,6 +64,7 @@ import {
   listTasks,
   moveTasks,
   skipTask,
+  unskipTask,
   updateTask,
 } from './domain/tasks.ts';
 import { addDays, planningDate } from './lib/dates.ts';
@@ -515,7 +516,11 @@ export function registerApi(
     return c.json({ task });
   });
 
-  app.post('/api/tasks/:id/skip', (c) => c.json({ task: skipTask(db, actor(c), c.req.param('id')) }));
+  app.post('/api/tasks/:id/skip', async (c) => {
+    const { undo, remindAt } = await body(c, z.object({ undo: z.boolean().optional(), remindAt: instant.optional() }));
+    const id = c.req.param('id');
+    return c.json({ task: undo ? unskipTask(db, actor(c), id, when(remindAt) ?? undefined) : skipTask(db, actor(c), id) });
+  });
 
   app.post('/api/tasks/:id/move', async (c) => {
     const { plannedDate, timeOfDay: time } = await body(c, z.object({ plannedDate: date.nullable(), timeOfDay: timeOfDay.nullable().optional() }));

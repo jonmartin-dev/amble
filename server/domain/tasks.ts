@@ -4,12 +4,12 @@ import type { Db } from '../db/index.ts';
 import { webLink } from '../../shared/links.ts';
 import { repeatOn } from '../../shared/repeat.ts';
 import { activity, groups, members, series, subtasks, taskLinks, tasks, type Member, type Task } from '../db/schema.ts';
-import { addDays, dateOf, daysBetween, planningDate, planningDayStart } from '../lib/dates.ts';
+import { dateOf, daysBetween, planningDate, planningDayStart } from '../lib/dates.ts';
 import { uuidFrom } from '../lib/ids.ts';
 import { attachmentsFor, copyAttachments, type FileView } from './files.ts';
 import { DomainError, logActivity, type Actor } from './household.ts';
-import { carryReminders, remindersFor, setReminder, shiftReminders, type ReminderView } from './reminders.ts';
-import { anchorRule, cleanRepeat, currentDate, firstOccurrence, nextDate, ruleDate, type Repeat } from './repeat.ts';
+import { carryReminders, recountReminders, remindersFor, setReminder, shiftReminders, type ReminderView } from './reminders.ts';
+import { anchorRule, cleanRepeat, currentDate, datesBeforePause, datesOn, firstOccurrence, movedTo, nextDate, ruleDate, ruleDates, takenUntil, type Repeat } from './repeat.ts';
 
 export type TimeOfDay = NonNullable<Task['timeOfDay']>;
 
@@ -286,7 +286,7 @@ function startSeries(db: Db, actor: Actor, input: Repeat, task: Pick<Task, 'plan
   const first = given ?? (rule.mode === 'schedule' ? firstOccurrence(rule, today, today) : null);
   const anchor = first ?? today;
   const row = db.insert(series).values({ rule: anchorRule(rule, anchor), anchor }).returning().get();
-  return { seriesId: row.id, seriesDate: first, ...(!given && first && onDate(rule, first)) };
+  return { seriesId: row.id, ...(!given && first && onDate(rule, first)) };
 }
 
 export function createTasks(db: Db, actor: Actor, inputs: NewTask[]): TaskDetail[] {
@@ -409,9 +409,9 @@ export function updateTask(db: Db, actor: Actor, ref: string, input: TaskPatch):
     }
     if (patch.notes !== undefined) fields.notes = patch.notes?.trim() || null;
     if (patch.groupId !== undefined) fields.groupId = patch.groupId;
-    if (patch.dueDate !== undefined || patch.plannedDate !== undefined) Object.assign(fields, keepRuleDate(task));
     if (patch.dueDate !== undefined) fields.dueDate = patch.dueDate;
     if (patch.plannedDate !== undefined) fields.plannedDate = patch.plannedDate;
+    if (patch.dueDate !== undefined || patch.plannedDate !== undefined) Object.assign(fields, movedTo(task, task.repeat, fields));
     if (patch.timeOfDay !== undefined) fields.timeOfDay = patch.timeOfDay;
     if (patch.mustDo !== undefined) fields.mustDo = patch.mustDo;
     if (patch.estimateMinutes !== undefined) {
@@ -466,29 +466,11 @@ function seriesOf(db: Db, task: Pick<Task, 'seriesId'>) {
   return task.seriesId ? (db.select().from(series).where(eq(series.id, task.seriesId)).get() ?? null) : null;
 }
 
-/** Before a repeating task's day changes, notes which of the rule's dates it is, if nothing has yet. */
-function keepRuleDate(task: Pick<TaskDetail, 'plannedDate' | 'dueDate' | 'seriesDate' | 'repeat'>) {
-  return task.repeat && !task.seriesDate ? { seriesDate: currentDate(task, task.repeat) } : {};
-}
-
-/**
- * A task's dates on another of the rule's days, its other date (say a deadline) shifted by the same
- * amount. A chore that comes back some time after it's done is only ever due: the day someone
- * picked for the last one says nothing about the next.
- */
-function shiftDates(task: Pick<Task, 'plannedDate' | 'dueDate' | 'seriesDate'>, rule: Repeat, date: string) {
-  const from = ruleDate(task, rule);
-  const onDue = repeatOn(rule) === 'due';
-  const other = onDue ? (rule.mode === 'after' ? null : task.plannedDate) : task.dueDate;
-  const shifted = other && from ? addDays(other, daysBetween(from, date)) : null;
-  return { seriesDate: date, ...(onDue ? { dueDate: date, plannedDate: shifted } : { plannedDate: date, dueDate: shifted }) };
-}
-
 function setRepeat(db: Db, actor: Actor, taskId: string, input: Repeat | null) {
   const task = db.select().from(tasks).where(eq(tasks.id, taskId)).get()!;
   if (input === null) {
     // Earlier ones keep their series for history; this one just stops coming back.
-    db.update(tasks).set({ seriesId: null, seriesDate: null }).where(eq(tasks.id, taskId)).run();
+    db.update(tasks).set({ seriesId: null, movedFrom: null }).where(eq(tasks.id, taskId)).run();
     return;
   }
   const existing = seriesOf(db, task);
@@ -501,7 +483,11 @@ function setRepeat(db: Db, actor: Actor, taskId: string, input: Repeat | null) {
   const anchor = current ?? existing.anchor;
   db.update(series).set({ rule: anchorRule(rule, anchor), anchor }).where(eq(series.id, existing.id)).run();
   const first = !current && rule.mode === 'schedule' ? firstOccurrence(rule, anchor, actorToday(actor), existing.pausedUntil) : null;
-  db.update(tasks).set({ seriesDate: current ?? first, ...(first && onDate(rule, first)) }).where(eq(tasks.id, taskId)).run();
+  db.update(tasks).set({ movedFrom: null, ...(first && onDate(rule, first)) }).where(eq(tasks.id, taskId)).run();
+  // The new rule counts from where the task is now, and its reminders with it.
+  const was = ruleDate(task, existing.rule);
+  const now = currentDate(task, existing.rule) ?? first;
+  if (was && now && was !== now) recountReminders(db, taskId, daysBetween(was, now));
 }
 
 /** The series' open task, other than `not`. There's only ever one. */
@@ -545,11 +531,20 @@ function pauseSeries(db: Db, actor: Actor, taskId: string, until: string | null)
   const current = currentDate(task, s.rule);
   // Someone may have picked another day for it during the pause, and then that day stands.
   const held = !!s.pausedUntil && s.pausedUntil > today && current === resumesOn(s, s.pausedUntil);
-  const without = held ? unpausedDate(db, s, actor.member, today) : current;
-  const date = until && (!without || without < until) ? resumesOn(s, until) : without;
-  if (!date || date === current) return;
-  db.update(tasks).set(shiftDates(task, s.rule, date)).where(eq(tasks.id, task.id)).run();
-  shiftReminders(db, task.id, daysBetween(ruleDate(task, s.rule) ?? today, date));
+  // Where the pause found it. One made during the pause was never anywhere else.
+  const found = held ? datesBeforePause(task, s.rule) : null;
+  const before = { ...(found ?? ruleDates(task, s.rule)), movedFrom: null };
+  const own = currentDate(before, s.rule);
+  const without = !held ? current : found && (!own || own >= today) ? own : unpausedDate(db, s, actor.member, today);
+  const waits = !!until && (!without || without < until);
+  const date = waits ? resumesOn(s, until) : without;
+  if (date === current || (!date && (waits || !found))) return;
+  const dates = date === own || !date ? before : datesOn(before, s.rule, date);
+  db.update(tasks)
+    .set({ ...dates, ...(waits && { movedFrom: { plannedDate: before.plannedDate, dueDate: before.dueDate, on: date, paused: true } }) })
+    .where(eq(tasks.id, task.id))
+    .run();
+  shiftReminders(db, task.id, daysBetween(ruleDate(task, s.rule) ?? today, date ?? today));
 }
 
 /** After finishing a repeating task, makes the next one, unless the series already has one open. */
@@ -560,7 +555,7 @@ function spawnNext(db: Db, actor: Actor, task: TaskDetail) {
   const today = actorToday(actor);
   // From the rule's own date, not the day it was moved to: Friday's, done on Thursday, isn't back tomorrow.
   const from = ruleDate(task, s.rule);
-  const date = nextDate(s.rule, s.anchor, from, today, s.pausedUntil);
+  const date = nextDate(s.rule, s.anchor, takenUntil(task, s.rule), today, s.pausedUntil);
   if (!date) return null;
   const now = new Date();
   // Named after the task it follows, so two devices finishing it offline make the same next one.
@@ -583,7 +578,7 @@ function spawnNext(db: Db, actor: Actor, task: TaskDetail) {
       estimateMinutes: task.estimateMinutes,
       estimateSource: task.estimateSource,
       seriesId: s.id,
-      ...shiftDates(task, s.rule, date),
+      ...datesOn(task, s.rule, date),
       // Equal stamps mark it untouched, so undoing the completion can take it back.
       createdAt: now,
       updatedAt: now,
@@ -634,15 +629,43 @@ export function skipTask(db: Db, actor: Actor, ref: string): TaskDetail {
   const date =
     s.rule.mode === 'after'
       ? nextDate(s.rule, s.anchor, null, current && current > today ? current : today, s.pausedUntil)
-      : nextDate(s.rule, s.anchor, from, today, s.pausedUntil);
+      : nextDate(s.rule, s.anchor, takenUntil(task, s.rule), today, s.pausedUntil);
   if (!date) throw new DomainError(`"${task.title}" has no later date to skip to.`);
   db.transaction(() => {
     db.update(tasks)
-      .set({ ...shiftDates(task, s.rule, date), updatedAt: new Date() })
+      .set({ ...datesOn(task, s.rule, date), updatedAt: new Date() })
       .where(eq(tasks.id, task.id))
       .run();
-    shiftReminders(db, task.id, daysBetween(from ?? today, date));
-    logActivity(db, actor, 'task.skipped', task.id, { from: current, to: date });
+    const days = daysBetween(from ?? today, date);
+    shiftReminders(db, task.id, days);
+    const was = { plannedDate: task.plannedDate, dueDate: task.dueDate, movedFrom: task.movedFrom };
+    logActivity(db, actor, 'task.skipped', task.id, { from: current, to: date, was, days });
+  });
+  return getTask(db, actor.member, task.id);
+}
+
+/**
+ * Takes back a skip: the dates and reminders as they were, while the task is still where the skip put
+ * it. `remindAt` is the person's own reminder, if it was still to come at a time only this one had.
+ */
+export function unskipTask(db: Db, actor: Actor, ref: string, remindAt?: Date): TaskDetail {
+  const task = getTask(db, actor.member, ref);
+  const s = seriesOf(db, task);
+  const last = db
+    .select({ detail: activity.detail })
+    .from(activity)
+    .where(and(eq(activity.taskId, task.id), eq(activity.action, 'task.skipped')))
+    .orderBy(desc(activity.createdAt), desc(sql`activity.rowid`))
+    .limit(1)
+    .get();
+  const skip = last?.detail as { from: string | null; to: string; days?: number; was?: Pick<Task, 'plannedDate' | 'dueDate' | 'movedFrom'> } | undefined;
+  if (!s || !skip?.was || task.status !== 'open' || currentDate(task, s.rule) !== skip.to) throw new DomainError(`"${task.title}" has changed since it was skipped.`);
+  const { was, days = 0 } = skip;
+  db.transaction(() => {
+    db.update(tasks).set({ ...was, updatedAt: new Date() }).where(eq(tasks.id, task.id)).run();
+    shiftReminders(db, task.id, -days);
+    if (remindAt) setReminder(db, actor.member, task.id, remindAt);
+    logActivity(db, actor, 'task.moved', task.id, { from: skip.to, to: skip.from });
   });
   return getTask(db, actor.member, task.id);
 }
@@ -682,7 +705,7 @@ export function moveTasks(db: Db, actor: Actor, refs: string[], plannedDate: str
   db.transaction(() => {
     for (const task of found) {
       if (changedSince(db, actor, task.id).has('plannedDate')) continue;
-      db.update(tasks).set({ ...keepRuleDate(task), plannedDate, updatedAt: new Date() }).where(eq(tasks.id, task.id)).run();
+      db.update(tasks).set({ ...movedTo(task, task.repeat, { plannedDate }), updatedAt: new Date() }).where(eq(tasks.id, task.id)).run();
       logActivity(db, actor, 'task.moved', task.id, { from: task.plannedDate, to: plannedDate });
     }
   });
