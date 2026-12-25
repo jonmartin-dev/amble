@@ -257,6 +257,50 @@ describe('repeating tasks', () => {
       expect(open('Bins').reminder!.at).toEqual(at(addDays(today, 7), 20));
     });
 
+    it('take a new time for good on a moved task, however late it was moved', () => {
+      const task = bins();
+      later(24);
+      moveTasks(db, asJon, [task.id], addDays(today, 2));
+      updateTask(db, asJon, task.id, { remindAt: null });
+      // Counted from bin day, these are both in the past, and neither has gone out.
+      updateTask(db, asJon, task.id, { remindAt: at(addDays(today, 2), 18) });
+      updateTask(db, asJon, task.id, { remindAt: at(addDays(today, 2), 19) });
+      later(24);
+      completeTasks(db, asJon, [task.id]);
+      expect(open('Bins').reminder!.at).toEqual(at(addDays(today, 7), 19));
+    });
+
+    it('take a time picked after going out as a snooze on a task done early too', () => {
+      const [task] = createTasks(db, asJon, [{ title: 'Bins', plannedDate: addDays(today, 3), repeat: weekly([dow() + 3]) }]);
+      moveTasks(db, asJon, [task!.id], today);
+      updateTask(db, asJon, task!.id, { remindAt: at(today, 18) });
+      later(7);
+      updateTask(db, asJon, task!.id, { remindAt: at(today, 21) });
+      updateTask(db, asJon, task!.id, { remindAt: at(today, 22) });
+      completeTasks(db, asJon, [task!.id]);
+      expect(open('Bins').reminder!.at).toEqual(at(addDays(today, 10), 18));
+    });
+
+    it('come back at their usual time after a snooze to the same time tomorrow, changed again', () => {
+      const task = bins();
+      later(8);
+      updateTask(db, asJon, task.id, { remindAt: at(addDays(today, 1), 19) });
+      updateTask(db, asJon, task.id, { remindAt: at(addDays(today, 1), 21) });
+      completeTasks(db, asJon, [task.id]);
+      expect(open('Bins').reminder!.at).toEqual(at(addDays(today, 7), 19));
+    });
+
+    it('come back at their usual time when a snoozed one is skipped and the skip undone', () => {
+      const task = bins();
+      later(8);
+      const snoozed = updateTask(db, asJon, task.id, { remindAt: at(today, 22) });
+      skipTask(db, asJon, task.id);
+      expect(unskipTask(db, asJon, task.id, snoozed.reminder!.at)).toMatchObject({ plannedDate: today, reminder: { at: at(today, 22) } });
+      updateTask(db, asJon, task.id, { remindAt: at(today, 23) });
+      completeTasks(db, asJon, [task.id]);
+      expect(open('Bins').reminder!.at).toEqual(at(addDays(today, 7), 19));
+    });
+
     it("keep to the rule's day when one is moved, with or without a new reminder", () => {
       const task = bins();
       moveTasks(db, asJon, [task.id], addDays(today, 1));
@@ -307,6 +351,19 @@ describe('repeating tasks', () => {
       skipTask(db, asJon, next.id);
       expect(unskipTask(db, asJon, next.id)).toMatchObject({ plannedDate: addDays(today, 7), reminder: null });
       expect(dueReminders(db).filter((r) => r.task.id === next.id)).toEqual([]);
+    });
+
+    it('still take a new time for good on a moved task after a skip is undone', () => {
+      const task = bins();
+      later(24);
+      moveTasks(db, asJon, [task.id], addDays(today, 2));
+      updateTask(db, asJon, task.id, { remindAt: null });
+      const moved = updateTask(db, asJon, task.id, { remindAt: at(addDays(today, 2), 18) });
+      skipTask(db, asJon, task.id);
+      unskipTask(db, asJon, task.id, moved.reminder!.at);
+      updateTask(db, asJon, task.id, { remindAt: at(addDays(today, 2), 19) });
+      completeTasks(db, asJon, [task.id]);
+      expect(open('Bins').reminder!.at).toEqual(at(addDays(today, 7), 19));
     });
 
     it('count from the day a moved task was on when its rule changes', () => {

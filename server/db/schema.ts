@@ -386,6 +386,8 @@ export const reminders = sqliteTable(
     // For a repeating task, when it would have gone out had it not been snoozed or its task moved:
     // the next one's reminder counts from here. Null when that's the time above.
     usualAt: integer('usual_at', { mode: 'timestamp_ms' }),
+    // Whether the time above was picked after it had gone out once, so it's for this one only.
+    snoozed: integer('snoozed', { mode: 'boolean' }).notNull().default(false),
     sentAt: integer('sent_at', { mode: 'timestamp_ms' }),
     // How it went once its time came: shown on a device, no device to show it on, or not sent
     // because the task was done or removed by then.
