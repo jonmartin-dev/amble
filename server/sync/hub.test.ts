@@ -9,7 +9,7 @@ import { createOidc } from '../auth/oidc.ts';
 import { createSession } from '../auth/sessions.ts';
 import { config, type Config } from '../config.ts';
 import { openDatabase, SCHEMA } from '../db/index.ts';
-import { aiUsage, members, reminders } from '../db/schema.ts';
+import { aiUsage, groups, members, reminders } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import { createTasks, listTasks } from '../domain/tasks.ts';
 import { memoryFiles } from '../lib/memory-files.ts';
@@ -481,8 +481,10 @@ describe('syncing with the household’s own server', () => {
 
     // Far-future HLC is rejected.
     const farFuture = `${(Date.now() + 7 * 24 * 60 * 60 * 1000).toString(36).padStart(9, '0')}.0001.attack01`;
-    const futurePayload = await pack({ v: 1, schema: SCHEMA, sites: { attack01: farFuture }, tables: {} });
-    expect((await home.app.request(`${HOME}/sync/state`, { method: 'PUT', headers: { authorization: `Bearer ${aliToken}` }, body: futurePayload as BodyInit })).status).toBe(400);
+    const [group] = home.db.select().from(groups).all();
+    const futurePayload = await pack({ v: 1, schema: SCHEMA, sites: { attack01: farFuture }, tables: { groups: { cols: ['name'], rows: [[JSON.stringify([group!.id]), ['Mine for good'], [farFuture]]], dead: [] } } });
+    expect((await home.app.request(`${HOME}/sync/state`, { method: 'PUT', headers: { authorization: `Bearer ${aliToken}` }, body: futurePayload as BodyInit })).status).toBe(200);
+    expect(home.db.select().from(groups).where(eq(groups.id, group!.id)).get()?.name).toBe(group!.name);
 
     // Private-group attachments cannot be read or checked by another household member via /sync/files.
     const sams = phone(home);
