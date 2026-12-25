@@ -104,16 +104,15 @@ function listChangesSince(db: Db, actor: Actor, group: Group) {
 export function addListItems(db: Db, actor: Actor, group: Group, items: NewListItem[]) {
   if (group.kind !== 'list') throw new DomainError(`${group.name} is a task group, not a list.`);
   const later = listChangesSince(db, actor, group);
-  return db.transaction(() =>
-    items.map((item) => {
+  return db.transaction(() => {
+    // Matched here rather than with SQLite's lower(), which leaves É as it is and so never finds it.
+    const known = new Map<string, ListItem>();
+    const rows = db.select().from(listItems).where(eq(listItems.groupId, group.id)).orderBy(sql`${listItems.checkedAt} IS NOT NULL`, desc(listItems.createdAt)).all();
+    for (const row of rows) if (!known.has(row.name.toLowerCase())) known.set(row.name.toLowerCase(), row);
+    return items.map((item) => {
       const name = item.name.trim();
       if (!name) throw new DomainError('List items need a name.');
-      const existing = db
-        .select()
-        .from(listItems)
-        .where(and(eq(listItems.groupId, group.id), sql`lower(${listItems.name}) = ${name.toLowerCase()}`))
-        .orderBy(sql`${listItems.checkedAt} IS NOT NULL`, desc(listItems.createdAt))
-        .get();
+      const existing = known.get(name.toLowerCase());
       const details = itemDetails(item);
       let row: ListItem;
       let outcome: AddOutcome;
@@ -149,10 +148,11 @@ export function addListItems(db: Db, actor: Actor, group: Group, items: NewListI
           .returning()
           .get();
       }
+      known.set(name.toLowerCase(), row);
       logActivity(db, actor, 'list.item_added', null, { groupId: group.id, list: group.name, item: name, outcome });
       return { item: row, outcome };
-    }),
-  );
+    });
+  });
 }
 
 /** Finds items by id, unique id prefix or name (case-insensitive) on one list. A late change skips ones that are gone. */
@@ -258,20 +258,16 @@ export function setListSections(db: Db, actor: Actor, group: Group, sections: st
     // only checked-off items remember (who an old gift was for) wasn't there to remove, so it stays.
     const before = db.select({ section: listItems.section }).from(listItems).where(and(eq(listItems.groupId, group.id), isNull(listItems.checkedAt))).all();
     const shown = listSections(group, before.map((i) => i.section));
-    const renamed = new Set<string>();
-    for (const { from, to } of renames) {
-      if (!to.trim() || from === to) continue;
-      renamed.add(from.toLowerCase());
-      db.update(listItems)
-        .set({ section: to.trim() })
-        .where(and(eq(listItems.groupId, group.id), sql`lower(${listItems.section}) = ${from.toLowerCase()}`))
-        .run();
-    }
+    const renamed = new Map(renames.filter(({ from, to }) => to.trim() && from !== to).map(({ from, to }) => [from.toLowerCase(), to.trim()]));
     const kept = new Set(clean.map((s) => s.toLowerCase()));
     const removed = new Set(shown.map((s) => s.toLowerCase()).filter((s) => !kept.has(s) && !renamed.has(s)));
+    // Each item moves once, from the section it was in: with A renamed to B and B to C, A's stop at B.
     const items = db.select({ id: listItems.id, section: listItems.section }).from(listItems).where(eq(listItems.groupId, group.id)).all();
-    const orphans = items.filter((i) => i.section && removed.has(i.section.toLowerCase())).map((i) => i.id);
-    if (orphans.length) db.update(listItems).set({ section: null }).where(inArray(listItems.id, orphans)).run();
+    for (const { id, section } of items) {
+      if (!section) continue;
+      const now = renamed.get(section.toLowerCase()) ?? (removed.has(section.toLowerCase()) ? null : section);
+      if (now !== section) db.update(listItems).set({ section: now }).where(eq(listItems.id, id)).run();
+    }
     const updated = db.update(groups).set({ sections: clean }).where(eq(groups.id, group.id)).returning().get();
     logActivity(db, actor, 'list.sections_changed', null, { groupId: group.id, list: group.name });
     return updated;
