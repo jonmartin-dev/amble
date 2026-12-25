@@ -25,7 +25,7 @@ import { ReminderField, ReminderSheet } from '../components/ReminderSheet.tsx';
 import { RepeatSheet } from '../components/RepeatSheet.tsx';
 import { TaskFiles } from '../components/TaskFiles.tsx';
 import { TripCard } from '../components/TripList.tsx';
-import { fitName, pastedLines } from '../../../shared/pasted.ts';
+import { cutInto, pastedLines } from '../../../shared/pasted.ts';
 import { webLink } from '../../../shared/links.ts';
 import { describeRepeat, repeatOn } from '../../../shared/repeat.ts';
 import { DateInput } from '../components/fields.tsx';
@@ -62,6 +62,7 @@ const ROW_MOTION = {
 } as const;
 
 const STEP_MAX = 300;
+const STEPS_AT_ONCE = 50;
 
 function ChipRow({ children }: { children: ReactNode }) {
   return <ScrollRow className="-mr-4 -my-2 flex gap-2 overflow-x-auto pt-2 pr-4 pb-3">{children}</ScrollRow>;
@@ -536,7 +537,8 @@ function Detail({ task }: { task: Task }) {
                     const lines = pastedLines(e.clipboardData.getData('text/plain'));
                     if (lines.length < 2) return;
                     e.preventDefault();
-                    patch({ addSubtasks: lines.slice(0, 50).map((l) => fitName(l, STEP_MAX).name) });
+                    const steps = lines.flatMap((l) => cutInto(l, STEP_MAX));
+                    for (let i = 0; i < steps.length; i += STEPS_AT_ONCE) patch({ addSubtasks: steps.slice(i, i + STEPS_AT_ONCE) });
                   }}
                   maxLength={STEP_MAX}
                   placeholder="Add a step"

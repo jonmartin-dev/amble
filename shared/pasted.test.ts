@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitName, pastedLines } from './pasted.ts';
+import { cutInto, fitName, pastedLines } from './pasted.ts';
 
 describe('pasted lines', () => {
   it('makes one entry a line, leaving out blank ones', () => {
@@ -15,6 +15,15 @@ describe('pasted lines', () => {
     expect(pastedLines('- eggs')).toEqual(['- eggs']);
     expect(pastedLines('eggs\n-')).toEqual(['eggs', '-']);
     expect(pastedLines('  \n ')).toEqual([]);
+  });
+});
+
+describe('lines that are too long', () => {
+  it('become several, with every word still there', () => {
+    expect(cutInto('eggs', 20)).toEqual(['eggs']);
+    const parts = cutInto('the quick brown fox jumps over the lazy dog', 20);
+    expect(parts).toEqual(['the quick brown fox', 'jumps over the lazy', 'dog']);
+    expect(cutInto('x'.repeat(45), 20).map((p) => p.length)).toEqual([20, 20, 5]);
   });
 });
 
