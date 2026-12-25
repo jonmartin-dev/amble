@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { createAi } from '../ai/client.ts';
 import { createApp } from '../app.ts';
+import { upsertMember } from '../auth/members.ts';
 import { makeCode } from '../auth/pairing.ts';
 import { createOidc } from '../auth/oidc.ts';
 import { config, type Config } from '../config.ts';
@@ -185,6 +186,13 @@ describe('getting into a server with a code', () => {
     const created = (await hijack.json()) as { member: { id: string; email: string } };
     expect(created.member.id).not.toBe(jo.id);
     expect(home.db.select().from(members).where(eq(members.id, created.member.id)).get()?.role).toBe('member');
+
+    // Nor does one keep an address that's only claimed: whoever has it is someone else when they sign in.
+    const claims = { code: (await jos.code('someone')).code, person: { id: 'p-new', name: 'Mallory', email: 'boss@example.com' } };
+    const claimed = await home.app.request(`${HOME}/sync/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claims) });
+    expect(((await claimed.json()) as { member: unknown }).member).toMatchObject({ id: 'p-new', email: 'p-new@device.invalid' });
+    expect(upsertMember(home.db, { ...serverConfig, adminEmails: ['boss@example.com'] }, { email: 'boss@example.com', name: 'The boss' }).id).not.toBe('p-new');
+    expect(home.db.select().from(members).where(eq(members.id, 'p-new')).get()?.role).toBe('member');
 
     // A multi-use household migration invite refuses any attempt to claim an admin row.
     const household = makeCode(home.db, { kind: 'invite', role: 'member', by: jo.id, household: true });
