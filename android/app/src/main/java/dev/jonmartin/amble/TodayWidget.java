@@ -34,6 +34,8 @@ public class TodayWidget extends AppWidgetProvider {
     static final String KEY = "today";
     static final String HIDDEN = "hidden";
     private static final String DAY_ENDED = "dev.jonmartin.amble.DAY_ENDED";
+    // How soon after that it's drawn again: the least Android allows without asking for exact alarms.
+    private static final long WITHIN_MS = 10 * 60 * 1000;
     private static final String SCHEME = "dev.jonmartin.amble";
     // Before Android 12 the list can't scroll, so it shows what fits.
     private static final int ROWS_WITHOUT_SCROLLING = 4;
@@ -74,7 +76,7 @@ public class TodayWidget extends AppWidgetProvider {
     private static void drawAgainAfterToday(Context context) {
         JSONObject day = saved(context);
         long over = day == null ? 0 : day.optLong("validUntil");
-        if (over > System.currentTimeMillis()) context.getSystemService(AlarmManager.class).set(AlarmManager.RTC, over + 1000, dayEnded(context));
+        if (over > System.currentTimeMillis()) context.getSystemService(AlarmManager.class).setWindow(AlarmManager.RTC, over + 1000, WITHIN_MS, dayEnded(context));
     }
 
     /** Hides a task finished from the notification shade right away, before Amble next opens. */
