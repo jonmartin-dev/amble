@@ -53,10 +53,16 @@ const SERVER_ERRORS: Record<string, string> = {
   'drive-grant': "Google didn't give lasting access. Try connecting again.",
 };
 
-/** Only same-app relative paths as places to come back to. */
+/**
+ * Only same-app relative paths as places to come back to, read the way a browser reads them: it drops
+ * tabs and line breaks, takes a backslash for a slash, and works out dots, any of which can hide `//`.
+ */
 export function safeReturnTo(value: string | undefined) {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return '/server';
-  return value;
+  const here = 'http://here.invalid';
+  if (!value?.startsWith('/') || !URL.canParse(value, here)) return '/server';
+  const url = new URL(value, here);
+  if (url.origin !== here || url.pathname.startsWith('//')) return '/server';
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 const when = (d: Date | null | undefined) => (d ? d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
