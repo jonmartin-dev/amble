@@ -23,6 +23,7 @@ import type { Db } from '../db/index.ts';
 import { attachments, groups, members, tasks, type Member } from '../db/schema.ts';
 import { FileTooBig, tooBigMessage, type FileStore } from '../domain/files.ts';
 import { openReminderTimes, upcomingReminders } from '../domain/reminders.ts';
+import { deviceEmail, isDeviceEmail } from '../local.ts';
 import { deviceName } from '../notify/devices.ts';
 import { richReminder, STALE_MS } from '../notify/reminders.ts';
 import type { Env } from '../env.ts';
@@ -479,7 +480,7 @@ export function registerSyncHub(
       page(
         'Sign in',
         html`<h1>Use Amble on this device?</h1>
-<p>${where(q.redirect_uri)} will keep your household in step with this server, as ${member.name} (${member.email}).</p>
+<p>${where(q.redirect_uri)} will keep your household in step with this server, as ${member.name}${isDeviceEmail(member.email) ? '' : ` (${member.email})`}.</p>
 <p class="muted">It can see and change what you can in Amble. Stopping sync on that device signs it out.</p>
 <form method="post" action="${appUrl('/auth/app')}" class="actions">
 <input type="hidden" name="redirect_uri" value="${q.redirect_uri}">

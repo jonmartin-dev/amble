@@ -262,6 +262,12 @@ describe('syncing with the household’s own server', () => {
     home.files.stored.delete(sha256!);
     expect((await home.app.request(`${HOME}/sync/files/${sha256}`, { method: 'PUT', headers: auth, body: 'not the manual' })).status).toBe(400);
     expect(home.files.stored.has(sha256!)).toBe(false);
+    // Someone who got in with a code has no address of their own to show.
+    const jo = home.db.insert(members).values({ id: 'm-jo', email: 'm-jo@device.invalid', name: 'Jo Park', timezone: 'America/Chicago' }).returning().get();
+    const ask = new URLSearchParams({ redirect_uri: APP_RETURN, state: 's', code_challenge: 'c', code_challenge_method: 'S256' });
+    const consent = await (await home.app.request(`${HOME}/auth/app?${ask}`, { headers: { cookie: home.cookie(jo.id) } })).text();
+    expect(consent).toContain('as Jo Park.');
+    expect(consent).not.toContain('device.invalid');
   });
 
   it("lets the app show the server's own settings, and an admin set the household's AI model there", async () => {
