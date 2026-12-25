@@ -1,0 +1,8 @@
+- Start a list right from the + button
+- Half-typed tasks, notes and steps are kept if you leave
+- Undo for list ticks
+- Repeating tasks keep their usual day when you move one
+- Reminders can arrive on time, if you allow it
+- Backlog opens faster, and the calendar week starts from today
+- Better with large text and small screens
+- Opens even when your server can't be reached
