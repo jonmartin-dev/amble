@@ -36,3 +36,25 @@ describe('coming back after signing in', () => {
     expect(res.headers.get('location')).toBe('/server');
   });
 });
+
+describe("the server's pages in a browser", () => {
+  it('asks for HTTPS at its own address, leaving the rest of the domain alone', async () => {
+    const hsts = async (origin: string) => (await server(origin).app.request(`${origin}/healthz`)).headers.get('strict-transport-security');
+    expect(await hsts('https://home.example')).toBe('max-age=15552000');
+    expect(await hsts('http://home.lan:18085')).toBeNull();
+  });
+
+  it('lets a browser on plain http say its forms came from here, and explains a form from elsewhere', async () => {
+    const { app, code } = server('http://home.lan:18085');
+    const signin = await app.request('http://home.lan:18085/auth/signin');
+    // With no-referrer, the form's Origin would be "null", and there's no Sec-Fetch-Site over http.
+    expect(signin.headers.get('referrer-policy')).toBe('same-origin');
+    expect(await signin.text()).toContain('<meta name="referrer" content="same-origin">');
+    const post = (origin: string) =>
+      app.request('http://home.lan:18085/auth/code', { method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code: code() }) });
+    expect((await post('http://home.lan:18085')).status).toBe(302);
+    const other = await post('http://192.168.1.9:18085');
+    expect(other.status).toBe(403);
+    expect(await other.text()).toContain('http://home.lan:18085/server');
+  });
+});

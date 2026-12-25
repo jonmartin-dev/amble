@@ -11,6 +11,7 @@ import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { bodyLimit } from 'hono/body-limit';
 import { csrf } from 'hono/csrf';
+import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { aiProviderFor, createAi, type Ai } from './ai/client.ts';
 import { googleToken } from './google-token.ts';
@@ -70,7 +71,16 @@ export function createApp({
     },
   });
 
-  app.use(secureHeaders({ crossOriginEmbedderPolicy: false }));
+  app.use(
+    secureHeaders({
+      crossOriginEmbedderPolicy: false,
+      // This address only: what else a household runs on its domain may not have HTTPS.
+      strictTransportSecurity: config.secureCookies ? 'max-age=15552000' : false,
+      // Sent to this server alone. Without it, browsers on plain http don't say where a form came
+      // from, and the check below (csrf) turns the server's own forms away.
+      referrerPolicy: 'same-origin',
+    }),
+  );
 
   // What anyone can send before this server knows who they are, so it's kept small: forms, codes and
   // sign-ins are a few hundred bytes. The household's state and its files have limits of their own
@@ -144,7 +154,20 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
     await next();
   });
 
-  for (const p of ['/auth/*', '/server/*', '/oauth/consent/*']) app.use(p, csrf({ origin: config.publicOrigin }));
+  // Forms only from the server's own pages. Opened at another address, like its IP on the home
+  // network, they'd come from there, so it says where to go instead.
+  const ownForms = csrf({ origin: config.publicOrigin });
+  for (const p of ['/auth/*', '/server/*', '/oauth/consent/*']) {
+    app.use(p, async (c, next) => {
+      try {
+        return await ownForms(c, next);
+      } catch (err) {
+        if (!(err instanceof HTTPException) || err.status !== 403) throw err;
+        const body = html`<h1>Open Amble at its own address</h1><p>This server only takes forms from <a href="${config.publicUrl}/server">${config.publicUrl}</a>. Start again there.</p>`;
+        return c.html(page('Another address', body, { base }), 403);
+      }
+    });
+  }
 
   app.get('/healthz', (c) => c.json({ ok: true }));
 
