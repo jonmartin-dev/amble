@@ -11,6 +11,7 @@ Google Drive keeps a household's copies in step with nobody hosting anything. Ea
 | Where the copy lives | Amble's hidden folder in your Drive (`drive.appdata`), which only Amble can open | A file named like "Sam's Amble household" in the Drive of whoever made the household, shared with the others |
 | Your other devices | On first open, choose "Sign in with Google" and use the same Google account | The same |
 | Adding someone | | Make the household and add them in Sync and backup. Google emails them a link; in Amble they choose "Join a household" and pick the file once in Google's picker |
+| Taking someone out | | Remove them in People. Their devices stop syncing with the household and keep what they have. If you made the household, the file goes from them too; otherwise, whoever made it stops sharing it with them in Drive |
 | A server | | The first phone to join it brings the household; the others move with a tap ([below](#a-server-in-the-household)) |
 
 Amble asks Google only for `drive.appdata` and `drive.file`: its hidden folder, and files it made or that someone picked for it. Google counts both as non-sensitive, so the consent screen needs no verification for them. The cost of that narrow access is why joining a household takes the picker: with `drive.file`, Amble can't open a file someone shared until they pick it.

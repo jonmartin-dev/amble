@@ -6,7 +6,7 @@ import { Avatar } from '../components/Avatar.tsx';
 import { ConfirmSheet, SectionTitle, SubpageHeader } from '../components/ui.tsx';
 import { Link } from '@tanstack/react-router';
 import { api, displayEmail, type HouseholdMember } from '../lib/api.ts';
-import { useDriveSync } from '../lib/drive-sync.ts';
+import { takeFileFrom, useDriveSync } from '../lib/drive-sync.ts';
 import { expressive } from '../lib/motion.ts';
 import { useMe, useMembers } from '../lib/queries.ts';
 import { useSnackbar } from '../lib/snackbar.tsx';
@@ -45,11 +45,13 @@ export function Household() {
     onSettled: refresh,
   });
   const remove = useMutation({
-    mutationFn: (m: HouseholdMember) => api(`/members/${m.id}`, { method: 'DELETE' }),
-    onSuccess: (_, m) => {
-      snack({ message: `Removed ${m.name}` });
+    mutationFn: async (m: HouseholdMember) => {
+      await api(`/members/${m.id}`, { method: 'DELETE' });
       wrote(`/members/${m.id}`, 'DELETE');
+      refresh();
+      return takeFileFrom(m);
     },
+    onSuccess: (left, m) => snack({ message: left ? `Removed ${m.name}. ${left}` : `Removed ${m.name}` }),
     onError,
     onSettled: refresh,
   });
