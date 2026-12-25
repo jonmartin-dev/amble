@@ -20,6 +20,7 @@ import { adoptMember, foldDuplicateGroups, NeedsNameError, serverAddress, Server
 /** Members made on a device have no email until they sign in with one; this stands in for it. */
 export const DEVICE_EMAIL_DOMAIN = 'device.invalid';
 export const isDeviceEmail = (email: string) => email.endsWith(`@${DEVICE_EMAIL_DOMAIN}`);
+export const deviceEmail = (memberId: string) => `${memberId}@${DEVICE_EMAIL_DOMAIN}`;
 
 interface DeviceSettings {
   memberId: string;
@@ -74,7 +75,7 @@ export function startDevice(db: Db, config: Config, name: string): Member {
     const id = crypto.randomUUID();
     const member = db
       .insert(members)
-      .values({ ...NEW_MEMBER, id, email: `${id}@${DEVICE_EMAIL_DOMAIN}`, name, role: 'admin', timezone: config.timezone })
+      .values({ ...NEW_MEMBER, id, email: deviceEmail(id), name, role: 'admin', timezone: config.timezone })
       .returning()
       .get();
     setDeviceMember(db, member.id);

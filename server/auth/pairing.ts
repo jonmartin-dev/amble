@@ -11,7 +11,7 @@ import { and, count, eq, isNull, lt } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { members, NEW_MEMBER, pairCodes, type Member } from '../db/schema.ts';
-import { isDeviceEmail } from '../local.ts';
+import { deviceEmail, isDeviceEmail } from '../local.ts';
 
 /** A code shown on a device lasts this long. */
 export const CODE_TTL_MS = 10 * 60 * 1000;
@@ -135,11 +135,15 @@ function knownMatches(db: Db, who: Newcomer): Member[] {
   return out;
 }
 
-/** Someone new, keeping the id their device made for them when unused, so nothing they made there has to move. */
+/**
+ * Someone new, keeping the id their device made for them when unused, so nothing they made there has to
+ * move. The email they give is only their word for it, and whoever really has it would later sign in as
+ * this person, so it's kept only from the setup script's code, which is for whoever runs the server.
+ */
 function newMember(db: Db, config: Config, who: Newcomer & { name: string }, role: 'admin' | 'member'): Member {
   const idTaken = who.id ? db.select({ id: members.id }).from(members).where(eq(members.id, who.id)).get() : undefined;
   const id = who.id && !idTaken ? who.id : crypto.randomUUID();
-  const email = who.email?.trim().toLowerCase();
+  const email = role === 'admin' ? who.email?.trim().toLowerCase() : undefined;
   const taken = email ? db.select({ id: members.id }).from(members).where(eq(members.email, email)).get() : undefined;
   const [row] = db.select({ n: count() }).from(members).all();
   return db
@@ -147,7 +151,7 @@ function newMember(db: Db, config: Config, who: Newcomer & { name: string }, rol
     .values({
       ...NEW_MEMBER,
       id,
-      email: email && !taken ? email : `${id}@device.invalid`,
+      email: email && !taken ? email : deviceEmail(id),
       name: who.name.slice(0, 80),
       color: memberColors[(row?.n ?? 0) % memberColors.length]!,
       role,
