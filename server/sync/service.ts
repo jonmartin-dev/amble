@@ -2,8 +2,8 @@
 // household's own server. Through Drive, one file holds the state: in Amble's hidden folder in the
 // person's own Drive when it's just them, or a shared "Amble household" file when it's a household.
 // Each round downloads it if it changed, merges it in, and writes it back if this copy has changes
-// it lacks. Two devices writing at once can overwrite each other; the next round notices its
-// changes are missing and writes them again. A server (server/sync/hub.ts) answers the same two
+// it lacks. Two devices writing at once can overwrite each other; the next round of any device that
+// has what went missing writes it again. A server (server/sync/hub.ts) answers the same two
 // calls itself, merging what a device sends into its own copy, so nothing is ever overwritten. It
 // also keeps the bytes of files on tasks, which Drive can't share: each device sends it the files
 // added there, and fetches the rest when someone opens them.
@@ -14,12 +14,14 @@ import type { RemoteAi } from '../ai/client.ts';
 import type { Db } from '../db/open.ts';
 import { attachments, groups, listItems, members, NEW_MEMBER, serverSettings, syncAliases, tasks } from '../db/schema.ts';
 import type { FileStore, StoredFile } from '../domain/files.ts';
-import { latestReading, startCapture, stamp, stopCapture } from './capture.ts';
+import { latestReading, pullBack, startCapture, stamp, stopCapture } from './capture.ts';
 import { createDrive, DriveAuthError, DriveError, HOUSEHOLD_MIME, pack, unpack, type Drive, type DriveFile } from './drive.ts';
 import { Clock, newSite } from './hlc.ts';
-import { exportState, mergeState, missingAny, missingMine, NewerSchema, type SyncState } from './state.ts';
+import { exportState, mergeState, missingAny, missingMine, NewerSchema, TOMBSTONE_RETENTION_DAYS, type SyncState } from './state.ts';
 
 export const PERSONAL_FILE = 'almanac.state';
+/** What a second hidden copy is called once everything in it is in the first (settle, below). */
+const FOLDED_FILE = 'almanac.state.folded';
 export const HOUSEHOLD_PROPERTY = { key: 'almanac', value: 'household' };
 /**
  * The household file's note of the household's own server, when one syncs with it: devices still
@@ -33,8 +35,11 @@ export const SERVER_PROPERTY = 'ambleServer';
  * people the file is shared with can read it, and it runs out.
  */
 export const JOIN_PROPERTY = 'ambleJoin';
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long a phone that moved keeps the household's Drive file in step, for anyone who hasn't moved yet. */
-const BRIDGE_MS = 30 * 24 * 60 * 60 * 1000;
+const BRIDGE_MS = 30 * DAY_MS;
+/** How often a device asks its server which files it needs, in case it was set up again without them. */
+const FILES_AGAIN_MS = DAY_MS;
 
 export interface SyncTarget {
   kind: 'personal' | 'household' | 'server';
@@ -55,14 +60,16 @@ interface Settings {
   md5: string | null;
   /** Each device's latest change in that version, to tell if ours made it in. */
   sites: Record<string, string>;
+  /** When to take that version in again though it hasn't changed: changes in it were dated too far ahead to take. */
+  again?: number | null;
+  /** This copy still has to send everything it has, since what was here before it recorded changes has no time to go by. */
+  unsent?: boolean;
   syncedAt: number | null;
   error: string | null;
   /** This device's sign-in to the household's server, when it syncs with one. */
   serverToken?: string | null;
   /** The server's AI model, which this device uses if it has none of its own. */
   serverAi?: { provider: AiProviderId; model: string; effort: AiEffort } | null;
-  /** Files here (by SHA-256) the server is known to have, so they aren't asked about every round. */
-  filesSent?: string[];
   /** The household's own server, as the household file says, for a device syncing through Drive. */
   householdServer?: string | null;
   /** The invite to that server the household file carries, for moving there without a code. */
@@ -93,8 +100,9 @@ interface Bridge {
   account: Settings['account'];
   md5: string | null;
   sites: Record<string, string>;
-  /** The household's invite to the server, put on the file for the others; null when this person can't make one. */
-  code: string | null;
+  again?: number | null;
+  /** The household's invite to the server, put on the file for the others: null when this person can't make one, missing until the server's been asked. */
+  code?: string | null;
   until: number;
   syncedAt: number | null;
   error: string | null;
@@ -116,13 +124,19 @@ export interface SyncStatus {
   bridge: { name: string; account: string | null; syncedAt: string | null; error: string | null } | null;
 }
 
-export class SyncSetupError extends Error {}
+export class SyncSetupError extends Error {
+  /** What the household's server answered with, when it was the one to say no. */
+  status?: number;
+}
 
 /** The household's server needs a name for someone new before it lets this device in. */
 export class NeedsNameError extends SyncSetupError {}
 
 /** The household's server turned this device's sign-in down (it signed out there, or was removed). */
 export class ServerAuthError extends Error {}
+
+/** Someone in the household took this device's person out of it. */
+class TakenOut extends Error {}
 
 /** An address someone typed, as Amble keeps it: no trailing slash, and https unless they said http on a local network. */
 export function serverAddress(input: string): string {
@@ -138,13 +152,34 @@ export function serverAddress(input: string): string {
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
-/** What a device does once it knows whose Google account it's syncing with (see server/local.ts). */
-export type Adopt = (account: { email: string; name: string | null }, localGroups: Set<string>, remote: SyncState | null) => void;
+/**
+ * What a device does once it knows whose Google account it's syncing with (see server/local.ts).
+ * Asked before what's there comes in; the answer is run after, with what came.
+ */
+export type Adopt = () => (account: { email: string; name: string | null }, remote: SyncState | null) => void;
 
 /** What tells one place to sync with from another: the server's address, or the Drive file. */
 const placeOf = (target: SyncTarget) => target.url ?? target.fileId;
 
 const KEY = 'sync';
+
+/** The settings of a copy that syncs with nothing. */
+const STOPPED = {
+  target: null,
+  account: null,
+  md5: null,
+  sites: {},
+  again: null,
+  unsent: false,
+  syncedAt: null,
+  error: null,
+  serverToken: null,
+  serverAi: null,
+  householdServer: null,
+  householdJoin: null,
+  bridge: null,
+  left: null,
+} satisfies Partial<Settings>;
 
 /** Whether this copy keeps in step with the household's other copies, so they get its changes. */
 export function syncsThroughDrive(db: Db) {
@@ -157,6 +192,7 @@ export function createSyncService({
   schema,
   fetchImpl = fetch,
   adopt,
+  person,
   hub = false,
   serverUrl,
   files,
@@ -165,6 +201,8 @@ export function createSyncService({
   schema: string;
   fetchImpl?: typeof fetch;
   adopt?: Adopt;
+  /** Whose device this is: their id, while they have a row here. */
+  person?: () => string | null;
   /** This device's own file store, whose files go to the household's server when it syncs with one. */
   files?: FileStore;
   /** This copy is a server that devices sync with directly, so it records changes whether or not it also syncs through Drive. */
@@ -183,7 +221,10 @@ export function createSyncService({
   clock.see(latestReading(db));
   // Set up again on every start, so the triggers follow any columns a migration added.
   const recording = () => hub || settings?.target != null || settings?.left != null;
-  if (recording()) startCapture(db);
+  if (recording()) {
+    startCapture(db);
+    if (hub) pullBack(db, clock);
+  }
 
   /** Records changes from here on, for syncing with `place`. What was recorded for another place it was stopped from means nothing there. */
   const record = (place: string | null) => {
@@ -195,6 +236,51 @@ export function createSyncService({
     settings = { site, target: null, account: null, md5: null, sites: {}, syncedAt: null, error: null, ...settings, ...patch };
     write(settings);
   };
+
+  /** When a copy with changes dated too far ahead is worth taking in again, for `again`. */
+  const due = (at: number | null | undefined) => at != null && Date.now() >= at;
+
+  /**
+   * If this device's date was days ahead and is right again, its changes get times others will take,
+   * and go out again. After taking in what's there, since others' changes tell which date is right.
+   */
+  function rightTimes() {
+    if (pullBack(db, clock)) save({ unsent: true, ...(settings?.bridge && { bridge: { ...settings.bridge, sites: {} } }) });
+  }
+
+  /**
+   * What to go by when this device was away from a copy longer than removals are kept (`gone` in
+   * mergeState): how far it had seen of it. Undefined for one it kept up with, or still has to send everything to.
+   */
+  const longGone = () =>
+    settings?.syncedAt && !settings.unsent && Date.now() - settings.syncedAt > (TOMBSTONE_RETENTION_DAYS - 1) * DAY_MS ? settings.sites : undefined;
+
+  /**
+   * Takes in the state of the copy this device syncs with. Throws TakenOut, leaving things here as
+   * they are, if the household there took this device's person out.
+   */
+  function takeIn(remote: SyncState, gone?: Record<string, string>) {
+    const me = person?.();
+    const account = settings?.account;
+    if (me && takenOut(remote, me, account?.email, gone != null)) throw new TakenOut();
+    const result = mergeState(db, clock, remote, schema, { gone });
+    // Their row went into another of theirs (the same email added twice), which this device is now.
+    if (me && !person!() && account) adopt?.()(account, null);
+    return result;
+  }
+
+  /** Whether a household removed someone for good: not folded into another row, or added again since. */
+  function takenOut(remote: SyncState, id: string, email?: string, longAgo = false) {
+    const t = remote.tables.members;
+    const pk = JSON.stringify([id]);
+    if (!t || t.rows.some(([p]) => p === pk) || remote.aliases?.some(([tbl, from]) => tbl === 'members' && from === pk)) return false;
+    const emailAt = t.cols.indexOf('email');
+    if (email && t.rows.some(([, values]) => values[emailAt] === email)) return false;
+    const removed = t.dead.find(([p]) => p === pk)?.[1];
+    if (removed == null) return longAgo;
+    const added = db.$client.prepare(`SELECT hlc FROM sync_cells WHERE tbl = 'members' AND pk = ? AND col = 'id'`).get(pk) as { hlc: string | null } | undefined;
+    return removed > (added?.hlc ?? '');
+  }
 
   let running: Promise<unknown> = Promise.resolve();
   /** One round at a time; a second caller waits for the first. */
@@ -224,7 +310,7 @@ export function createSyncService({
     if (res.status === 401) throw new ServerAuthError('Signed out.');
     if (!res.ok && res.status !== 304) {
       const body = (await res.json().catch(() => null)) as { error?: string } | null;
-      throw new SyncSetupError(body?.error ?? `Your server answered ${res.status}.`);
+      throw Object.assign(new SyncSetupError(body?.error ?? `Your server answered ${res.status}.`), { status: res.status });
     }
     // Every answer says which AI model the server has, if any.
     const model = res.headers.get('amble-ai');
@@ -245,44 +331,71 @@ export function createSyncService({
     const state = exportState(db, clock, schema);
     const res = await serverCall(url, token, '/sync/state', { method: 'PUT', headers: { 'content-type': 'application/gzip' }, body: (await pack(state)) as BodyInit });
     const back = await unpack<SyncState>(new Uint8Array(await res.arrayBuffer()));
-    const merged = mergeState(db, clock, back, schema).changed;
-    save({ md5: res.headers.get('etag'), sites: back.sites });
-    return merged;
+    const { changed, ahead } = takeIn(back);
+    save({ md5: res.headers.get('etag'), sites: back.sites, again: ahead, unsent: false });
+    return changed;
   }
 
-  /** What the server has, if it changed since the last round: merged in here. */
-  async function takeFromServer(url: string, token: string) {
-    const known = settings?.md5;
+  /** What the server has, or null if that's still the version this copy has. */
+  async function serverState(url: string, token: string, known?: string | null) {
     const res = await serverCall(url, token, '/sync/state', { headers: known ? { 'if-none-match': known } : {} });
-    if (res.status === 304) return { merged: 0, remote: null };
-    const remote = await unpack<SyncState>(new Uint8Array(await res.arrayBuffer()));
-    const merged = mergeState(db, clock, remote, schema).changed;
-    save({ md5: res.headers.get('etag'), sites: remote.sites });
-    return { merged, remote };
+    if (res.status === 304) return null;
+    return { remote: await unpack<SyncState>(new Uint8Array(await res.arrayBuffer())), etag: res.headers.get('etag') };
   }
 
-  /** Joins the household's server once it let this device in: what it has comes in first, then this copy's own. */
-  async function joinServer(url: string, body: Joined) {
+  /**
+   * Joins the household's server once it let this device in: what it has comes in first, then this
+   * copy's own. That and noting where it came from (`from`, for one coming from Drive) are one step
+   * once the server's answer is here, so losing the connection leaves it either where it was or
+   * moved, with the others still looked after.
+   */
+  async function joinServer(url: string, body: Joined, from: Pick<Bridge, 'target' | 'account' | 'md5' | 'sites'> | null = null) {
     const account = { email: body.member.email.toLowerCase(), name: body.member.name };
-    const localGroups = new Set(db.select({ id: groups.id }).from(groups).all().map((g) => g.id));
+    const { remote, etag } = (await serverState(url, body.token))!;
+    // Signing in again where it already was, it carries on from where it left off.
+    const back = settings?.target?.url === url;
     record(url);
-    save({ md5: null, sites: {} });
-    const { remote } = await takeFromServer(url, body.token);
-    adopt?.(account, localGroups, remote);
+    const finish = adopt?.();
+    const { ahead } = mergeState(db, clock, remote, schema, { gone: back ? longGone() : undefined });
+    finish?.(account, remote);
     const target: SyncTarget = { kind: 'server', fileId: '', name: body.name || new URL(url).host, owner: null, url };
-    save({ target, account, serverToken: body.token, error: null, householdServer: null, householdJoin: null, left: null });
-    await serverRound(target, true);
+    sentFiles.clear();
+    save({
+      target,
+      account,
+      serverToken: body.token,
+      error: null,
+      householdServer: null,
+      householdJoin: null,
+      left: null,
+      md5: etag,
+      sites: remote.sites,
+      again: ahead,
+      unsent: true,
+      ...(!back && { syncedAt: null }),
+      ...(from && { bridge: { ...from, until: Date.now() + BRIDGE_MS, syncedAt: null, error: null } }),
+    });
+    await firstRound(() => serverRound(target));
   }
 
-  /** `send` sends this copy's state whatever it knows of its changes: what was here before it recorded any has no time to go by. */
-  async function serverRound(target: SyncTarget, send = false) {
+  /** The round right after joining somewhere. It's joined by now, so trouble here is for the next round to get past, like any other. */
+  const firstRound = (round: () => Promise<unknown>) => round().catch((err: unknown) => void failed(err));
+
+  async function serverRound(target: SyncTarget) {
     const token = settings?.serverToken;
     if (!target.url || !token) throw new ServerAuthError('No sign-in.');
-    let { merged } = await takeFromServer(target.url, token);
+    let merged = 0;
+    const news = await serverState(target.url, token, due(settings?.again) ? null : settings?.md5);
+    if (news) {
+      const { changed, ahead } = takeIn(news.remote, longGone());
+      merged = changed;
+      save({ md5: news.etag, sites: news.remote.sites, again: ahead });
+    }
+    rightTimes();
     let uploaded = false;
     // Carrying changes from a Drive file too, it sends what it took in from there as well as its own.
     const missing = settings?.bridge ? missingAny : missingMine;
-    if (missing(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} }) || send) {
+    if (settings?.unsent || missing(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} })) {
       merged += await sendToServer(target.url, token);
       uploaded = true;
     }
@@ -303,39 +416,75 @@ export function createSyncService({
     return used;
   }
 
+  // Files here (by SHA-256) the server has, or won't take, so they aren't asked about every round.
+  // Forgotten each time Amble opens and once a day, so a server set up again gets them.
+  const sentFiles = new Set<string>();
+  let filesAskedAt = 0;
+
   /** Sends the server the files kept on this device that it doesn't have yet. */
   async function sendFiles(url: string, token: string) {
     if (!files) return;
-    const used = filesInUse();
-    const known = settings?.filesSent ?? [];
-    const sent = new Set(known.filter((sha) => used.has(sha)));
+    if (Date.now() - filesAskedAt > FILES_AGAIN_MS) sentFiles.clear();
     const have: string[] = [];
-    for (const sha of used) if (!sent.has(sha) && (await files.get(sha))) have.push(sha);
-    if (have.length) {
-      const res = await serverCall(url, token, '/sync/files/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ have }) });
-      const { need, stored } = (await res.json()) as { need: string[]; stored: string[] };
-      for (const sha of stored) sent.add(sha);
-      for (const sha of need) {
-        const file = await files.get(sha);
-        if (!file) continue;
+    for (const sha of filesInUse()) if (!sentFiles.has(sha) && (await files.get(sha))) have.push(sha);
+    if (!have.length) return;
+    const res = await serverCall(url, token, '/sync/files/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ have }) });
+    const { need, stored } = (await res.json()) as { need: string[]; stored: string[] };
+    if (!sentFiles.size) filesAskedAt = Date.now();
+    for (const sha of stored) sentFiles.add(sha);
+    for (const sha of need) {
+      const file = await files.get(sha);
+      if (!file) continue;
+      try {
         // Up to 25 MB, so a slow connection gets longer than the usual half a minute.
         await serverCall(url, token, `/sync/files/${sha}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: (await file.bytes()) as BodyInit }, 5 * 60_000);
-        sent.add(sha);
-        save({ filesSent: [...sent] });
+      } catch (err) {
+        // One the server turns down (too big for it, say) doesn't hold up the rest. Anything else is
+        // the connection or the server itself, and the next round's to try.
+        const status = err instanceof SyncSetupError ? (err.status ?? 0) : 0;
+        if (status < 400 || status >= 500) throw err;
+        console.warn("The server didn't take a file:", err);
       }
+      sentFiles.add(sha);
     }
-    if (sent.size !== known.length || have.length) save({ filesSent: [...sent] });
   }
 
   async function upload(drive: Drive, target: SyncTarget) {
     const state = exportState(db, clock, schema);
     const file = await drive.update(target.fileId, await pack(state));
-    save({ md5: file.md5Checksum ?? null, sites: state.sites });
+    save({ md5: file.md5Checksum ?? null, sites: state.sites, unsent: false });
   }
 
-  /** One round with the file: take in what changed there, then send what it lacks (`send` as for a server's round). */
-  async function round(drive: Drive, target: SyncTarget, send = false) {
-    const file = await drive.meta(target.fileId);
+  // Whether this device made sure, since Amble opened, that the hidden copy it's on is the only one.
+  let settled = false;
+
+  /**
+   * Two devices that start syncing at the same moment each make a hidden copy, seeing no other yet.
+   * They settle on the older one: a device takes in every copy there is, moves to that one and sends
+   * it all there. Returns the others, to be named as done with once it has.
+   */
+  async function settle(drive: Drive, account: NonNullable<Settings['account']>): Promise<DriveFile[]> {
+    const [keep, ...others] = (await drive.find(`name = '${PERSONAL_FILE}'`, true)).sort((a, b) => (a.createdTime ?? '').localeCompare(b.createdTime ?? '') || a.id.localeCompare(b.id));
+    if (!keep || (!others.length && keep.id === settings?.target?.fileId)) return [];
+    const finish = adopt?.();
+    for (const other of others) mergeState(db, clock, await fetchState(drive, other), schema);
+    const remote = await fetchState(drive, keep);
+    const { ahead } = mergeState(db, clock, remote, schema);
+    finish?.(account, remote);
+    save({ target: { ...settings!.target!, fileId: keep.id, name: keep.name }, md5: keep.md5Checksum ?? null, sites: remote.sites, again: ahead, unsent: true });
+    return others;
+  }
+
+  /** One round with the file: take in what changed there, then send what it lacks. */
+  async function round(drive: Drive, on: SyncTarget) {
+    let target = on;
+    let file = await drive.meta(target.fileId);
+    let others: DriveFile[] = [];
+    if (target.kind === 'personal' && settings?.account && (!settled || file.name === FOLDED_FILE)) {
+      others = await settle(drive, settings.account);
+      target = settings.target ?? target;
+      if (target.fileId !== file.id) file = await drive.meta(target.fileId);
+    }
     if (file.trashed) throw new SyncSetupError(`"${file.name}" is in the trash in Google Drive. Take it out, or stop syncing and start again.`);
     // Someone renamed the file in Drive: the Sync page says what it's called now.
     if (file.name && file.name !== target.name) save({ target: { ...target, name: file.name } });
@@ -350,18 +499,22 @@ export function createSyncService({
       }
     }
     let merged = 0;
-    let remoteSites = settings?.sites ?? {};
-    if (file.md5Checksum !== settings?.md5) {
+    if (file.md5Checksum !== settings?.md5 || due(settings?.again)) {
       const remote = await fetchState(drive, file);
-      merged = mergeState(db, clock, remote, schema).changed;
-      remoteSites = remote.sites;
-      save({ md5: file.md5Checksum ?? null, sites: remote.sites });
+      const { changed, ahead } = takeIn(remote, longGone());
+      merged = changed;
+      save({ md5: file.md5Checksum ?? null, sites: remote.sites, again: ahead });
     }
+    rightTimes();
     let uploaded = false;
-    if (missingMine(db, clock, { v: 1, schema, sites: remoteSites, tables: {} }) || send) {
+    // Anyone's changes, not just its own: when a device writes over the file without some, whoever
+    // has them puts them back, since the device that made them may not open Amble again for weeks.
+    if (settings?.unsent || missingAny(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} })) {
       await upload(drive, target);
       uploaded = true;
     }
+    for (const other of others) await drive.rename(other.id, FOLDED_FILE);
+    settled = true;
     save({ syncedAt: Date.now(), error: null });
     return { merged, uploaded };
   }
@@ -372,26 +525,28 @@ export function createSyncService({
    * The file says where the household went, and carries the invite for the others to follow.
    */
   async function bridgeRound(drive: Drive, url: string) {
-    const b = settings?.bridge;
+    let b = settings?.bridge;
     if (!b) return 0;
     if (b.until < Date.now()) {
       save({ bridge: null });
       return 0;
     }
+    if (b.code === undefined) save({ bridge: (b = { ...b, code: await householdCode(url) }) });
     const file = await drive.meta(b.target.fileId);
     if (file.trashed) {
       save({ bridge: null });
       return 0;
     }
-    const wanted = { [SERVER_PROPERTY]: url, [JOIN_PROPERTY]: b.code };
-    if (file.properties?.[SERVER_PROPERTY] !== url || (file.properties?.[JOIN_PROPERTY] ?? null) !== b.code) {
+    const code = b.code ?? null;
+    const wanted = { [SERVER_PROPERTY]: url, [JOIN_PROPERTY]: code };
+    if (file.properties?.[SERVER_PROPERTY] !== url || (file.properties?.[JOIN_PROPERTY] ?? null) !== code) {
       await drive.setProperties(b.target.fileId, wanted).catch((err: unknown) => console.warn("Couldn't note the server on the household file:", err));
     }
     let merged = 0;
-    let { md5, sites } = b;
-    if (file.md5Checksum !== b.md5) {
+    let { md5, sites, again } = b;
+    if (file.md5Checksum !== b.md5 || due(again)) {
       const remote = await fetchState(drive, file);
-      merged = mergeState(db, clock, remote, schema).changed;
+      ({ changed: merged, ahead: again } = takeIn(remote));
       md5 = file.md5Checksum ?? null;
       sites = remote.sites;
     }
@@ -401,8 +556,18 @@ export function createSyncService({
       md5 = (await drive.update(b.target.fileId, await pack(state))).md5Checksum ?? null;
       sites = state.sites;
     }
-    save({ bridge: { ...b, md5, sites, syncedAt: Date.now(), error: null } });
+    save({ bridge: { ...b, md5, sites, again, syncedAt: Date.now(), error: null } });
     return merged;
+  }
+
+  /** An invite for the rest of the household, or null if this person can't make one, and they each need a code. Undefined when the server couldn't be asked. */
+  async function householdCode(url: string): Promise<string | null | undefined> {
+    try {
+      const res = await serverCall(url, settings?.serverToken ?? '', '/sync/server/codes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ for: 'household' }) });
+      return ((await res.json()) as { code: string }).code;
+    } catch (err) {
+      return err instanceof SyncSetupError && err.status === 403 ? null : undefined;
+    }
   }
 
   const failed = (err: unknown) => {
@@ -437,7 +602,7 @@ export function createSyncService({
         account: settings?.account ?? null,
         syncedAt: settings?.syncedAt ? new Date(settings.syncedAt).toISOString() : null,
         error: settings?.error ?? null,
-        waiting: on && missingMine(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} }),
+        waiting: on && (settings?.unsent || missingMine(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} })),
         householdServer: settings?.target?.kind === 'household' ? (settings.householdServer ?? null) : null,
         householdJoin: settings?.target?.kind === 'household' ? (settings.householdJoin ?? null) : null,
         bridge:
@@ -477,14 +642,13 @@ export function createSyncService({
           if (file.capabilities?.canEdit === false) throw new SyncSetupError('That household file is shared with you to view only. Ask whoever shared it to let you edit.');
         } else kind = 'household';
 
-        const localGroups = new Set(db.select({ id: groups.id }).from(groups).all().map((g) => g.id));
+        const remote = file ? await fetchState(drive, file) : null;
+        const me = person?.();
+        if (remote && me && takenOut(remote, me, account.email)) throw new SyncSetupError('Someone took you out of this household. Ask them to add you again, then join it.');
         record(file?.id ?? null);
-        let remote: SyncState | null = null;
-        if (file) {
-          remote = await fetchState(drive, file);
-          mergeState(db, clock, remote, schema);
-        }
-        adopt?.(account, localGroups, remote);
+        const finish = adopt?.();
+        const ahead = remote && mergeState(db, clock, remote, schema).ahead;
+        finish?.(account, remote);
 
         if (!file) {
           const state = exportState(db, clock, schema);
@@ -505,8 +669,9 @@ export function createSyncService({
           save({ md5: file.md5Checksum ?? null, sites: remote?.sites ?? {} });
         }
         const target: SyncTarget = { kind, fileId: file.id, name: file.name, owner: file.owners?.[0]?.emailAddress?.toLowerCase() ?? null };
-        save({ target, account, error: null, left: null });
-        await round(drive, target, remote != null);
+        save({ target, account, again: ahead, unsent: remote != null, error: null, left: null });
+        settled = false;
+        await firstRound(() => round(drive, target));
         return service.status();
       }).catch((err) => {
         if (err instanceof SyncSetupError) throw err;
@@ -566,14 +731,8 @@ export function createSyncService({
         if (!res.ok || !body?.token || !body.member) throw new SyncSetupError(body?.error ?? "Your server didn't let this device in. Try again.");
         // Where this device synced before, to keep in step for the others a while.
         const from = settings?.target && settings.target.kind !== 'server' ? { target: settings.target, account: settings.account, md5: settings.md5, sites: settings.sites } : null;
-        await joinServer(url, body);
-        if (from) {
-          // An invite for the rest of the household, if this person can make one; without it they each need a code.
-          const code = await serverCall(url, body.token, '/sync/server/codes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ for: 'household' }) })
-            .then(async (r) => ((await r.json()) as { code: string }).code)
-            .catch(() => null);
-          save({ bridge: { ...from, code, until: Date.now() + BRIDGE_MS, syncedAt: null, error: null } });
-        }
+        await joinServer(url, body, from);
+        if (from && settings?.bridge) save({ bridge: { ...settings.bridge, code: await householdCode(url) } });
         return service.status();
       }).catch((err) => {
         if (err instanceof SyncSetupError) throw err;
@@ -610,7 +769,9 @@ export function createSyncService({
                 if ((await bridgeRound(createDrive(token, fetchImpl), target.url)) > 0) result.merged += (await serverRound(target)).merged;
               } catch (err) {
                 const b = settings?.bridge;
-                if (b) save({ bridge: { ...b, error: err instanceof DriveAuthError ? 'Google needs you to sign in again.' : err instanceof Error ? err.message : String(err) } });
+                // Out of the household as Drive has it, they've nothing more to do with that file.
+                if (err instanceof TakenOut) save({ bridge: null });
+                else if (b) save({ bridge: { ...b, error: err instanceof DriveAuthError ? 'Google needs you to sign in again.' : err instanceof Error ? err.message : String(err) } });
               }
             }
             return { ...result, error: null };
@@ -618,7 +779,12 @@ export function createSyncService({
           if (!token) throw new DriveAuthError(401, 'No token.');
           return { ...(await round(createDrive(token, fetchImpl), target)), error: null };
         } catch (err) {
-          return { merged: 0, uploaded: false, error: failed(err) };
+          if (!(err instanceof TakenOut)) return { merged: 0, uploaded: false, error: failed(err) };
+          // As with a server that signed this device out, what's here stays, and is on its own from now on.
+          const error = `Someone took you out of “${target.name}”, so this device stopped syncing with it. What was here still is.`;
+          save({ ...STOPPED, error });
+          stopCapture(db);
+          return { merged: 0, uploaded: false, error };
         }
       });
     },
@@ -655,10 +821,14 @@ export function createSyncService({
       return { fileId: target.fileId, email: settings?.account?.email ?? null };
     },
 
-    /** Household files this Google account made or picked, for choosing one to join. */
-    async households(token: string) {
+    /** What this Google account has from Amble: household files it made or picked, and whether it has a hidden copy of its own. */
+    async found(token: string) {
       const drive = createDrive(token, fetchImpl);
-      return drive.find(`appProperties has { key='${HOUSEHOLD_PROPERTY.key}' and value='${HOUSEHOLD_PROPERTY.value}' }`);
+      const [households, personal] = await Promise.all([
+        drive.find(`appProperties has { key='${HOUSEHOLD_PROPERTY.key}' and value='${HOUSEHOLD_PROPERTY.value}' }`),
+        drive.find(`name = '${PERSONAL_FILE}'`, true),
+      ]);
+      return { households, personal: personal.length > 0 };
     },
 
     /** Who the household file is shared with. */
@@ -688,6 +858,15 @@ export function createSyncService({
       service.stamp();
     },
 
+    /** Takes the household file away from someone who's out of the household, so their devices can't go on using it. */
+    async unshare(token: string, email: string) {
+      const target = settings?.target;
+      if (target?.kind !== 'household') return;
+      const drive = createDrive(token, fetchImpl);
+      const theirs = (await drive.permissions(target.fileId)).find((p) => p.role !== 'owner' && p.emailAddress?.toLowerCase() === email.toLowerCase());
+      if (theirs) await drive.unshare(target.fileId, theirs.id);
+    },
+
     /**
      * Stops syncing this copy. The Drive file, or the server's copy, stays for other devices and for
      * coming back. Changes here go on being recorded, so coming back brings them along.
@@ -699,7 +878,7 @@ export function createSyncService({
         if (target?.kind === 'server' && target.url && settings?.serverToken) {
           await fetchImpl(`${target.url}/sync/token`, { method: 'DELETE', headers: { authorization: `Bearer ${settings.serverToken}` }, signal: AbortSignal.timeout(10_000) }).catch(() => {});
         }
-        save({ left: target ? placeOf(target) : (settings?.left ?? null), target: null, account: null, md5: null, sites: {}, syncedAt: null, error: null, serverToken: null, serverAi: null, filesSent: [], householdServer: null, householdJoin: null, bridge: null });
+        save({ ...STOPPED, left: target ? placeOf(target) : (settings?.left ?? null) });
       });
     },
   };
@@ -768,11 +947,13 @@ export function adoptMember(db: Db, from: string, to: string) {
 }
 
 /**
- * When a device joins, groups it made on its own that the household already has by name (the
- * starter groups both began with) fold into the household's, with everything in them.
+ * When a device joins, groups it made on its own that the household (`remote`) already has by name
+ * (the starter groups both began with) fold into the household's, with everything in them.
  */
-export function foldDuplicateGroups(db: Db, localOnly: Set<string>) {
+export function foldDuplicateGroups(db: Db, remote: SyncState) {
   const all = db.select().from(groups).all();
+  const shared = new Set(remote.tables.groups?.rows.map(([pk]) => (JSON.parse(pk) as string[])[0]));
+  const localOnly = new Set(all.map((g) => g.id).filter((id) => !shared.has(id)));
   const key = (g: (typeof all)[number]) => `${g.kind}|${g.name.trim().toLowerCase()}|${g.privateTo ?? ''}`;
   const theirs = new Map(all.filter((g) => !localOnly.has(g.id) && !g.archivedAt).map((g) => [key(g), g.id]));
   db.transaction(() => {

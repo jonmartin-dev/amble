@@ -9,6 +9,7 @@ interface FakeFile {
   appData: boolean;
   bytes: Uint8Array;
   md5: string;
+  created: number;
   modified: number;
   appProperties: Record<string, string>;
   properties: Record<string, string>;
@@ -35,11 +36,13 @@ export function createFakeDrive() {
       id: f.id,
       name: f.name,
       md5Checksum: f.md5,
+      createdTime: new Date(f.created).toISOString(),
       modifiedTime: new Date(f.modified).toISOString(),
       size: String(f.bytes.length),
       trashed: false,
       appProperties: f.appProperties,
       properties: f.properties,
+      ownedByMe: f.owner === email,
       owners: [{ emailAddress: f.owner, displayName: users.get(f.owner)?.name ?? f.owner }],
       capabilities: { canEdit: f.writers.has(email), canShare: f.owner === email },
     };
@@ -97,6 +100,7 @@ export function createFakeDrive() {
         appData,
         bytes,
         md5: '',
+        created: Date.now(),
         modified: 0,
         appProperties: meta.appProperties ?? {},
         properties: {},
@@ -136,7 +140,8 @@ export function createFakeDrive() {
       if (url.pathname.startsWith('/upload/')) await save(f, body);
       else {
         // Like Drive, a property set to null goes away.
-        const set = (JSON.parse(new TextDecoder().decode(body)) as { properties?: Record<string, string | null> }).properties ?? {};
+        const { name, properties: set = {} } = JSON.parse(new TextDecoder().decode(body)) as { name?: string; properties?: Record<string, string | null> };
+        if (name != null) f.name = name;
         for (const [k, v] of Object.entries(set)) {
           if (v == null) delete f.properties[k];
           else f.properties[k] = v;
@@ -161,6 +166,9 @@ export function createFakeDrive() {
       files.get(fileId)?.opened.add(email);
     },
     files: () => [...files.values()].map((f) => ({ id: f.id, name: f.name, owner: f.owner, appData: f.appData, size: f.bytes.length, properties: { ...f.properties } })),
+    /** A file's contents, and writing them as another device would. */
+    bytes: (fileId: string) => files.get(fileId)!.bytes,
+    write: (fileId: string, bytes: Uint8Array) => save(files.get(fileId)!, bytes),
     /** Someone renaming the file in Drive. */
     rename(fileId: string, name: string) {
       const f = files.get(fileId);

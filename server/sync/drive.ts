@@ -26,6 +26,7 @@ export interface DriveFile {
   id: string;
   name: string;
   md5Checksum?: string;
+  createdTime?: string;
   modifiedTime?: string;
   size?: string;
   trashed?: boolean;
@@ -33,6 +34,7 @@ export interface DriveFile {
   /** Shown to every app that can open the file, unlike appProperties. */
   properties?: Record<string, string>;
   owners?: { emailAddress?: string; displayName?: string }[];
+  ownedByMe?: boolean;
   capabilities?: { canEdit?: boolean; canShare?: boolean };
 }
 
@@ -44,7 +46,7 @@ export interface DrivePermission {
   displayName?: string;
 }
 
-const FILE_FIELDS = 'id,name,md5Checksum,modifiedTime,size,trashed,appProperties,properties,owners(emailAddress,displayName),capabilities(canEdit,canShare)';
+const FILE_FIELDS = 'id,name,md5Checksum,createdTime,modifiedTime,size,trashed,appProperties,properties,ownedByMe,owners(emailAddress,displayName),capabilities(canEdit,canShare)';
 
 export function createDrive(token: string, fetchImpl: typeof fetch = fetch) {
   async function call(url: string, init: RequestInit = {}) {
@@ -111,6 +113,13 @@ export function createDrive(token: string, fetchImpl: typeof fetch = fetch) {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ properties }),
+      }),
+
+    rename: (id: string, name: string) =>
+      json<DriveFile>(`${API}/files/${encodeURIComponent(id)}?fields=${FILE_FIELDS}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name }),
       }),
 
     /** Lets someone else's Google account edit a file. Google emails them a link to it. */

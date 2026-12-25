@@ -13,7 +13,7 @@ import { aiUsage, groups, members, reminders } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import { createTasks, listTasks } from '../domain/tasks.ts';
 import { memoryFiles } from '../lib/memory-files.ts';
-import { createLocalApp, deviceAdopt, deviceConfig } from '../local.ts';
+import { createLocalApp, deviceAdopt, deviceConfig, deviceMember } from '../local.ts';
 import { createLocalPush } from '../notify/local-push.ts';
 import { APP_RETURN } from './hub.ts';
 import { pack, unpack } from './drive.ts';
@@ -50,7 +50,7 @@ function phone(home: Server) {
   const db = openDatabase(':memory:');
   const cfg = deviceConfig('https://localhost', '', 'America/Chicago');
   const files = memoryFiles();
-  const sync = createSyncService({ db, schema: SCHEMA, fetchImpl: home.fetchImpl, adopt: deviceAdopt(db, cfg), files });
+  const sync = createSyncService({ db, schema: SCHEMA, fetchImpl: home.fetchImpl, adopt: deviceAdopt(db, cfg), person: () => deviceMember(db)?.id ?? null, files });
   // No model of its own: it uses the server's, once it syncs with one.
   const ai = createAi(cfg, db, home.fetchImpl, { seal: (k) => k, open: (k) => k }, () => sync.remoteAi());
   const app = createLocalApp({
@@ -479,7 +479,7 @@ describe('syncing with the household’s own server', () => {
     expect(home.db.$client.prepare(`SELECT key FROM server_settings WHERE key = 'ai'`).get()).toBeUndefined();
     expect(home.db.$client.prepare(`SELECT key FROM household_settings WHERE key = 'ai'`).get()).toBeUndefined();
 
-    // Far-future HLC is rejected.
+    // A change dated far ahead, which nothing later could change back, doesn't come in.
     const farFuture = `${(Date.now() + 7 * 24 * 60 * 60 * 1000).toString(36).padStart(9, '0')}.0001.attack01`;
     const [group] = home.db.select().from(groups).all();
     const futurePayload = await pack({ v: 1, schema: SCHEMA, sites: { attack01: farFuture }, tables: { groups: { cols: ['name'], rows: [[JSON.stringify([group!.id]), ['Mine for good'], [farFuture]]], dead: [] } } });

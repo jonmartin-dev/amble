@@ -11,7 +11,7 @@ import { asBetterSqlite, openWasmCopy, WasmClient, wasmBytes } from '../../../se
 import type { CopyEngine } from '../../../server/domain/copies.ts';
 import { sweepFiles } from '../../../server/domain/files.ts';
 import { every, startJobs } from '../../../server/jobs.ts';
-import { createLocalApp, deviceAdopt, deviceConfig } from '../../../server/local.ts';
+import { createLocalApp, deviceAdopt, deviceConfig, deviceMember } from '../../../server/local.ts';
 import { createLocalPush } from '../../../server/notify/local-push.ts';
 import { createReminderSender } from '../../../server/notify/reminders.ts';
 import type { PushMessage } from '../../../server/notify/devices.ts';
@@ -104,7 +104,7 @@ async function start() {
   const files = await createOpfsFiles();
   // The newest migration this build has: another device's copy from a newer one can't be merged.
   const schema = journal.entries.at(-1)!.tag;
-  sync = createSyncService({ db, schema, adopt: deviceAdopt(db, config), files });
+  sync = createSyncService({ db, schema, adopt: deviceAdopt(db, config), person: () => deviceMember(db)?.id ?? null, files });
   // With the household's server, a file added on another device comes from there the first time it's opened.
   const app = createLocalApp({
     db,
