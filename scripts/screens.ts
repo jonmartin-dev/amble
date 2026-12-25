@@ -109,11 +109,11 @@ for (const v of variants) {
   });
   const smart = await page.getByLabel('What to add').count();
   await page.getByLabel(smart ? 'What to add' : 'Task', { exact: true }).fill('pick up a birthday gift for Sam on saturday, and 2 lbs chicken thighs');
-  await page.getByRole('button', { name: 'Group', exact: true }).click();
+  await page.getByRole('button', { name: 'Group or list' }).click();
   await page.waitForTimeout(500);
   await shoot('add-keyboard', false);
   if (smart) {
-    await page.getByRole('button', { name: 'Group', exact: true }).click();
+    await page.getByRole('button', { name: 'Group or list' }).click();
     await page.keyboard.press('Enter');
     await page.evaluate(() => {
       Object.defineProperty(window.visualViewport!, 'height', { get: () => window.innerHeight, configurable: true });

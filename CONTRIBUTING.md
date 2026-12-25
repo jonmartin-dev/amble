@@ -73,6 +73,7 @@ pnpm test:wasm
 All three must pass. `test:wasm` runs the same tests on the WebAssembly SQLite the app uses on a device. For changes people can see, also run the built app on a fresh demo household (see [Getting started](#getting-started)) and use these. Each starts a fresh browser that joins the household through the server, as a new device would; `AMBLE_URL` points them at another address.
 
 - `node scripts/smoke.ts sam@example.com` clicks through the core loop at phone size and fails on any broken step or console error. It changes the demo data, and some steps expect a fresh demo.
+- `node scripts/everyday.ts sam@example.com` does the same for what goes wrong on an ordinary day: setup left half done, text left half typed, a list pasted in, a slip undone, a second tab, a narrow screen, and a server that stops answering.
 - `node scripts/screens.ts` captures every screen at phone size in several themes into `design/screens/` (not committed), for looking over a change in light and dark. Set `AMBLE_VIEWPORT=820x1180` to capture at tablet size.
 - `node scripts/readme-shots.ts` retakes the screenshots in the README, if the screens they show changed.
 
