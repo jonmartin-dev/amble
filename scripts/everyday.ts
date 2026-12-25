@@ -49,6 +49,8 @@ const same = (got: unknown, want: unknown, what: string) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
 };
 const titles = async (p: Page) => ((await (await local(p).get('/tasks?limit=1000')).json()) as { tasks: { title: string }[] }).tasks.map((t) => t.title).sort();
+/** Amble back on screen, which reads everything again. */
+const comeBack = (p: Page) => p.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
 /** Pastes into the one-line box that has the cursor, which the app takes apart itself. */
 const paste = (p: Page, text: string) =>
   p.evaluate((t) => {
@@ -79,7 +81,7 @@ await check('setup goes back a step at a time, and keeps its questions while the
   await button(p, 'Start').click();
   await until(p, 'Hi, Robin.');
   // Coming back to the app reads the session again, and by now there's someone in it.
-  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await comeBack(p);
   await p.waitForTimeout(1500);
   await until(p, 'Hi, Robin.');
   await button(p, 'Next').click();
@@ -171,9 +173,11 @@ await check('a list starts from the + card, which keeps what was typed for it', 
 });
 
 await check('a tick made on the way out of a list is kept, and can be undone', async (p) => {
-  await p.getByPlaceholder('Add an item').focus();
+  await p.getByPlaceholder('Add an item').fill('beach b');
   await paste(p, '- towels\n- umbrella\n3. snacks');
   await until(p, 'Added 3 items');
+  same(await p.getByPlaceholder('Add an item').inputValue(), 'beach b', 'what was half typed');
+  await p.getByPlaceholder('Add an item').fill('');
   await row(p, 'towels').click();
   await p.goBack();
   await p.waitForTimeout(700);
@@ -217,18 +221,49 @@ await check('a task keeps half-typed steps, turns down a bad link, and never los
 await check("notes being typed stay put when the task changes somewhere else", async (p) => {
   const notes = p.getByLabel('Notes', { exact: true });
   await notes.fill('half a thought');
-  await local(p).patch(`/tasks/${p.url().split('/task/')[1]}`, { data: { notes: 'from the other phone', mustDo: true } });
-  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await p.waitForTimeout(1200);
+  await local(p).patch(`/tasks/${p.url().split('/task/')[1]}`, { data: { notes: 'from the other phone', timeOfDay: 'evening' } });
+  await comeBack(p);
+  await p.getByRole('button', { name: 'Evening', pressed: true }).waitFor();
   same(await notes.inputValue(), 'half a thought', 'notes');
 });
 
-await check('a deadline can be typed, year and all', async (p) => {
-  const due = p.locator('label', { hasText: 'No deadline' }).locator('input');
-  await due.focus();
+await check('a deadline can be typed, year and all, and typed over', async (p) => {
   const year = new Date().getFullYear() + 1;
+  await p.locator('label', { hasText: 'No deadline' }).locator('input').focus();
   await p.keyboard.type(`1205${year}`);
   await until(p, `Dec 5, ${year}`);
+  const due = p.locator('label', { hasText: `Dec 5, ${year}` }).locator('input');
+  await p.getByLabel('Title').focus();
+  await due.focus();
+  // The first 1 is January all by itself.
+  await p.keyboard.type(`1125${year}`, { delay: 60 });
+  await until(p, `Nov 25, ${year}`);
+});
+
+await check('a task changed somewhere else shows it, and leaving puts nothing old back', async (p) => {
+  const id = p.url().split('/task/')[1];
+  await local(p).patch(`/tasks/${id}`, { data: { title: 'mow both lawns', notes: 'the back one too' } });
+  await comeBack(p);
+  await p.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]')?.value === 'mow both lawns');
+  same(await p.getByLabel('Notes', { exact: true }).inputValue(), 'the back one too', 'notes');
+  await p.goBack();
+  await p.waitForTimeout(800);
+  const { task } = (await (await local(p).get(`/tasks/${id}`)).json()) as { task: { title: string; notes: string } };
+  same([task.title, task.notes], ['mow both lawns', 'the back one too'], 'the task');
+  await local(p).patch(`/tasks/${id}`, { data: { title: 'mow the lawn' } });
+});
+
+await check('skipping a repeating task can be taken back', async (p) => {
+  const { today } = (await (await local(p).get('/today')).json()) as { today: string };
+  const { task } = (await (await local(p).post('/tasks', { data: { title: 'sweep the porch steps', plannedDate: today, repeat: { mode: 'schedule', every: 1, unit: 'week' } } })).json()) as { task: { id: string } };
+  const day = async () => ((await (await local(p).get(`/tasks/${task.id}`)).json()) as { task: { plannedDate: string } }).task.plannedDate;
+  await p.goto(`${base}/task/${task.id}`);
+  await button(p, /Skip/).click();
+  await until(p, /^Skipped/);
+  if ((await day()) === today) throw new Error('it was not skipped');
+  await button(p, 'Undo').click();
+  await p.waitForTimeout(800);
+  same(await day(), today, 'its day after Undo');
 });
 
 await check("a repeating task pulled to today and finished isn't back tomorrow", async (p) => {
