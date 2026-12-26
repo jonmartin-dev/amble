@@ -6,6 +6,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { aiProviderFor, type Ai } from './ai/client.ts';
 import { registerApi } from './api.ts';
+import { deviceEmail, isDeviceEmail } from './auth/members.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db/index.ts';
 import { members, NEW_MEMBER, serverSettings, type Member } from './db/schema.ts';
@@ -16,11 +17,7 @@ import type { Env } from './env.ts';
 import type { Push } from './notify/devices.ts';
 import { queuedWrites } from './requests.ts';
 import { adoptMember, foldDuplicateGroups, NeedsNameError, serverAddress, ServerAuthError, SyncSetupError, type Adopt, type SyncService } from './sync/service.ts';
-
-/** Members made on a device have no email until they sign in with one; this stands in for it. */
-export const DEVICE_EMAIL_DOMAIN = 'device.invalid';
-export const isDeviceEmail = (email: string) => email.endsWith(`@${DEVICE_EMAIL_DOMAIN}`);
-export const deviceEmail = (memberId: string) => `${memberId}@${DEVICE_EMAIL_DOMAIN}`;
+import type { SyncState } from './sync/state.ts';
 
 interface DeviceSettings {
   memberId: string;

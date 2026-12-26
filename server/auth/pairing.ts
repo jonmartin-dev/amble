@@ -11,7 +11,7 @@ import { and, count, eq, isNull, lt } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { members, NEW_MEMBER, pairCodes, type Member } from '../db/schema.ts';
-import { deviceEmail, isDeviceEmail } from '../local.ts';
+import { deviceEmail, isDeviceEmail } from './members.ts';
 
 /** A code shown on a device lasts this long. */
 export const CODE_TTL_MS = 10 * 60 * 1000;

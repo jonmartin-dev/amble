@@ -7,6 +7,11 @@ const memberColors = ['green', 'blue', 'orange', 'violet', 'teal', 'rose'];
 
 export const DEV_FALLBACK_EMAIL = 'dev@amble.local';
 
+/** Members made on a device have no email until they sign in with one; this stands in for it. */
+const DEVICE_EMAIL_DOMAIN = 'device.invalid';
+export const isDeviceEmail = (email: string) => email.endsWith(`@${DEVICE_EMAIL_DOMAIN}`);
+export const deviceEmail = (memberId: string) => `${memberId}@${DEVICE_EMAIL_DOMAIN}`;
+
 /**
  * Who may sign in: the emails in the deployment's config (how the first admin gets in) plus every
  * member already in the household, including ones an admin added in Settings. Removing someone
