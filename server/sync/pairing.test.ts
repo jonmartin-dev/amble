@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { createAi } from '../ai/client.ts';
 import { createApp } from '../app.ts';
-import { upsertMember } from '../auth/members.ts';
+import { isDeviceEmail, upsertMember } from '../auth/members.ts';
 import { makeCode } from '../auth/pairing.ts';
 import { createOidc } from '../auth/oidc.ts';
 import { config, type Config } from '../config.ts';
@@ -303,8 +303,64 @@ describe('a household moving from Google Drive to its own server', () => {
     await alis.run();
     await sams.run();
     const noted = () => drive.files().find((f) => f.id === fileId)!.properties;
-    return { home, drive, samToken, sams, alis, noted };
+    /** Another phone or tablet on the household file, whoever's it is. */
+    const more = async (email: string, name: string, token = drive.user(email, name)) => {
+      const d = phone(home, drive, token);
+      if (!emails(sams.db).includes(email)) await sams.call('POST', '/sync/share', { token: samToken, email, name });
+      await sams.run();
+      drive.pick(email, fileId);
+      expect((await d.connect({ mode: 'join', fileId })).status).toBe(200);
+      await d.run();
+      await sams.run();
+      return d;
+    };
+    return { home, drive, samToken, sams, alis, noted, more };
   }
+  /** Everyone's address, or that they have none of their own. */
+  const emails = (db: Server['db']) => db.select({ email: members.email }).from(members).all().map((m) => (isDeviceEmail(m.email) ? 'none' : m.email)).sort();
+  const remove = async (d: ReturnType<typeof phone>, email: string) => {
+    const id = d.db.select().from(members).where(eq(members.email, email)).get()!.id;
+    expect((await d.call('DELETE', `/members/${id}`)).status).toBe(204);
+    expect((await d.run()).json.error).toBeNull();
+  };
+
+  it("keeps someone who's taken out meanwhile out of the server, and takes the Drive file from them", async () => {
+    const { home, drive, samToken, sams, noted, more } = await onDrive();
+    const kais = await more('kai@example.com', 'Kai Ito');
+    await sams.pair(adminCode(home));
+    await sams.run();
+    await kais.run();
+    const join = noted()[JOIN_PROPERTY]!;
+    await remove(sams, 'kai@example.com');
+    // Kai's phone still has the household's invite from the file.
+    expect((await kais.pair(join)).json.error).toBe('Someone took you out of this household. To come back, ask an admin there for a code.');
+    expect(emails(home.db)).toEqual(['ali@example.com', 'sam@example.com']);
+    expect((await sams.call('POST', '/sync/unshare', { token: samToken, email: 'kai@example.com' })).status).toBe(200);
+    expect((await kais.run()).json.error).toMatch(/isn't in this Google account any more/);
+    // With a code made for someone new, they're back once.
+    expect((await kais.pair((await sams.code('someone')).code)).json).toMatchObject({ on: true });
+    expect(home.db.select().from(members).all()).toHaveLength(3);
+  });
+
+  it("takes what an admin did on Drive from the admin's own device, though someone else's brought it first", async () => {
+    const { home, samToken, sams, alis, noted, more } = await onDrive();
+    await more('kai@example.com', 'Kai Ito');
+    await alis.run();
+    const tablet = await more('sam@example.com', 'Sam Lee', samToken);
+    await sams.pair(adminCode(home));
+    await sams.run();
+    await alis.run();
+    await alis.pair(noted()[JOIN_PROPERTY]!);
+    // On a tablet that hasn't moved, Sam takes Kai out and adds Jo. Ali's phone hears of it first.
+    await tablet.run();
+    await remove(tablet, 'kai@example.com');
+    await tablet.call('POST', '/sync/share', { token: samToken, email: 'jo@example.com', name: 'Jo Park' });
+    await tablet.run();
+    for (let i = 0; i < 2; i++) expect((await alis.run()).json.error).toBeNull();
+    expect(emails(home.db)).toEqual(['ali@example.com', 'kai@example.com', 'none', 'sam@example.com']);
+    for (let i = 0; i < 2; i++) for (const d of [sams, alis, tablet]) expect((await d.run()).json.error).toBeNull();
+    for (const db of [home.db, sams.db, alis.db, tablet.db]) expect(emails(db)).toEqual(['ali@example.com', 'jo@example.com', 'sam@example.com']);
+  });
 
   it('stays on Drive if the connection drops before the server answers, and moves with the same tap later', async () => {
     let off = true;

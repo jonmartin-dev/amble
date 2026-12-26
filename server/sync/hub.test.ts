@@ -194,11 +194,16 @@ describe('syncing with the household’s own server', () => {
     const roles = (db: typeof home.db) => Object.fromEntries(db.select({ email: members.email, role: members.role }).from(members).all().map((m) => [m.email, m.role]));
     // Someone new comes in without the address, which would let whoever has it sign in.
     const kept = { 'sam@example.com': 'admin', 'ali@example.com': 'member', 'm-new@device.invalid': 'member', 'max@example.com': 'admin' };
-    // The task made it; the roles didn't, and Ali's phone has the server's back.
+    // The task made it; the roles didn't, on the server or on anyone else's phone.
     expect(listTasks(home.db, home.sam, {}).map((t) => t.title)).toContain('Water the plants');
     expect(roles(home.db)).toEqual(kept);
+    const sams = phone(home);
+    await sams.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.sam.id)) });
     await alis.call('POST', '/sync/run', {});
-    expect(roles(alis.db)).toEqual(kept);
+    await sams.call('POST', '/sync/run', {});
+    for (const db of [home.db, sams.db]) expect(roles(db)).toEqual(kept);
+    // Having heard it once, the server isn't sent the same again every round.
+    expect((await alis.call('POST', '/sync/run', {})).json).toMatchObject({ uploaded: false });
   });
 
   it("keeps everyone in the household, and the address they sign in with, when someone else's phone takes them out", async () => {
@@ -224,9 +229,12 @@ describe('syncing with the household’s own server', () => {
     expect(everyone(home.db)).toEqual({ 'Sam Lee': 'sam@example.com', 'Ali Kim': 'ali@example.com', 'Kai Ito': 'kai@example.com', 'Jo Park': 'jo@example.com' });
     // Kai's phone is still signed in.
     expect((await home.app.request(`${HOME}/sync/state`, { headers: { authorization: `Bearer ${kais}` } })).status).toBe(200);
-    // Ali's phone gets Kai and Sam's address back.
+    // Nor does it get to anyone through another round of Ali's.
     await alis.call('POST', '/sync/run', {});
-    expect(everyone(alis.db)).toMatchObject({ 'Sam Lee': 'sam@example.com', 'Kai Ito': 'kai@example.com' });
+    const sams = phone(home);
+    await sams.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.sam.id)) });
+    expect(everyone(sams.db)).toEqual(everyone(home.db));
+    expect(everyone(home.db)).toMatchObject({ 'Sam Lee': 'sam@example.com', 'Kai Ito': 'kai@example.com' });
   });
 
   it("keeps someone's private group theirs, and its files, when someone else's phone opens it up", async () => {
@@ -268,9 +276,10 @@ describe('syncing with the household’s own server', () => {
     const get = async (sha: string, headers: Record<string, string>) => (await home.app.request(`${HOME}/sync/files/${sha}`, { headers })).status;
     for (const s of [opened, folded, removed, moved, named]) expect(await get(s.sha, alisToken), s.sha).toBe(404);
     for (const s of [opened, named]) expect(await get(s.sha, samsToken)).toBe(200);
-    // Ali's phone gets the groups back as they were.
+    // Sam's phone still has them all as they were.
     await alis.call('POST', '/sync/run', {});
-    expect(theirs(alis.db)).toEqual(expect.arrayContaining([opened.group, removed.group]));
+    await sams.call('POST', '/sync/run', {});
+    for (const db of [home.db, sams.db]) expect(theirs(db)).toEqual(all);
 
     // Sending the file shows Ali has it, so then it's Ali's to have.
     const put = (sha: string, body: Uint8Array) => home.app.request(`${HOME}/sync/files/${sha}`, { method: 'PUT', headers: alisToken, body: body as BodyInit });

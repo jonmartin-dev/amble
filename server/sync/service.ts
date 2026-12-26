@@ -121,7 +121,7 @@ export interface SyncStatus {
   /** The invite to it the household file carries, so moving there needs no code. */
   householdJoin: string | null;
   /** The Drive file this device keeps in step with the server, for whoever hasn't moved yet. */
-  bridge: { name: string; account: string | null; syncedAt: string | null; error: string | null } | null;
+  bridge: { name: string; owner: string | null; account: string | null; syncedAt: string | null; error: string | null } | null;
 }
 
 export class SyncSetupError extends Error {
@@ -403,7 +403,10 @@ export function createSyncService({
     const res = await serverCall(url, token, '/sync/state', { method: 'PUT', headers: { 'content-type': 'application/gzip' }, body: (await pack(state)) as BodyInit });
     const back = await unpack<SyncState>(new Uint8Array(await res.arrayBuffer()));
     const { changed } = takeIn(back);
-    save({ md5: res.headers.get('etag'), sites: back.sites, unsent: false });
+    // What it didn't take (an admin's to change, say) it has still heard, so that doesn't go again every round.
+    const sites = { ...back.sites };
+    for (const [s, hlc] of Object.entries(state.sites)) if (hlc > (sites[s] ?? '')) sites[s] = hlc;
+    save({ md5: res.headers.get('etag'), sites, unsent: false });
     return changed;
   }
 
@@ -630,7 +633,9 @@ export function createSyncService({
       md5 = (await drive.update(b.target.fileId, await pack(state))).md5Checksum ?? null;
       sites = state.sites;
     }
-    save({ bridge: { ...b, md5, sites, syncedAt: Date.now(), error: null } });
+    // What came in goes on to the server even if it has heard of it all: from someone else's device it
+    // leaves out what only an admin may change, so an admin's has to bring that again.
+    save({ bridge: { ...b, md5, sites, syncedAt: Date.now(), error: null }, ...(merged > 0 && { unsent: true }) });
     return merged;
   }
 
@@ -683,6 +688,7 @@ export function createSyncService({
           settings?.target?.kind === 'server' && settings.bridge
             ? {
                 name: settings.bridge.target.name,
+                owner: settings.bridge.target.owner,
                 account: settings.bridge.account?.email ?? null,
                 syncedAt: settings.bridge.syncedAt ? new Date(settings.bridge.syncedAt).toISOString() : null,
                 error: settings.bridge.error,
@@ -939,9 +945,9 @@ export function createSyncService({
       service.stamp();
     },
 
-    /** Takes the household file away from someone who's out of the household, so their devices can't go on using it. */
+    /** Takes the household file (the one it moved from, on a server) away from someone who's out of the household, so their devices can't go on using it. */
     async unshare(token: string, email: string) {
-      const target = settings?.target;
+      const target = settings?.target?.kind === 'server' ? settings.bridge?.target : settings?.target;
       if (target?.kind !== 'household') return;
       const drive = createDrive(token, fetchImpl);
       const theirs = (await drive.permissions(target.fileId)).find((p) => p.role !== 'owner' && p.emailAddress?.toLowerCase() === email.toLowerCase());

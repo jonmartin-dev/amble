@@ -20,7 +20,7 @@ export interface DriveSyncStatus {
   /** The invite to it the household file carries, so moving there takes a tap. */
   householdJoin: string | null;
   /** Moved here from Drive: the Drive file this device keeps in step for whoever hasn't moved yet. */
-  bridge: { name: string; account: string | null; syncedAt: string | null; error: string | null } | null;
+  bridge: { name: string; owner: string | null; account: string | null; syncedAt: string | null; error: string | null } | null;
 }
 
 export interface DriveSyncState {
@@ -90,15 +90,17 @@ export async function bringIn(action: string) {
 }
 
 /**
- * Once someone's out of the household: takes the household's Drive file away from them too, so their
- * devices can't go on using it. Returns what's left to do by hand, if it couldn't.
+ * Once someone's out of the household: takes the household's Drive file away from them too (the one
+ * it's moving from, on a server), so their devices can't go on using it. Returns what's left to do
+ * by hand, if it couldn't.
  */
 export async function takeFileFrom(person: { name: string; email: string }): Promise<string | null> {
-  const { target, account } = state.status ?? {};
-  if (target?.kind !== 'household' || !displayEmail(person.email) || person.email === target.owner) return null;
-  const mine = target.owner != null && target.owner === account?.email;
+  const { target, account, bridge } = state.status ?? {};
+  const file = target?.kind === 'household' ? { ...target, account: account?.email } : target?.kind === 'server' ? bridge : null;
+  if (!file || !displayEmail(person.email) || person.email === file.owner) return null;
+  const mine = file.owner != null && file.owner === file.account;
   try {
-    const token = mine ? await syncToken(false, account.email) : null;
+    const token = mine ? await syncToken(false, file.account!) : null;
     if (token) {
       await api('/sync/unshare', { method: 'POST', body: JSON.stringify({ token, email: person.email }) });
       return null;
@@ -106,7 +108,7 @@ export async function takeFileFrom(person: { name: string; email: string }): Pro
   } catch {
     // Said below.
   }
-  return `They can open “${target.name}” in Google Drive until ${mine ? 'you stop' : `${target.owner ?? 'whoever made it'} stops`} sharing it with them.`;
+  return `They can open “${file.name}” in Google Drive until ${mine ? 'you stop' : `${file.owner ?? 'whoever made it'} stops`} sharing it with them.`;
 }
 
 export const driveSyncState = () => state;

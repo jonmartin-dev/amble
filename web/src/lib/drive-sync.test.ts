@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Each call to the worker, held open until the test lets it finish.
 const calls: { path: string; finish: (body?: unknown) => void }[] = [];
-const status = { on: true, target: { kind: 'household', fileId: 'f', name: 'Household', owner: null }, account: null, waiting: false, error: null, bridge: null };
+const onDrive = { on: true, target: { kind: 'household', fileId: 'f', name: 'Household', owner: null as string | null }, account: null, waiting: false, error: null, bridge: null };
+let status: Record<string, unknown> = onDrive;
 vi.mock('./api.ts', () => ({
   api: (path: string) => (path === '/sync' ? Promise.resolve(status) : new Promise((resolve) => calls.push({ path, finish: (body = { merged: 0, uploaded: true, error: null }) => resolve(body) }))),
   displayEmail: (email: string) => email,
@@ -22,6 +23,7 @@ describe('when a round of sync runs', () => {
     vi.useFakeTimers();
     calls.length = 0;
     page.visibilityState = 'visible';
+    status = onDrive;
     vi.stubGlobal('document', page);
     vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
     vi.resetModules();
@@ -64,5 +66,26 @@ describe('when a round of sync runs', () => {
     // Just the once: that round had everything.
     await leave();
     expect(calls).toHaveLength(2);
+  });
+
+  it("takes the Drive file from someone who's out, on a server too while others are still on it", async () => {
+    const kai = { name: 'Kai', email: 'kai@example.com' };
+    const server = { kind: 'server', fileId: '', name: 'home.example', owner: null, url: 'https://home.example' };
+    const bridge = { name: 'Household', owner: 'sam@example.com', account: 'sam@example.com', syncedAt: null, error: null };
+    status = { ...onDrive, target: server, bridge };
+    await sync.refreshStatus();
+    const left = sync.takeFileFrom(kai);
+    await settle();
+    expect(calls.at(-1)!.path).toBe('/sync/unshare');
+    calls.at(-1)!.finish();
+    expect(await left).toBeNull();
+    // Someone else's file isn't this account's to take, so it says who can.
+    status = { ...onDrive, target: server, bridge: { ...bridge, account: 'ali@example.com' } };
+    await sync.refreshStatus();
+    expect(await sync.takeFileFrom(kai)).toBe('They can open “Household” in Google Drive until sam@example.com stops sharing it with them.');
+    // With everyone moved, there's no file to take.
+    status = { ...onDrive, target: server };
+    await sync.refreshStatus();
+    expect(await sync.takeFileFrom(kai)).toBeNull();
   });
 });
