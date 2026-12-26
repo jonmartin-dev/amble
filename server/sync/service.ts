@@ -362,6 +362,9 @@ export function createSyncService({
   const addedAt = (me: Member) =>
     (db.$client.prepare(`SELECT hlc FROM sync_cells WHERE tbl = 'members' AND pk = ? AND col = 'id'`).get(pkOf(me.id)) as { hlc: string | null } | undefined)?.hlc;
 
+  // How many rows a round has changed here so far, for the app to refresh by, even if the rest of the round fails.
+  let merged = 0;
+
   /**
    * Takes in the state of the copy this device syncs with. Throws TakenOut, leaving things here as
    * they are, if the household there took this device's person out.
@@ -370,7 +373,8 @@ export function createSyncService({
     const me = mine();
     const again = me && rowFor(remote, me);
     if (me && !again && takenOut(remote, me, gone != null, addedAt(me))) throw new TakenOut();
-    const result = merge(remote, gone, me, again?.pk);
+    const { changed } = merge(remote, gone, me, again?.pk);
+    merged += changed;
     if (me && !person!()) {
       // Their row here went into another of theirs, which this device is now.
       const [id] = JSON.parse(foldedInto(aliasesOf(db), 'members', pkOf(me.id))) as string[];
@@ -379,7 +383,7 @@ export function createSyncService({
       // On Drive they're known by the account, which a row a server made for them doesn't have.
       if (settings?.account && settings.target?.kind !== 'server') adopt?.()(settings.account, null);
     }
-    return result;
+    return changed;
   }
 
   let running: Promise<unknown> = Promise.resolve();
@@ -445,12 +449,11 @@ export function createSyncService({
     const state = exportState(db, clock, schema);
     const res = await serverCall(url, token, '/sync/state', { method: 'PUT', headers: { 'content-type': 'application/gzip' }, body: (await pack(state)) as BodyInit });
     const back = await unpack<SyncState>(new Uint8Array(await res.arrayBuffer()));
-    const { changed } = takeIn(back);
+    takeIn(back);
     // What it didn't take (an admin's to change, say) it has still heard, so that doesn't go again every round.
     const sites = { ...back.sites };
     for (const [s, hlc] of Object.entries(state.sites)) if (hlc > (sites[s] ?? '')) sites[s] = hlc;
     save({ md5: res.headers.get('etag'), sites, unsent: false });
-    return changed;
   }
 
   /** Asked before a code is used, since that works once. */
@@ -507,24 +510,23 @@ export function createSyncService({
   async function serverRound(target: SyncTarget) {
     const token = settings?.serverToken;
     if (!target.url || !token) throw new ServerAuthError('No sign-in.');
-    let merged = 0;
     const news = await serverState(target.url, token, settings?.md5);
     if (news) {
-      merged = takeIn(news.remote, longGone()).changed;
+      takeIn(news.remote, longGone());
       save({ md5: news.etag, sites: news.remote.sites });
     }
     let uploaded = false;
     // Carrying changes from a Drive file too, it sends what it took in from there as well as its own.
     const missing = settings?.bridge ? missingAny : missingMine;
     if (settings?.unsent || missing(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} })) {
-      merged += await sendToServer(target.url, token);
+      await sendToServer(target.url, token);
       uploaded = true;
     }
     save({ syncedAt: Date.now(), error: null });
     // After the household, so the server knows the files these bytes belong to. A file that doesn't
     // make it waits for the next round; the rest of sync doesn't wait on it.
     await sendFiles(target.url, token).catch((err: unknown) => console.warn("Files didn't reach the server:", err));
-    return { merged, uploaded };
+    return uploaded;
   }
 
   /** Every file's bytes the household's files point at, by SHA-256: the files and their previews. */
@@ -588,9 +590,9 @@ export function createSyncService({
     const [keep, ...others] = (await drive.find(`name = '${PERSONAL_FILE}'`, true)).sort((a, b) => (a.createdTime ?? '').localeCompare(b.createdTime ?? '') || a.id.localeCompare(b.id));
     if (!keep || (!others.length && keep.id === settings?.target?.fileId)) return [];
     const finish = adopt?.();
-    for (const other of others) mergeState(db, clock, await fetchState(drive, other), schema);
+    for (const other of others) merged += mergeState(db, clock, await fetchState(drive, other), schema).changed;
     const remote = await fetchState(drive, keep);
-    mergeState(db, clock, remote, schema);
+    merged += mergeState(db, clock, remote, schema).changed;
     finish?.(account, remote);
     save({ target: { ...settings!.target!, fileId: keep.id, name: keep.name }, md5: keep.md5Checksum ?? null, sites: remote.sites, unsent: true });
     return others;
@@ -620,10 +622,9 @@ export function createSyncService({
         if (noted !== (settings?.householdServer ?? null) || join !== (settings?.householdJoin ?? null)) save({ householdServer: noted, householdJoin: join });
       }
     }
-    let merged = 0;
     if (file.md5Checksum !== settings?.md5) {
       const remote = await fetchState(drive, file);
-      merged = takeIn(remote, longGone()).changed;
+      takeIn(remote, longGone());
       save({ md5: file.md5Checksum ?? null, sites: remote.sites });
     }
     let uploaded = false;
@@ -636,7 +637,7 @@ export function createSyncService({
     for (const other of others) await drive.rename(other.id, FOLDED_FILE);
     settled = true;
     save({ syncedAt: Date.now(), error: null });
-    return { merged, uploaded };
+    return uploaded;
   }
 
   /**
@@ -666,11 +667,11 @@ export function createSyncService({
     if (file.properties?.[SERVER_PROPERTY] !== url || (file.properties?.[JOIN_PROPERTY] ?? null) !== code) {
       await drive.setProperties(b.target.fileId, wanted).catch((err: unknown) => console.warn("Couldn't note the server on the household file:", err));
     }
-    let merged = 0;
+    let news = 0;
     let { md5, sites } = b;
     if (file.md5Checksum !== b.md5) {
       const remote = await fetchState(drive, file);
-      merged = takeIn(remote).changed;
+      news = takeIn(remote);
       md5 = file.md5Checksum ?? null;
       sites = remote.sites;
     }
@@ -682,8 +683,8 @@ export function createSyncService({
     }
     // What came in goes on to the server even if it has heard of it all: from someone else's device it
     // leaves out what only an admin may change, so an admin's has to bring that again.
-    save({ bridge: { ...b, md5, sites, syncedAt: Date.now(), error: null }, ...(merged > 0 && { unsent: true }) });
-    return merged;
+    save({ bridge: { ...b, md5, sites, syncedAt: Date.now(), error: null }, ...(news > 0 && { unsent: true }) });
+    return news;
   }
 
   /** An invite for the rest of the household, or null if this person can't make one, and they each need a code. Undefined when the server couldn't be asked. */
@@ -895,15 +896,16 @@ export function createSyncService({
     run(token?: string) {
       return serial(async () => {
         const target = settings?.target;
-        if (!target) return { merged: 0, uploaded: false, error: null as string | null };
+        merged = 0;
+        if (!target) return { merged, uploaded: false, error: null as string | null };
         try {
           if (target.kind === 'server') {
-            const result = await serverRound(target);
+            const uploaded = await serverRound(target);
             // Moved from Drive: the file comes along while there's a token for it, and anything new
             // from it goes straight on to the server. Its problems are its own; the server's round stands.
             if (settings?.bridge && token && target.url) {
               try {
-                if ((await bridgeRound(createDrive(token, ask), target.url)) > 0) result.merged += (await serverRound(target)).merged;
+                if ((await bridgeRound(createDrive(token, ask), target.url)) > 0) await serverRound(target);
               } catch (err) {
                 const b = settings?.bridge;
                 // Out of the household as Drive has it, they've nothing more to do with that file.
@@ -911,17 +913,18 @@ export function createSyncService({
                 else if (b) save({ bridge: { ...b, error: err instanceof DriveAuthError ? 'Google needs you to sign in again.' : err instanceof Error ? err.message : String(err) } });
               }
             }
-            return { ...result, error: null };
+            return { merged, uploaded, error: null };
           }
           if (!token) throw new DriveAuthError(401, 'No token.');
-          return { ...(await round(createDrive(token, ask), target)), error: null };
+          const uploaded = await round(createDrive(token, ask), target);
+          return { merged, uploaded, error: null };
         } catch (err) {
-          if (!(err instanceof TakenOut)) return { merged: 0, uploaded: false, error: failed(err) };
+          if (!(err instanceof TakenOut)) return { merged, uploaded: false, error: failed(err) };
           // As with a server that signed this device out, what's here stays, and is on its own from now on.
           const error = `Someone took you out of “${target.name}”, so this device stopped syncing with it. What was here still is.`;
           save({ ...STOPPED, error });
           stopCapture(db);
-          return { merged: 0, uploaded: false, error };
+          return { merged, uploaded: false, error };
         }
       });
     },

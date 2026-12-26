@@ -209,6 +209,27 @@ describe('sync through Google Drive', () => {
     expect(await on(tablet)).toBe(await on(phone));
   });
 
+  it('says what came in from another hidden copy it settled on, so the app shows it', async () => {
+    const drive = createFakeDrive();
+    const sam = drive.user('sam@example.com', 'Sam');
+    const phone = device(drive, sam);
+    await phone.call('POST', '/device/start', { name: 'Sam' });
+    await phone.call('POST', '/tasks', { title: 'From the phone' });
+    await phone.connect({ mode: 'personal' });
+    // The laptop looked a moment too soon to see the phone's.
+    const early: typeof fetch = async (input, init) => (String(input).includes('files?') && !init?.method ? Response.json({ files: [] }) : drive.fetch(input, init));
+    const laptop = device({ ...drive, fetch: early }, sam);
+    await laptop.call('POST', '/device/start', { name: 'Sam' });
+    await laptop.connect({ mode: 'personal' });
+    expect(drive.files()).toHaveLength(2);
+    expect(await laptop.titles()).toEqual([]);
+    const again = device(drive, sam, laptop.db);
+    const { merged, error } = (await again.run()).json;
+    expect(error).toBeNull();
+    expect(await again.titles()).toEqual(['From the phone']);
+    expect(merged).toBeGreaterThan(0);
+  });
+
   it("leaves whoever's on two devices that started at once an admin, whichever of them their row comes from", async () => {
     const first = { phone: 0, laptop: 0 };
     while (!first.phone || !first.laptop) {
@@ -322,6 +343,18 @@ describe('sync through Google Drive', () => {
     await phone.run();
     await again.run();
     for (const d of [phone, again]) expect(await d.titles()).toEqual(['Call mom', 'Vet on Friday']);
+  });
+
+  it("says what came in even when it can't send its own", async () => {
+    const { drive, sam, phone, tablet } = await pair();
+    await phone.call('POST', '/tasks', { title: 'Call mom' });
+    await phone.run();
+    await tablet.call('POST', '/tasks', { title: 'Bins out' });
+    const offline = device({ ...drive, fetch: (input, init) => (init?.method === 'PATCH' ? Promise.reject(new TypeError('fetch failed')) : drive.fetch(input, init)) }, sam, tablet.db);
+    const { merged, error } = (await offline.run()).json;
+    expect(error).toBe("Couldn't reach Google Drive.");
+    expect(merged).toBeGreaterThan(0);
+    expect(await offline.titles()).toEqual(['Bins out', 'Call mom', 'Vet']);
   });
 
   it('takes a change made once the date is right again as the later one', async () => {
