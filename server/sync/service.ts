@@ -316,9 +316,18 @@ export function createSyncService({
     return removed == null ? longAgo : removed > (addedAt ?? '');
   }
 
-  /** What a new file starts with: everything here, as this account's already, for another device that finds it before the first round. */
+  /**
+   * What a new file starts with: everything here, as this account's already, for another device that
+   * finds it before the first round. With no times, so if this one never hears the file was made,
+   * what changes here before it finds it still counts as later.
+   */
   function startingState(email: string) {
     const state = exportState(db, clock, schema);
+    state.sites = {};
+    for (const t of Object.values(state.tables)) {
+      t.dead = [];
+      for (const [, , hlcs] of t.rows) hlcs.fill('');
+    }
     const me = mine();
     const people = state.tables.members;
     const row = me && isDeviceEmail(me.email) && people?.rows.find(([pk]) => pk === pkOf(me.id));

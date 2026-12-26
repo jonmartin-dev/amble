@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createAi } from '../ai/client.ts';
 import { openDatabase } from '../db/index.ts';
+import { serverSettings } from '../db/schema.ts';
 import type { FileStore } from '../domain/files.ts';
 import { createLocalApp, deviceAdopt, deviceConfig, deviceMember } from '../local.ts';
 import { createLocalPush } from '../notify/local-push.ts';
+import { startCapture } from './capture.ts';
 import { createFakeDrive, type FakeDrive } from './fake-drive.ts';
 import { createSyncService } from './service.ts';
 import { pruneHistory } from './state.ts';
@@ -338,6 +340,32 @@ describe('sync through Google Drive', () => {
         for (const d of [phone, again]) expect(await d.titles(), `reopened: ${reopened}`).toEqual(['No vet after all']);
       }, 1.1);
     }
+  });
+
+  it("keeps what changed after a copy was made that this device never heard about", async () => {
+    const drive = createFakeDrive();
+    const sam = drive.user('sam@example.com', 'Sam');
+    let lost = true;
+    const cut: typeof fetch = async (input, init) => {
+      const res = await drive.fetch(input, init);
+      if (lost && init?.method === 'POST') throw new TypeError('fetch failed');
+      return res;
+    };
+    const phone = device({ ...drive, fetch: cut }, sam);
+    await phone.call('POST', '/device/start', { name: 'Sam' });
+    // It has times of its own from syncing somewhere before.
+    startCapture(phone.db);
+    phone.db.insert(serverSettings).values({ key: 'sync', value: { site: 'aaaaaaaa', target: null, account: null, md5: null, sites: {}, syncedAt: null, error: null, left: 'https://home.example' } }).run();
+    const again = device({ ...drive, fetch: cut }, sam, phone.db);
+    const { task } = (await again.call('POST', '/tasks', { title: 'Vet Thursday' })).json as { task: { id: string } };
+    expect((await again.connect({ mode: 'personal' })).json.error).toBe("Couldn't reach Google Drive.");
+    expect(drive.files()).toHaveLength(1);
+    await again.call('PATCH', `/tasks/${task.id}`, { title: 'Vet Friday' });
+    lost = false;
+    expect((await again.connect({ mode: 'personal' })).json).toMatchObject({ on: true, error: null });
+    const tablet = device(drive, sam);
+    await tablet.connect({ mode: 'personal' });
+    for (const d of [again, tablet]) expect(await d.titles()).toEqual(['Vet Friday']);
   });
 
   it('starts nothing over when a household file could not be made', async () => {
