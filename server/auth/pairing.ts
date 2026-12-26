@@ -11,6 +11,7 @@ import { and, count, eq, isNull, lt } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { members, NEW_MEMBER, pairCodes, type Member } from '../db/schema.ts';
+import { aliasesOf, foldedInto } from '../sync/state.ts';
 import { deviceEmail, isDeviceEmail } from './members.ts';
 
 /** A code shown on a device lasts this long. */
@@ -136,13 +137,15 @@ export function redeemCode(db: Db, config: Config, code: string, who: Newcomer =
   });
 }
 
-const removed = (db: Db, id: string) => db.$client.prepare(`SELECT 1 FROM sync_tombstones WHERE tbl = 'members' AND pk = json_array(?)`).get(id) != null;
+const removed = (db: Db, id: string) => db.$client.prepare(`SELECT 1 FROM sync_tombstones WHERE tbl = 'members' AND pk = json_array(?)`).get(rowNow(db, id)) != null;
+/** Who someone is here now, if the row their device has for them was folded into another. */
+const rowNow = (db: Db, id: string) => (JSON.parse(foldedInto(aliasesOf(db), 'members', JSON.stringify([id]))) as string[])[0]!;
 
 /** Any existing household rows matching a newcomer's id or real email (byId first). */
 function knownMatches(db: Db, who: Newcomer): Member[] {
   const out: Member[] = [];
   if (who.id) {
-    const byId = db.select().from(members).where(eq(members.id, who.id)).get();
+    const byId = db.select().from(members).where(eq(members.id, rowNow(db, who.id))).get();
     if (byId) out.push(byId);
   }
   const email = who.email?.trim().toLowerCase();
@@ -162,7 +165,7 @@ function knownMatches(db: Db, who: Newcomer): Member[] {
  */
 function newMember(db: Db, config: Config, who: Newcomer & { name: string }, role: 'admin' | 'member'): Member {
   const idTaken = who.id ? db.select({ id: members.id }).from(members).where(eq(members.id, who.id)).get() : undefined;
-  const id = who.id && !idTaken ? who.id : crypto.randomUUID();
+  const id = who.id && !idTaken && rowNow(db, who.id) === who.id ? who.id : crypto.randomUUID();
   const email = role === 'admin' ? who.email?.trim().toLowerCase() : undefined;
   const taken = email ? db.select({ id: members.id }).from(members).where(eq(members.email, email)).get() : undefined;
   const [row] = db.select({ n: count() }).from(members).all();

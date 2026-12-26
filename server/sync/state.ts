@@ -224,9 +224,36 @@ export function exportState(db: Db, clock: Clock, schema: string): SyncState {
       }
       tables[t.name] = { cols, rows, dead };
     }
-    const aliases = client.prepare(`SELECT tbl, from_pk, to_pk FROM sync_aliases`).raw().all() as [string, string, string][];
-    return { v: 1, schema, sites, tables, aliases };
+    return { v: 1, schema, sites, tables, aliases: aliasesOf(db) };
   });
+}
+
+/** The row one was folded into, as far as that goes, or the row itself. */
+export function foldedInto(aliases: SyncState['aliases'], tbl: string, pk: string): string {
+  const into = new Map(aliases?.filter(([t]) => t === tbl).map(([, from, to]) => [from, to]));
+  let at = pk;
+  for (let i = 0; i <= into.size && into.has(at); i++) at = into.get(at)!;
+  return at;
+}
+
+/** The rows folded into others here. */
+export const aliasesOf = (db: Db) => db.$client.prepare(`SELECT tbl, from_pk, to_pk FROM sync_aliases`).raw().all() as NonNullable<SyncState['aliases']>;
+
+/**
+ * Counts someone's private groups here, and what's in them, as added now. Taking someone out of a
+ * household removes those there, and once they're back that would reach their own devices too.
+ */
+export function keepPrivate(db: Db, memberId: string) {
+  const client = db.$client;
+  const own = `SELECT id FROM groups WHERE private_to = ?`;
+  for (const t of SYNCED) {
+    const cols = syncedColumns(client, t);
+    const theirs = t.name === 'groups' ? 'private_to = ?' : cols.includes('group_id') ? `group_id IN (${own})` : cols.includes('task_id') ? `task_id IN (SELECT id FROM tasks WHERE group_id IN (${own}))` : null;
+    if (!theirs) continue;
+    client
+      .prepare(`INSERT INTO sync_cells (tbl, pk, col, hlc) SELECT ?, ${pkExpr(t)}, ?, NULL FROM ${quote(t.name)} WHERE ${theirs} ON CONFLICT(tbl, pk, col) DO UPDATE SET hlc = NULL`)
+      .run(t.name, t.pk[0], memberId);
+  }
 }
 
 /** Whose changes a state is missing: true if this device made a change it doesn't have yet. */
