@@ -108,7 +108,7 @@ export async function takeFileFrom(person: { name: string; email: string }): Pro
   } catch {
     // Said below.
   }
-  return `They can open “${file.name}” in Google Drive until ${mine ? 'you stop' : `${file.owner ?? 'whoever made it'} stops`} sharing it with them.`;
+  return `They can open “${file.name}” in Google Drive, and join again, until ${mine ? 'you stop' : `${file.owner ?? 'whoever made it'} stops`} sharing it with them.`;
 }
 
 export const driveSyncState = () => state;

@@ -16,7 +16,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
-import { deviceEmail, isDeviceEmail } from '../auth/members.ts';
+import { deviceEmail, endHouseholdCodes, isDeviceEmail } from '../auth/members.ts';
 import { guessLimit, NeedsName, NeedsOwnCode, redeemCode, WasRemoved } from '../auth/pairing.ts';
 import { createSession, deleteSession, resolveSession } from '../auth/sessions.ts';
 import type { Config } from '../config.ts';
@@ -309,6 +309,7 @@ export function registerSyncHub(
     // group shows, and only an admin's who's in the household, who's an admin, how each person signs
     // in, and household_settings.
     sparePrivateGroups(db, remote, member);
+    const everyone = people(db);
     const before = member.role === 'admin' ? null : sparePeople(db, remote);
     const seen = new Set(filesFor(member.id).flatMap((f) => f.given));
     try {
@@ -319,6 +320,8 @@ export function registerSyncHub(
       throw err;
     }
     if (before) keepRoles(db, before);
+    const left = new Set(people(db).map((p) => p.pk));
+    if (everyone.some((p) => !left.has(p.pk))) endHouseholdCodes(db);
     // A file the round newly shows this person, by adding it or by moving its task out of someone's
     // private group, doesn't show that they have it: its hash is in everyone's sync data. So the
     // bytes wait until a device sends them, as the one a file was added on does next.

@@ -82,7 +82,7 @@ describe('when a round of sync runs', () => {
     // Someone else's file isn't this account's to take, so it says who can.
     status = { ...onDrive, target: server, bridge: { ...bridge, account: 'ali@example.com' } };
     await sync.refreshStatus();
-    expect(await sync.takeFileFrom(kai)).toBe('They can open “Household” in Google Drive until sam@example.com stops sharing it with them.');
+    expect(await sync.takeFileFrom(kai)).toBe('They can open “Household” in Google Drive, and join again, until sam@example.com stops sharing it with them.');
     // With everyone moved, there's no file to take.
     status = { ...onDrive, target: server };
     await sync.refreshStatus();

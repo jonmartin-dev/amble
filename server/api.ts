@@ -11,7 +11,7 @@ import { organizeBacklog, planMyWeek, type OrganizeSuggestion } from './ai/plan.
 import { AiUnavailable, modelName, type Ai } from './ai/client.ts';
 import { aiSettingsInput, aiView, saveAiSettings } from './ai/settings.ts';
 import { smartAdd } from './ai/smartAdd.ts';
-import { inviteMember } from './auth/members.ts';
+import { endHouseholdCodes, inviteMember } from './auth/members.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db/index.ts';
 import { listItems, members, tasks, type Attachment, type Member } from './db/schema.ts';
@@ -351,6 +351,7 @@ export function registerApi(
     if (target.id === me(c).id || target.role === 'admin') throw new DomainError("Admins can't be removed here.");
     // Their sessions and assistant connections go with them; their tasks stay, unassigned.
     removeMember(db, target);
+    endHouseholdCodes(db);
     return c.body(null, 204);
   });
 

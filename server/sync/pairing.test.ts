@@ -325,18 +325,25 @@ describe('a household moving from Google Drive to its own server', () => {
   };
 
   it("keeps someone who's taken out meanwhile out of the server, and takes the Drive file from them", async () => {
-    const { home, drive, samToken, sams, noted, more } = await onDrive();
+    const { home, samToken, sams, alis, noted, more } = await onDrive();
     const kais = await more('kai@example.com', 'Kai Ito');
     await sams.pair(adminCode(home));
     await sams.run();
     await kais.run();
     const join = noted()[JOIN_PROPERTY]!;
     await remove(sams, 'kai@example.com');
-    // Kai's phone still has the household's invite from the file.
-    expect((await kais.pair(join)).json.error).toBe('Someone took you out of this household. To come back, ask an admin there for a code.');
+    // Kai's phone still has the household's invite from the file, which has ended.
+    expect((await kais.pair(join)).json.error).toMatch(/doesn't work/);
+    // The household gets a new one for the others, which isn't for someone who's out.
+    await sams.run();
+    const next = noted()[JOIN_PROPERTY]!;
+    expect(next).not.toBe(join);
+    expect((await kais.pair(next)).json.error).toBe('Someone took you out of this household. To come back, ask an admin there for a code.');
     expect(emails(home.db)).toEqual(['ali@example.com', 'sam@example.com']);
     expect((await sams.call('POST', '/sync/unshare', { token: samToken, email: 'kai@example.com' })).status).toBe(200);
     expect((await kais.run()).json.error).toMatch(/isn't in this Google account any more/);
+    await alis.run();
+    expect((await alis.pair(next)).json).toMatchObject({ on: true, account: { email: 'ali@example.com' } });
     // With a code made for someone new, they're back once.
     expect((await kais.pair((await sams.code('someone')).code)).json).toMatchObject({ on: true });
     expect(home.db.select().from(members).all()).toHaveLength(3);
