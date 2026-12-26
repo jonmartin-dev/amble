@@ -16,7 +16,7 @@ import { attachments, groups, listItems, members, NEW_MEMBER, serverSettings, sy
 import type { FileStore, StoredFile } from '../domain/files.ts';
 import { latestReading, pullBack, startCapture, stamp, stopCapture } from './capture.ts';
 import { createDrive, DriveAuthError, DriveError, HOUSEHOLD_MIME, pack, unpack, type Drive, type DriveFile } from './drive.ts';
-import { Clock, newSite } from './hlc.ts';
+import { Clock, MAX_FUTURE_SKEW_MS, newSite } from './hlc.ts';
 import { exportState, mergeState, missingAny, missingMine, NewerSchema, TOMBSTONE_RETENTION_DAYS, type SyncState } from './state.ts';
 
 export const PERSONAL_FILE = 'almanac.state';
@@ -60,12 +60,12 @@ interface Settings {
   md5: string | null;
   /** Each device's latest change in that version, to tell if ours made it in. */
   sites: Record<string, string>;
-  /** When to take that version in again though it hasn't changed: changes in it were dated too far ahead to take. */
-  again?: number | null;
   /** This copy still has to send everything it has, since what was here before it recorded changes has no time to go by. */
   unsent?: boolean;
   syncedAt: number | null;
   error: string | null;
+  /** How far ahead this device's date was when it last couldn't sync for that. */
+  dateOff?: number | null;
   /** This device's sign-in to the household's server, when it syncs with one. */
   serverToken?: string | null;
   /** The server's AI model, which this device uses if it has none of its own. */
@@ -100,7 +100,6 @@ interface Bridge {
   account: Settings['account'];
   md5: string | null;
   sites: Record<string, string>;
-  again?: number | null;
   /** The household's invite to the server, put on the file for the others: null when this person can't make one, missing until the server's been asked. */
   code?: string | null;
   until: number;
@@ -169,7 +168,6 @@ const STOPPED = {
   account: null,
   md5: null,
   sites: {},
-  again: null,
   unsent: false,
   syncedAt: null,
   error: null,
@@ -221,10 +219,7 @@ export function createSyncService({
   clock.see(latestReading(db));
   // Set up again on every start, so the triggers follow any columns a migration added.
   const recording = () => hub || settings?.target != null || settings?.left != null;
-  if (recording()) {
-    startCapture(db);
-    if (hub) pullBack(db, clock);
-  }
+  if (recording()) startCapture(db);
 
   /** Records changes from here on, for syncing with `place`. What was recorded for another place it was stopped from means nothing there. */
   const record = (place: string | null) => {
@@ -237,15 +232,39 @@ export function createSyncService({
     write(settings);
   };
 
-  /** When a copy with changes dated too far ahead is worth taking in again, for `again`. */
-  const due = (at: number | null | undefined) => at != null && Date.now() >= at;
+  // How far this device's date is ahead of the right one (behind, below zero), as Google's or the
+  // server's last answer had it. Null when an answer didn't say, as from a server older than this.
+  let dateOff: number | null = null;
+  const ask: typeof fetch = async (input, init) => {
+    dateOff = null;
+    const res = await fetchImpl(input, init);
+    const theirs = Date.parse(res.headers.get('date') ?? '');
+    dateOff = Number.isNaN(theirs) ? null : Date.now() - theirs;
+    return res;
+  };
 
   /**
-   * If this device's date was days ahead and is right again, its changes get times others will take,
-   * and go out again. After taking in what's there, since others' changes tell which date is right.
+   * Nothing syncs while this device's date is more than a day off, since the date is what says which
+   * change is the later one. Changes made while it was ahead get their right times: straight away by
+   * Google's clock, and by a server's once the two agree, as it could be the server's that's wrong.
+   * Called after the first answer of a round, before anything comes in or goes out.
    */
-  function rightTimes() {
-    if (pullBack(db, clock)) save({ unsent: true, ...(settings?.bridge && { bridge: { ...settings.bridge, sites: {} } }) });
+  function checkDate(by: 'Google' | 'server') {
+    if (dateOff == null) return;
+    const wrong = Math.abs(dateOff) > MAX_FUTURE_SKEW_MS;
+    if ((!wrong || by === 'Google') && recording()) {
+      const ahead = wrong ? dateOff : (settings?.dateOff ?? 0);
+      const seen = [...Object.values(settings?.sites ?? {}), ...Object.values(settings?.bridge?.sites ?? {})];
+      if (pullBack(db, clock, Date.now() - dateOff, Math.max(0, ahead), seen)) save({ unsent: true, ...(settings?.bridge && { bridge: { ...settings.bridge, sites: {} } }) });
+    }
+    if (settings && (settings.dateOff ?? null) !== (wrong ? dateOff : null)) save({ dateOff: wrong ? dateOff : null });
+    if (wrong) {
+      throw new SyncSetupError(
+        by === 'Google'
+          ? "This device's date is wrong, so it can't sync. Set the right date and it carries on by itself."
+          : "This device and your server have different dates, so they can't sync. Set the right date on the one that's wrong.",
+      );
+    }
   }
 
   /**
@@ -313,7 +332,7 @@ export function createSyncService({
   async function serverCall(url: string, token: string, path: string, init: RequestInit = {}, timeoutMs = 30_000) {
     let res: Response;
     try {
-      res = await fetchImpl(`${url}${path}`, {
+      res = await ask(`${url}${path}`, {
         ...init,
         headers: { authorization: `Bearer ${token}`, ...init.headers },
         signal: AbortSignal.timeout(timeoutMs),
@@ -345,14 +364,21 @@ export function createSyncService({
     const state = exportState(db, clock, schema);
     const res = await serverCall(url, token, '/sync/state', { method: 'PUT', headers: { 'content-type': 'application/gzip' }, body: (await pack(state)) as BodyInit });
     const back = await unpack<SyncState>(new Uint8Array(await res.arrayBuffer()));
-    const { changed, ahead } = takeIn(back);
-    save({ md5: res.headers.get('etag'), sites: back.sites, again: ahead, unsent: false });
+    const { changed } = takeIn(back);
+    save({ md5: res.headers.get('etag'), sites: back.sites, unsent: false });
     return changed;
+  }
+
+  /** Asked before a code is used, since that works once. */
+  async function sameDate(url: string) {
+    await ask(`${url}/sync/hello`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+    checkDate('server');
   }
 
   /** What the server has, or null if that's still the version this copy has. */
   async function serverState(url: string, token: string, known?: string | null) {
     const res = await serverCall(url, token, '/sync/state', { headers: known ? { 'if-none-match': known } : {} });
+    checkDate('server');
     if (res.status === 304) return null;
     return { remote: await unpack<SyncState>(new Uint8Array(await res.arrayBuffer())), etag: res.headers.get('etag') };
   }
@@ -370,7 +396,7 @@ export function createSyncService({
     const back = settings?.target?.url === url;
     record(url);
     const finish = adopt?.();
-    const { ahead } = mergeState(db, clock, remote, schema, { gone: back ? longGone() : undefined });
+    mergeState(db, clock, remote, schema, { gone: back ? longGone() : undefined });
     finish?.(account, remote);
     const target: SyncTarget = { kind: 'server', fileId: '', name: body.name || new URL(url).host, owner: null, url };
     sentFiles.clear();
@@ -384,7 +410,6 @@ export function createSyncService({
       left: null,
       md5: etag,
       sites: remote.sites,
-      again: ahead,
       unsent: true,
       ...(!back && { syncedAt: null }),
       ...(from && { bridge: { ...from, until: Date.now() + BRIDGE_MS, syncedAt: null, error: null } }),
@@ -399,13 +424,11 @@ export function createSyncService({
     const token = settings?.serverToken;
     if (!target.url || !token) throw new ServerAuthError('No sign-in.');
     let merged = 0;
-    const news = await serverState(target.url, token, due(settings?.again) ? null : settings?.md5);
+    const news = await serverState(target.url, token, settings?.md5);
     if (news) {
-      const { changed, ahead } = takeIn(news.remote, longGone());
-      merged = changed;
-      save({ md5: news.etag, sites: news.remote.sites, again: ahead });
+      merged = takeIn(news.remote, longGone()).changed;
+      save({ md5: news.etag, sites: news.remote.sites });
     }
-    rightTimes();
     let uploaded = false;
     // Carrying changes from a Drive file too, it sends what it took in from there as well as its own.
     const missing = settings?.bridge ? missingAny : missingMine;
@@ -483,9 +506,9 @@ export function createSyncService({
     const finish = adopt?.();
     for (const other of others) mergeState(db, clock, await fetchState(drive, other), schema);
     const remote = await fetchState(drive, keep);
-    const { ahead } = mergeState(db, clock, remote, schema);
+    mergeState(db, clock, remote, schema);
     finish?.(account, remote);
-    save({ target: { ...settings!.target!, fileId: keep.id, name: keep.name }, md5: keep.md5Checksum ?? null, sites: remote.sites, again: ahead, unsent: true });
+    save({ target: { ...settings!.target!, fileId: keep.id, name: keep.name }, md5: keep.md5Checksum ?? null, sites: remote.sites, unsent: true });
     return others;
   }
 
@@ -493,6 +516,7 @@ export function createSyncService({
   async function round(drive: Drive, on: SyncTarget) {
     let target = on;
     let file = await lookUp(drive, target);
+    checkDate('Google');
     let others: DriveFile[] = [];
     if (target.kind === 'personal' && settings?.account && (!settled || file.name === FOLDED_FILE)) {
       others = await settle(drive, settings.account);
@@ -513,13 +537,11 @@ export function createSyncService({
       }
     }
     let merged = 0;
-    if (file.md5Checksum !== settings?.md5 || due(settings?.again)) {
+    if (file.md5Checksum !== settings?.md5) {
       const remote = await fetchState(drive, file);
-      const { changed, ahead } = takeIn(remote, longGone());
-      merged = changed;
-      save({ md5: file.md5Checksum ?? null, sites: remote.sites, again: ahead });
+      merged = takeIn(remote, longGone()).changed;
+      save({ md5: file.md5Checksum ?? null, sites: remote.sites });
     }
-    rightTimes();
     let uploaded = false;
     // Anyone's changes, not just its own: when a device writes over the file without some, whoever
     // has them puts them back, since the device that made them may not open Amble again for weeks.
@@ -547,6 +569,7 @@ export function createSyncService({
     }
     if (b.code === undefined) save({ bridge: (b = { ...b, code: await householdCode(url) }) });
     const file = await lookUp(drive, b.target);
+    checkDate('Google');
     if (file.trashed) {
       save({ bridge: null });
       return 0;
@@ -557,10 +580,10 @@ export function createSyncService({
       await drive.setProperties(b.target.fileId, wanted).catch((err: unknown) => console.warn("Couldn't note the server on the household file:", err));
     }
     let merged = 0;
-    let { md5, sites, again } = b;
-    if (file.md5Checksum !== b.md5 || due(again)) {
+    let { md5, sites } = b;
+    if (file.md5Checksum !== b.md5) {
       const remote = await fetchState(drive, file);
-      ({ changed: merged, ahead: again } = takeIn(remote));
+      merged = takeIn(remote).changed;
       md5 = file.md5Checksum ?? null;
       sites = remote.sites;
     }
@@ -570,7 +593,7 @@ export function createSyncService({
       md5 = (await drive.update(b.target.fileId, await pack(state))).md5Checksum ?? null;
       sites = state.sites;
     }
-    save({ bridge: { ...b, md5, sites, again, syncedAt: Date.now(), error: null } });
+    save({ bridge: { ...b, md5, sites, syncedAt: Date.now(), error: null } });
     return merged;
   }
 
@@ -638,8 +661,9 @@ export function createSyncService({
      */
     connect(token: string, how: { mode: 'personal' } | { mode: 'create'; name: string } | { mode: 'join'; fileId: string }) {
       return serial(async () => {
-        const drive = createDrive(token, fetchImpl);
+        const drive = createDrive(token, ask);
         const { user } = await drive.about();
+        checkDate('Google');
         if (!user.emailAddress) throw new SyncSetupError("Google didn't say which account this is.");
         const account = { email: user.emailAddress.toLowerCase(), name: user.displayName ?? null };
 
@@ -661,7 +685,7 @@ export function createSyncService({
         if (remote && me && takenOut(remote, me, account.email)) throw new SyncSetupError('Someone took you out of this household. Ask them to add you again, then join it.');
         record(file?.id ?? null);
         const finish = adopt?.();
-        const ahead = remote && mergeState(db, clock, remote, schema).ahead;
+        if (remote) mergeState(db, clock, remote, schema);
         finish?.(account, remote);
 
         if (!file) {
@@ -683,7 +707,7 @@ export function createSyncService({
           save({ md5: file.md5Checksum ?? null, sites: remote?.sites ?? {} });
         }
         const target: SyncTarget = { kind, fileId: file.id, name: file.name, owner: file.owners?.[0]?.emailAddress?.toLowerCase() ?? null };
-        save({ target, account, again: ahead, unsent: remote != null, error: null, left: null });
+        save({ target, account, unsent: remote != null, error: null, left: null });
         settled = false;
         await firstRound(() => round(drive, target));
         return service.status();
@@ -700,6 +724,7 @@ export function createSyncService({
     connectServer(how: { url: string; code: string; verifier: string; redirectUri: string }) {
       return serial(async () => {
         const url = serverAddress(how.url);
+        await sameDate(url);
         let res: Response;
         try {
           res = await fetchImpl(`${url}/sync/token`, {
@@ -729,6 +754,7 @@ export function createSyncService({
     pairServer(how: { url: string; code: string; person: { id: string; name: string; email: string } | null; name?: string; device?: string }) {
       return serial(async () => {
         const url = serverAddress(how.url);
+        await sameDate(url);
         let res: Response;
         try {
           res = await fetchImpl(`${url}/sync/pair`, {
@@ -780,7 +806,7 @@ export function createSyncService({
             // from it goes straight on to the server. Its problems are its own; the server's round stands.
             if (settings?.bridge && token && target.url) {
               try {
-                if ((await bridgeRound(createDrive(token, fetchImpl), target.url)) > 0) result.merged += (await serverRound(target)).merged;
+                if ((await bridgeRound(createDrive(token, ask), target.url)) > 0) result.merged += (await serverRound(target)).merged;
               } catch (err) {
                 const b = settings?.bridge;
                 // Out of the household as Drive has it, they've nothing more to do with that file.
@@ -791,7 +817,7 @@ export function createSyncService({
             return { ...result, error: null };
           }
           if (!token) throw new DriveAuthError(401, 'No token.');
-          return { ...(await round(createDrive(token, fetchImpl), target)), error: null };
+          return { ...(await round(createDrive(token, ask), target)), error: null };
         } catch (err) {
           if (!(err instanceof TakenOut)) return { merged: 0, uploaded: false, error: failed(err) };
           // As with a server that signed this device out, what's here stays, and is on its own from now on.

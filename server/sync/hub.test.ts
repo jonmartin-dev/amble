@@ -35,13 +35,16 @@ function server(ai?: Ai) {
   const app = createApp({ db, config: serverConfig, oidc: createOidc(serverConfig), sync, files, ...(ai && { ai }) });
   // The network as the phone sees it: only the server answers. `asked` is every path asked for.
   const asked: string[] = [];
+  const clock = { now: () => Date.now() };
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     if (!url.startsWith(`${HOME}/`)) throw new TypeError('fetch failed');
     asked.push(new URL(url).pathname);
-    return app.request(input instanceof Request ? input : url, init);
+    const res = await app.request(input instanceof Request ? input : url, init);
+    res.headers.set('date', new Date(clock.now()).toUTCString());
+    return res;
   }) as typeof fetch;
-  return { db, sam, ali, sync, app, files, asked, fetchImpl, cookie: (memberId: string) => `almanac_session=${createSession(db, memberId, 'browser')}` };
+  return { db, sam, ali, sync, app, files, asked, clock, fetchImpl, cookie: (memberId: string) => `almanac_session=${createSession(db, memberId, 'browser')}` };
 }
 type Server = ReturnType<typeof server>;
 
@@ -124,6 +127,53 @@ describe('syncing with the household’s own server', () => {
     await alis.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.ali.id)) });
     expect((await alis.call('GET', '/session')).json.member).toMatchObject({ id: home.ali.id });
     expect(await alis.titles()).toEqual(['Buy lightbulbs', 'Call the plumber', 'Clean the gutters', 'Renew the passport']);
+  });
+
+  it('waits while the phone and the server have different dates, whichever of them is wrong, and loses nothing', async () => {
+    const DAY = 86_400_000;
+    const home = server();
+    const [sams, alis] = [phone(home), phone(home)];
+    await sams.call('POST', '/sync/server/connect', { url: HOME, ...(await signIn(home, home.sam.id)) });
+    const { task } = (await sams.call('POST', '/tasks', { title: 'Vet' })).json as { task: { id: string } };
+    const { task: bins } = (await sams.call('POST', '/tasks', { title: 'Bins' })).json as { task: { id: string } };
+    await sams.call('POST', '/sync/run', {});
+    const rename = (d: typeof sams, id: string, title: string) => d.call('PATCH', `/tasks/${id}`, { title });
+    const DIFFERENT = "This device and your server have different dates, so they can't sync. Set the right date on the one that's wrong.";
+    // The server's date is five days behind. The phone, which is right, leaves its own changes as they are.
+    home.clock.now = () => Date.now() - 5 * DAY;
+    await rename(sams, task.id, 'Vet Thursday');
+    const timed = () => sams.db.$client.prepare(`SELECT hlc FROM sync_cells WHERE tbl = 'tasks' AND col = 'title' ORDER BY pk`).all();
+    expect((await sams.call('POST', '/sync/run', {})).json).toMatchObject({ error: DIFFERENT, uploaded: false });
+    const before = timed();
+    await sams.call('POST', '/sync/run', {});
+    expect(timed()).toEqual(before);
+    // Nor does a new phone use up its sign-in on it.
+    const signed = await signIn(home, home.sam.id);
+    expect((await alis.call('POST', '/sync/server/connect', { url: HOME, ...signed })).json.error).toBe(DIFFERENT);
+    expect(home.asked.filter((p) => p === '/sync/token')).toHaveLength(1);
+    home.clock.now = () => Date.now();
+    expect((await alis.call('POST', '/sync/server/connect', { url: HOME, ...signed })).json).toMatchObject({ on: true });
+    expect((await sams.call('POST', '/sync/run', {})).json).toMatchObject({ error: null, uploaded: true });
+
+    // The phone's is five days ahead: what it changed waits, then comes before what was changed after it.
+    const right = Date.now;
+    try {
+      Date.now = () => right() + 5 * DAY;
+      home.clock.now = right;
+      await rename(sams, task.id, 'Vet Friday');
+      await rename(sams, bins.id, 'Bins out');
+      expect((await sams.call('POST', '/sync/run', {})).json.error).toBe(DIFFERENT);
+      home.clock.now = () => Date.now();
+      Date.now = () => right() + DAY / 2;
+      await alis.call('POST', '/sync/run', {});
+      await rename(alis, task.id, 'Vet cancelled');
+      expect((await alis.call('POST', '/sync/run', {})).json.error).toBeNull();
+      Date.now = () => right() + DAY;
+      for (const d of [sams, alis, sams]) expect((await d.call('POST', '/sync/run', {})).json.error).toBeNull();
+      for (const d of [sams, alis]) expect(await d.titles()).toEqual(['Bins out', 'Vet cancelled']);
+    } finally {
+      Date.now = right;
+    }
   });
 
   it("keeps who's an admin when someone else's phone changes it", async () => {

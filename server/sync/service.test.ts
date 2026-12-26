@@ -208,62 +208,84 @@ describe('sync through Google Drive', () => {
     expect(await on(tablet)).toBe(await on(phone));
   });
 
-  it('keeps syncing with a device whose date is days ahead', async () => {
-    const drive = createFakeDrive();
-    const sam = drive.user('sam@example.com', 'Sam');
-    const phone = device(drive, sam);
-    await phone.call('POST', '/device/start', { name: 'Sam' });
-    const { task } = (await phone.call('POST', '/tasks', { title: 'Fix the fence' })).json;
-    await phone.connect({ mode: 'personal' });
-    const tablet = device(drive, sam);
-    await tablet.connect({ mode: 'personal' });
+  /** Runs something on a device whose date is off by some days, `later` days from now. */
+  const dated = async (drive: FakeDrive, off: number, work: () => Promise<unknown>, later = 0) => {
     const right = Date.now;
-    const on = async (days: number, work: () => Promise<unknown>) => {
-      Date.now = () => right() + days * 86_400_000;
-      try {
-        await work();
-      } finally {
-        Date.now = right;
-      }
-    };
-    await on(5, async () => {
-      await tablet.call('PATCH', `/tasks/${task.id}`, { title: 'Mend the fence' });
-      await tablet.call('POST', '/tasks', { title: 'Bins out' });
-      await tablet.run();
-    });
-    await phone.call('POST', '/tasks', { title: 'Call mom' });
-    expect((await phone.run()).json).toMatchObject({ error: null, uploaded: true });
-    expect(await phone.titles()).toEqual(['Bins out', 'Call mom', 'Fix the fence']);
-    // Its date is put right, and its changes reach everyone.
-    expect((await tablet.run()).json.error).toBeNull();
-    await phone.run();
-    for (const d of [phone, tablet]) expect(await d.titles()).toEqual(['Bins out', 'Call mom', 'Mend the fence']);
-  });
-
-  it('takes changes dated ahead in once that day is near, though the file has not changed since', async () => {
-    const drive = createFakeDrive();
-    const sam = drive.user('sam@example.com', 'Sam');
-    const phone = device(drive, sam);
-    await phone.call('POST', '/device/start', { name: 'Sam' });
-    const { task } = (await phone.call('POST', '/tasks', { title: 'Fix the fence' })).json;
-    await phone.connect({ mode: 'personal' });
-    const tablet = device(drive, sam);
-    await tablet.connect({ mode: 'personal' });
-    const right = Date.now;
+    drive.clock.now = () => right() + later * 86_400_000;
+    Date.now = () => right() + (later + off) * 86_400_000;
     try {
-      // The phone's own date is five days behind.
-      Date.now = () => right() + 5 * 86_400_000;
-      await tablet.call('PATCH', `/tasks/${task.id}`, { title: 'Mend the fence' });
-      await tablet.run();
-      Date.now = right;
-      await phone.run();
-      expect(await phone.titles()).toEqual(['Fix the fence']);
-      Date.now = () => right() + 5 * 86_400_000;
-      await phone.run();
-      expect(await phone.titles()).toEqual(['Mend the fence']);
+      await work();
     } finally {
       Date.now = right;
+      drive.clock.now = () => Date.now();
     }
+  };
+  /** One person's phone and tablet, with a task on both. */
+  async function pair() {
+    const drive = createFakeDrive();
+    const sam = drive.user('sam@example.com', 'Sam');
+    const phone = device(drive, sam);
+    await phone.call('POST', '/device/start', { name: 'Sam' });
+    const { task } = (await phone.call('POST', '/tasks', { title: 'Vet' })).json as { task: { id: string } };
+    await phone.connect({ mode: 'personal' });
+    const tablet = device(drive, sam);
+    await tablet.connect({ mode: 'personal' });
+    await phone.run();
+    const { fileId } = (await phone.call('GET', '/sync')).json.target as { fileId: string };
+    const rename = (d: typeof phone, title: string) => d.call('PATCH', `/tasks/${task.id}`, { title });
+    return { drive, sam, phone, tablet, rename, file: () => drive.bytes(fileId) };
+  }
+  const WRONG = "This device's date is wrong, so it can't sync. Set the right date and it carries on by itself.";
+
+  it('waits while its date is days ahead, holding nobody else up, and its changes keep their right order', async () => {
+    const { drive, phone, tablet, rename, file } = await pair();
+    const before = file();
+    await dated(drive, 5, async () => {
+      await rename(tablet, 'Vet Thursday');
+      await tablet.call('POST', '/tasks', { title: 'Bins out' });
+      expect((await tablet.run()).json).toMatchObject({ error: WRONG, uploaded: false });
+    });
+    expect(file()).toBe(before);
+    // Half a day later the phone changes the same task, after the tablet did.
+    await dated(drive, 0, async () => {
+      await rename(phone, 'Vet moved to Friday');
+      expect((await phone.run()).json).toMatchObject({ error: null, uploaded: true });
+    }, 0.5);
+    // The tablet's date is put right the day after.
+    await dated(drive, 0, async () => {
+      expect((await tablet.run()).json.error).toBeNull();
+      await phone.run();
+      for (const d of [phone, tablet]) expect(await d.titles()).toEqual(['Bins out', 'Vet moved to Friday']);
+      // And then it's quiet.
+      for (const d of [phone, tablet, phone]) expect((await d.run()).json).toEqual({ merged: 0, uploaded: false, error: null });
+    }, 1);
+  });
+
+  it('waits while its date is days behind, losing nothing changed meanwhile, there or here', async () => {
+    const { drive, sam, phone, tablet, rename, file } = await pair();
+    await rename(phone, 'Vet Thursday');
+    await phone.run();
+    const before = file();
+    await dated(drive, -3, async () => {
+      await tablet.call('POST', '/tasks', { title: 'Bins out' });
+      expect((await tablet.run()).json).toMatchObject({ error: WRONG, uploaded: false });
+      expect((await tablet.call('GET', '/sync')).json).toMatchObject({ on: true, waiting: true, error: WRONG });
+      // Joining somewhere waits too.
+      expect((await device(drive, sam).connect({ mode: 'personal' })).json.error).toBe(WRONG);
+    });
+    expect(file()).toBe(before);
+    expect((await tablet.run()).json.error).toBeNull();
+    await phone.run();
+    for (const d of [phone, tablet]) expect(await d.titles()).toEqual(['Bins out', 'Vet Thursday']);
+  });
+
+  it('keeps an edit made while its date was behind and nothing was looking', async () => {
+    const { drive, phone, tablet, rename } = await pair();
+    await rename(phone, 'Vet Thursday');
+    await dated(drive, -5, () => rename(phone, 'Vet Friday'));
+    await phone.run();
+    await tablet.run();
+    for (const d of [phone, tablet]) expect(await d.titles()).toEqual(['Vet Friday']);
   });
 
   it("brings nothing back from a device that wasn't opened for longer than removals are kept", async () => {

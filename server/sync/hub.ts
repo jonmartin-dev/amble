@@ -256,7 +256,7 @@ export function registerSyncHub(
       origin: '*',
       allowMethods: ['GET', 'PUT', 'POST', 'DELETE'],
       allowHeaders: ['authorization', 'content-type', 'if-none-match'],
-      exposeHeaders: ['etag', 'amble-ai'],
+      exposeHeaders: ['etag', 'amble-ai', 'date'],
       maxAge: 600,
     }),
   );
