@@ -18,8 +18,7 @@ const noFiles: FileStore = {
 };
 
 /** A phone or laptop running Amble with no server, syncing through the fake Drive. */
-function device(drive: FakeDrive, token: string) {
-  const db = openDatabase(':memory:');
+function device(drive: FakeDrive, token: string, db = openDatabase(':memory:')) {
   const config = deviceConfig(ORIGIN, '', 'America/Chicago');
   const sync = createSyncService({ db, schema: SCHEMA, fetchImpl: drive.fetch, adopt: deviceAdopt(db, config), person: () => deviceMember(db)?.id ?? null });
   const app = createLocalApp({
@@ -194,7 +193,7 @@ describe('sync through Google Drive', () => {
     for (let i = 0; i < 2; i++) for (const d of [phone, laptop]) expect((await d.run()).json.error).toBeNull();
 
     expect(drive.files().map((f) => f.name).sort()).toEqual(['almanac.state', 'almanac.state.folded']);
-    const on = async (d: typeof phone) => (await d.call('GET', '/sync')).json.target.fileId;
+    const on = async (d: { call: typeof phone.call }) => (await d.call('GET', '/sync')).json.target.fileId;
     expect(await on(phone)).toBe(await on(laptop));
     for (const d of [phone, laptop]) {
       expect(await d.titles()).toEqual(['From the laptop', 'From the phone']);
@@ -206,6 +205,20 @@ describe('sync through Google Drive', () => {
     const tablet = device(drive, sam);
     await tablet.connect({ mode: 'personal' });
     expect(await on(tablet)).toBe(await on(phone));
+  });
+
+  it("leaves whoever's on two devices that started at once an admin, whichever of them their row comes from", async () => {
+    const first = { phone: 0, laptop: 0 };
+    while (!first.phone || !first.laptop) {
+      const drive = createFakeDrive();
+      const sam = drive.user('sam@example.com', 'Sam');
+      const [phone, laptop] = [device(drive, sam), device(drive, sam)];
+      for (const d of [phone, laptop]) await d.call('POST', '/device/start', { name: 'Sam' });
+      first[(await phone.me()).id < (await laptop.me()).id ? 'phone' : 'laptop']++;
+      await Promise.all([phone.connect({ mode: 'personal' }), laptop.connect({ mode: 'personal' })]);
+      for (let i = 0; i < 2; i++) for (const d of [phone, laptop]) await d.run();
+      for (const d of [phone, laptop]) expect(await d.me()).toMatchObject({ email: 'sam@example.com', role: 'admin' });
+    }
   });
 
   /** Runs something on a device whose date is off by some days, `later` days from now. */
@@ -288,6 +301,22 @@ describe('sync through Google Drive', () => {
     for (const d of [phone, tablet]) expect(await d.titles()).toEqual(['Vet Friday']);
   });
 
+  it('starts nothing over when a household file could not be made', async () => {
+    const { drive, sam, phone, tablet, rename } = await pair();
+    // Stopped, with a change made since.
+    await phone.call('DELETE', '/sync');
+    await rename(phone, 'Vet Thursday');
+    const answer = drive.fetch;
+    let down = true;
+    const flaky = device({ ...drive, fetch: (input, init) => (down && init?.method === 'POST' ? Promise.reject(new TypeError('fetch failed')) : answer(input, init)) }, sam, phone.db);
+    expect((await flaky.connect({ mode: 'create', name: 'Household' })).json.error).toBe("Couldn't reach Google Drive.");
+    expect((await flaky.call('GET', '/sync')).json.on).toBe(false);
+    down = false;
+    await flaky.connect({ mode: 'personal' });
+    await tablet.run();
+    for (const d of [flaky, tablet]) expect(await d.titles()).toEqual(['Vet Thursday']);
+  });
+
   it("brings nothing back from a device that wasn't opened for longer than removals are kept", async () => {
     const drive = createFakeDrive();
     const samToken = drive.user('sam@example.com', 'Sam');
@@ -300,6 +329,10 @@ describe('sync through Google Drive', () => {
     await sam.run();
     const old = device(drive, samToken);
     await old.connect({ mode: 'personal' });
+    // And one that was stopped, then started again.
+    const stopped = device(drive, samToken);
+    await stopped.connect({ mode: 'personal' });
+    await stopped.call('DELETE', '/sync');
     const kai = ((await sam.call('GET', '/members')).json.members as { id: string; name: string }[]).find((m) => m.name === 'Kai')!;
     await sam.call('DELETE', `/members/${kai.id}`);
     sam.db.$client.prepare(`DELETE FROM list_items`).run();
@@ -312,8 +345,9 @@ describe('sync through Google Drive', () => {
       await sam.run();
       await old.call('POST', '/tasks', { title: 'Opened again' });
       expect((await old.run()).json.error).toBeNull();
+      expect((await stopped.connect({ mode: 'personal' })).json).toMatchObject({ on: true, error: null });
       await sam.run();
-      for (const d of [sam, old]) {
+      for (const d of [sam, old, stopped]) {
         expect(((await d.call('GET', '/members')).json.members as { name: string }[]).map((m) => m.name)).toEqual(['Sam']);
         expect((await d.call('GET', `/lists/${list.id}`)).json.open).toEqual([]);
         expect(await d.titles()).toEqual(['Months later', 'Opened again']);
@@ -528,7 +562,12 @@ describe('who is in a household on Google Drive', () => {
     await sam.run();
     await remove('kai@example.com');
     await share();
+    const { group } = (await kai.call('POST', '/groups', { name: 'Surprises', private: true })).json;
+    await kai.call('POST', '/tasks', { title: 'Cake for Sam', groupId: group.id });
     expect((await kai.run()).json.error).toBeNull();
+    // What they made of their own meanwhile is still theirs.
+    expect(await kai.titles()).toEqual(['Cake for Sam']);
+    expect((await kai.call('GET', '/groups')).json.groups.map((g: { name: string }) => g.name)).toContain('Surprises');
     expect(await kai.me()).toMatchObject({ email: 'kai@example.com', role: 'member' });
     expect(await people(kai)).toEqual({ 'sam@example.com': 'admin', 'kai@example.com': 'member' });
   });

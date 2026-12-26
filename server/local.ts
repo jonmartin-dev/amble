@@ -65,13 +65,21 @@ export function deviceAdopt(db: Db, config: Config): Adopt {
       const me = deviceMember(db)!;
       if (before) keepSettings(db, before, me);
       if (!remote) return;
-      const people = remote.tables.members;
-      const roleAt = people?.cols.indexOf('role') ?? -1;
-      const known = people?.rows.some(([pk]) => pk === JSON.stringify([me.id]));
-      if (!known && people?.rows.some(([, values]) => values[roleAt] === 'admin')) db.update(members).set({ role: 'member' }).where(eq(members.id, me.id)).run();
+      const role = roleThere(remote, me);
+      if (role && role !== me.role) db.update(members).set({ role }).where(eq(members.id, me.id)).run();
       foldDuplicateGroups(db, remote);
     };
   };
+}
+
+/** What someone joining a household is there: what its row for them says, or one more member if it has an admin and none for them. */
+function roleThere(remote: SyncState, me: Member): Member['role'] | null {
+  const people = remote.tables.members;
+  if (!people) return null;
+  const [emailAt, roleAt] = [people.cols.indexOf('email'), people.cols.indexOf('role')];
+  const row = people.rows.find(([pk]) => pk === JSON.stringify([me.id])) ?? people.rows.find(([, values]) => values[emailAt] === me.email);
+  if (row) return row[1][roleAt] === 'admin' ? 'admin' : 'member';
+  return people.rows.some(([, values]) => values[roleAt] === 'admin') ? 'member' : null;
 }
 
 /** How someone set Amble up for themself. */
