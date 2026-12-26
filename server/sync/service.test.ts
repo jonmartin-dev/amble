@@ -301,6 +301,45 @@ describe('sync through Google Drive', () => {
     for (const d of [phone, tablet]) expect(await d.titles()).toEqual(['Vet Friday']);
   });
 
+  it('keeps what was changed after Amble was opened with its date days behind', async () => {
+    const { drive, sam, phone, tablet, rename } = await pair();
+    const { task: bins } = (await phone.call('POST', '/tasks', { title: 'Bins out' })).json as { task: { id: string } };
+    await phone.run();
+    await tablet.run();
+    let again = tablet;
+    await dated(drive, -3, async () => {
+      again = device(drive, sam, tablet.db);
+      await rename(again, 'Vet Friday');
+      expect((await again.call('POST', `/tasks/${bins.id}/archive`, {})).status).toBe(200);
+      await again.call('POST', '/tasks', { title: 'Call mom' });
+      expect((await again.call('GET', '/sync')).json.waiting).toBe(true);
+    });
+    await again.run();
+    await phone.run();
+    await rename(phone, 'Vet on Friday');
+    await phone.run();
+    await again.run();
+    for (const d of [phone, again]) expect(await d.titles()).toEqual(['Call mom', 'Vet on Friday']);
+  });
+
+  it('takes a change made once the date is right again as the later one', async () => {
+    const { drive, sam, phone, tablet, rename } = await pair();
+    for (const reopened of [false, true]) {
+      await dated(drive, 5, () => rename(tablet, 'Vet Thursday'));
+      await dated(drive, 0, async () => {
+        await rename(phone, 'Vet Friday');
+        expect((await phone.run()).json.error).toBeNull();
+      }, 1);
+      await dated(drive, 0, async () => {
+        const again = reopened ? device(drive, sam, tablet.db) : tablet;
+        await rename(again, 'No vet after all');
+        await again.run();
+        await phone.run();
+        for (const d of [phone, again]) expect(await d.titles(), `reopened: ${reopened}`).toEqual(['No vet after all']);
+      }, 1.1);
+    }
+  });
+
   it('starts nothing over when a household file could not be made', async () => {
     const { drive, sam, phone, tablet, rename } = await pair();
     // Stopped, with a change made since.

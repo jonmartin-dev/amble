@@ -57,7 +57,7 @@ export class Clock {
   restart(from: string | null) {
     this.ms = 0;
     this.counter = 0;
-    this.see(from);
+    this.after(from);
   }
 
   /** A new reading, later than every one before it: now, or for a change made earlier, then. */
@@ -72,9 +72,13 @@ export class Clock {
 
   /** Moves the clock past a reading from another device, ignoring malformed or far-future ones. */
   see(hlc: string | null | undefined) {
-    if (!hlc || !isValidHlc(hlc)) return;
+    if (hlc && isValidHlc(hlc) && parse(hlc).ms <= this.maxAcceptableMs()) this.after(hlc);
+  }
+
+  /** Moves the clock past a reading this device goes by already, however far it is from this device's date. */
+  after(hlc: string | null) {
+    if (!hlc) return;
     const { ms, counter } = parse(hlc);
-    if (!Number.isFinite(ms) || !Number.isFinite(counter) || ms > this.maxAcceptableMs()) return;
     if (ms > this.ms || (ms === this.ms && counter > this.counter)) {
       this.ms = ms;
       this.counter = counter;

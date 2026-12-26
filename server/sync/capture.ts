@@ -110,7 +110,8 @@ export function latestReading(db: Db, upTo = 'z', site = ''): string | null {
  * Changes made while this device's date was more than a day ahead have times other copies leave out.
  * Given the right time (`now`) and how far ahead the date was (`by`), if that's known, they get the
  * times they were really made at, in the order they were in: after what this device had heard of by
- * then (`seen`) and its own changes before. Returns whether there were any.
+ * then (`seen`) and its own changes before. One the clock had to count on for was made after the date
+ * was set back, so it gets the time now. Returns whether there were any.
  */
 export function pullBack(db: Db, clock: Clock, now: number, by: number, seen: string[] = []): boolean {
   const client = db.$client;
@@ -121,13 +122,14 @@ export function pullBack(db: Db, clock: Clock, now: number, by: number, seen: st
   if (ahead.length === 0) return false;
   db.transaction(() => {
     clock.restart(latestReading(db, limit, clock.site));
-    for (const hlc of seen) if (hlc <= limit) clock.see(hlc);
+    for (const hlc of seen) if (hlc <= limit) clock.after(hlc);
     for (const { hlc } of ahead) {
-      const then = clock.tick(Math.min(now, parse(hlc).ms - by));
+      const { ms, counter } = parse(hlc);
+      const then = clock.tick(counter ? now : Math.min(now, ms - by));
       client.prepare(`UPDATE sync_cells SET hlc = ? WHERE hlc = ?`).run(then, hlc);
       client.prepare(`UPDATE sync_tombstones SET hlc = ? WHERE hlc = ?`).run(then, hlc);
     }
-    clock.see(latestReading(db, limit));
+    clock.after(latestReading(db, limit));
   });
   return true;
 }

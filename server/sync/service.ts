@@ -217,7 +217,11 @@ export function createSyncService({
   let settings = read();
   const site = settings?.site ?? newSite();
   const clock = new Clock(site);
-  clock.see(latestReading(db));
+  // A device goes on from its own latest change even if its date says that's days away, so what it
+  // changes now counts as later (checkDate puts far-ahead times right). A server has no one to ask
+  // for the right date, and what it sends has to be taken, so it goes by its own.
+  if (hub) clock.see(latestReading(db));
+  else clock.after(latestReading(db));
   // Set up again on every start, so the triggers follow any columns a migration added.
   const recording = () => hub || settings?.target != null || settings?.left != null;
   if (recording()) startCapture(db);
