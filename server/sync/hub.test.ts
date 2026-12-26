@@ -549,6 +549,18 @@ describe('syncing with the household’s own server', () => {
     expect(await state(lost)).toBe(401);
   });
 
+  it('tells the other phones about something from before its phone kept times', async () => {
+    const home = server();
+    const headers = { authorization: `Bearer ${createSession(home.db, home.ali.id, 'test')}` };
+    const get = (etag?: string | null) => home.app.request(`${HOME}/sync/state`, { headers: { ...headers, ...(etag && { 'if-none-match': etag }) } });
+    const etag = (await get()).headers.get('etag');
+    expect((await get(etag)).status).toBe(304);
+    const list = home.db.select().from(groups).where(eq(groups.kind, 'list')).get()!;
+    const state = { v: 1, schema: SCHEMA, sites: {}, tables: { list_items: { cols: ['id', 'group_id', 'name', 'created_at', 'updated_at'], rows: [['["milk"]', ['milk', list.id, 'Milk', 1, 1], ['', '', '', '', '']]], dead: [] } } };
+    expect((await home.app.request(`${HOME}/sync/state`, { method: 'PUT', headers, body: (await pack(state)) as BodyInit })).status).toBe(200);
+    expect((await get(etag)).status).toBe(200);
+  });
+
   it('refuses more than a sign-in or a code needs from someone it does not know', async () => {
     const home = server();
     const big = 'x'.repeat(100_000);
