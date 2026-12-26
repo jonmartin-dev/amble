@@ -7,7 +7,7 @@ import { makeCode } from '../auth/pairing.ts';
 import { createOidc } from '../auth/oidc.ts';
 import { config, type Config } from '../config.ts';
 import { openDatabase, SCHEMA } from '../db/index.ts';
-import { attachments, members, pairCodes, tasks } from '../db/schema.ts';
+import { attachments, members, pairCodes, syncAliases, tasks } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';
 import { createTasks, listTasks } from '../domain/tasks.ts';
 import { createGoogle } from '../lib/google.ts';
@@ -202,12 +202,17 @@ describe('getting into a server with a code', () => {
 
     // A multi-use household migration invite refuses any attempt to claim an admin row.
     const household = makeCode(home.db, { kind: 'invite', role: 'member', by: jo.id, household: true });
-    const escalate = await home.app.request(`${HOME}/sync/pair`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code: household.code, person: { id: jo.id, name: 'Jo', email: jo.email } }),
-    });
-    expect(escalate.status).toBe(400);
+    // That goes for a row that was folded into an admin's too, which any device in the household can say one was.
+    home.db.insert(syncAliases).values({ tbl: 'members', fromPk: '["p-other"]', toPk: JSON.stringify([jo.id]) }).run();
+    for (const person of [{ id: jo.id, name: 'Jo', email: jo.email }, { id: 'p-other', name: 'Mallory', email: 'p-other@device.invalid' }]) {
+      const escalate = await home.app.request(`${HOME}/sync/pair`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: household.code, person }),
+      });
+      expect(escalate.status).toBe(400);
+      expect(((await escalate.json()) as { error: string }).error).toMatch(/an admin there/);
+    }
 
     // Wrong guesses on /auth/code and /sync/pair share one 10-guess bucket per address.
     const ip = '100.64.9.9';
