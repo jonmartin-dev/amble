@@ -266,7 +266,10 @@ describe('a household moving from Google Drive to its own server', () => {
     // server and its invite on the file.
     await alis.call('POST', '/tasks', { title: 'Book the vet' });
     await alis.run();
-    expect((await sams.run()).json.error).toBeNull();
+    const carried = (await sams.run()).json;
+    expect(carried.error).toBeNull();
+    // Sam's app hears that something came in, so it shows it.
+    expect(carried.merged).toBeGreaterThan(0);
     expect(onServer(home)).toContain('Book the vet');
     const noted = drive.files().find((f) => f.id === fileId)!.properties;
     expect(noted[SERVER_PROPERTY]).toBe(HOME);
