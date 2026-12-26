@@ -280,8 +280,8 @@ export interface MergeResult {
  * that span rows are put right again.
  *
  * `gone` is for a copy that was away so long that removals since may have been pruned: each
- * device's latest change in the other copy when this one last looked. What it had then and has now
- * neither as a row nor as removed was removed there, so it goes here too, unless it changed since.
+ * device's latest change in the other copy when this one last looked. What that copy knew, down to
+ * its last change, and has now neither as a row nor as removed was removed there, so it goes here too.
  */
 export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string, { gone }: { gone?: Record<string, string> } = {}): MergeResult {
   let ahead: number | null = null;
@@ -311,7 +311,7 @@ export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string,
         for (const t of SYNCED) {
           const theirs = remote.tables[t.name];
           if (!theirs) continue;
-          if (gone) changed += dropGone(client, t, theirs, gone);
+          if (gone) changed += dropGone(client, t, theirs, knownTo(remote, gone));
           changed += mergeTable(client, t, theirs, record);
         }
       } finally {
@@ -332,17 +332,28 @@ export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string,
   return { changed, ahead: ahead == null ? null : ahead - MAX_FUTURE_SKEW_MS };
 }
 
-/** Takes out rows the other copy had when this one last looked, and has forgotten since (`gone` in mergeState). */
-function dropGone(client: Client, t: SyncedTable, theirs: TableState, seen: Record<string, string>): number {
-  const known = new Set([...theirs.rows, ...theirs.dead].map(([pk]) => pk));
+/**
+ * Whether the other copy had heard of a change. Copies pass on everything they have, so one that has
+ * a device's later change had its earlier ones too. A field from before sync was on has no time to
+ * tell by: the copy had it if it still knows the latest there was when this one last looked (`seen`).
+ * A copy that started over since, or lost what this one last sent, knows neither.
+ */
+function knownTo(remote: SyncState, seen: Record<string, string>) {
+  const has = (hlc: string) => hlc !== '' && hlc <= (remote.sites[siteOf(hlc)] ?? '');
+  const same = has(Object.values(seen).reduce(max, ''));
+  return (hlc: string) => (hlc === '' ? same : has(hlc));
+}
+
+/** Takes out rows the other copy knew all of and has forgotten since, having removed them (`gone` in mergeState). */
+function dropGone(client: Client, t: SyncedTable, theirs: TableState, known: (hlc: string) => boolean): number {
+  const there = new Set([...theirs.rows, ...theirs.dead].map(([pk]) => pk));
+  const cols = syncedColumns(client, t);
   const cells = cellsOf(client, t.name);
   const remove = client.prepare(`DELETE FROM ${quote(t.name)} WHERE ${where(t)}`);
-  const forget = client.prepare(`DELETE FROM sync_cells WHERE tbl = ? AND pk = ?`);
   let dropped = 0;
   for (const [pk] of rowsOf(client, t, t.pk)) {
-    if (known.has(pk) || [...(cells.get(pk)?.values() ?? [])].some((hlc) => hlc && hlc > (seen[siteOf(hlc)] ?? ''))) continue;
+    if (there.has(pk) || !cols.every((c) => known(cells.get(pk)?.get(c) ?? ''))) continue;
     remove.run(...(JSON.parse(pk) as Value[]));
-    forget.run(t.name, pk);
     dropped++;
   }
   return dropped;
