@@ -17,7 +17,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { deviceEmail, isDeviceEmail } from '../auth/members.ts';
-import { guessLimit, NeedsName, NeedsOwnCode, redeemCode } from '../auth/pairing.ts';
+import { guessLimit, NeedsName, NeedsOwnCode, redeemCode, WasRemoved } from '../auth/pairing.ts';
 import { createSession, deleteSession, resolveSession } from '../auth/sessions.ts';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
@@ -93,16 +93,14 @@ export type CodeGuesses = ReturnType<typeof codeGuesses>;
 type Person = { pk: string; id: string; role: Member['role']; email: string };
 const people = (db: Db) => db.$client.prepare(`SELECT json_array(id) AS pk, id, role, email FROM members`).all() as Person[];
 
-/** A field the server kept as it had it, to be put right on the device that sent something else. */
-type Kept = [tbl: string, pk: string, col: string];
+// What a phone may not change isn't taken, and that's all: it isn't sent back as the server's own
+// later word on it. While a household moves here from Google Drive, someone's phone may be carrying
+// what an admin did there, and that admin's own device brings it too, sooner or later.
 
-/** Times fields again as changes here, so the server's are the later ones and win on every device. */
-function retime(db: Db, kept: Kept[]) {
-  const time = db.$client.prepare(`INSERT INTO sync_cells (tbl, pk, col, hlc) VALUES (?, ?, ?, NULL) ON CONFLICT(tbl, pk, col) DO UPDATE SET hlc = NULL`);
-  for (const [tbl, pk, col] of kept) {
-    const t = syncedTable(tbl)!;
-    if (db.$client.prepare(`SELECT 1 FROM ${quote(tbl)} WHERE ${pkExpr(t)} = ?`).get(pk)) time.run(tbl, pk, col);
-  }
+/** Leaves a field as the server has it. With no time of its own it counts as older than anything. */
+function leave(row: SyncState['tables'][string]['rows'][number], at: number, value: string) {
+  row[1][at] = value;
+  row[2][at] = '';
 }
 
 /**
@@ -110,95 +108,63 @@ function retime(db: Db, kept: Kept[]) {
  * into another. Removing it is theirs too, or an admin's, since it goes with someone who's removed.
  * No Amble offers any of these to anyone else. Expects `remote` to have been normalized first.
  */
-function sparePrivateGroups(db: Db, remote: SyncState, by: Member): Kept[] {
-  const kept: Kept[] = [];
+function sparePrivateGroups(db: Db, remote: SyncState, by: Member) {
   const theirs = new Map(
     (db.$client.prepare(`SELECT json_array(id) AS pk, private_to AS owner FROM groups WHERE private_to IS NOT NULL AND private_to != ?`).all(by.id) as { pk: string; owner: string }[]).map((g) => [g.pk, g.owner]),
   );
   remote.aliases = remote.aliases?.filter(([tbl, from]) => tbl !== 'groups' || !theirs.has(from));
   const t = remote.tables.groups;
-  if (!t) return kept;
-  if (by.role !== 'admin') {
-    for (const [pk] of t.dead) if (theirs.has(pk)) kept.push(['groups', pk, 'id']);
-    t.dead = t.dead.filter(([pk]) => !theirs.has(pk));
-  }
+  if (!t) return;
+  if (by.role !== 'admin') t.dead = t.dead.filter(([pk]) => !theirs.has(pk));
   const ownerAt = t.cols.indexOf('private_to');
-  for (const [pk, values] of t.rows) {
-    const owner = theirs.get(pk);
-    if (!owner || ownerAt < 0 || values[ownerAt] === owner) continue;
-    values[ownerAt] = owner;
-    kept.push(['groups', pk, 'private_to']);
+  for (const row of t.rows) {
+    const owner = theirs.get(row[0]);
+    if (owner && ownerAt >= 0 && row[1][ownerAt] !== owner) leave(row, ownerAt, owner);
   }
-  return kept;
 }
 
 /**
  * Takes out of a round from someone else's device what it may not do to the household's people or
  * admin-only household settings: remove someone the server has, fold them into someone else, change
  * their email or role, add an address that could then sign in, or modify household_settings.
- * Returns who was here, and the fields to put right on that device afterwards. Expects `remote` to
- * have been normalized first.
+ * Returns who was here. Expects `remote` to have been normalized first.
  */
 function sparePeople(db: Db, remote: SyncState) {
   const before = new Map(people(db).map((p) => [p.pk, p]));
   const emails = new Set([...before.values()].map((p) => p.email));
-  const redo: Kept[] = [];
   // Two rows that really are one person (the same email) still fold, from the rows themselves.
   remote.aliases = remote.aliases?.filter(([tbl, from]) => tbl !== 'household_settings' && (tbl !== 'members' || !before.has(from)));
   // Non-admins may not change household_settings (such as shared AI endpoints or keys).
-  if (remote.tables.household_settings) {
-    const existing = new Set(
-      (db.$client.prepare(`SELECT json_array(key) AS pk FROM household_settings`).all() as { pk: string }[]).map((r) => r.pk),
-    );
-    for (const [pk] of remote.tables.household_settings.rows) if (existing.has(pk)) redo.push(['household_settings', pk, 'value']);
-    for (const [pk] of remote.tables.household_settings.dead) if (existing.has(pk)) redo.push(['household_settings', pk, 'key']);
-    delete remote.tables.household_settings;
-  }
+  delete remote.tables.household_settings;
   const t = remote.tables.members;
-  if (!t) return { before, redo };
-  for (const [pk] of t.dead) if (before.has(pk)) redo.push(['members', pk, 'id']);
+  if (!t) return before;
   t.dead = t.dead.filter(([pk]) => !before.has(pk));
   const emailAt = t.cols.indexOf('email');
   const roleAt = t.cols.indexOf('role');
-  for (const [pk, values] of t.rows) {
+  for (const row of t.rows) {
+    const [pk, values] = row;
     const was = before.get(pk);
     if (!was) {
-      if (roleAt >= 0 && values[roleAt] === 'admin') {
-        values[roleAt] = 'member';
-        redo.push(['members', pk, 'role']);
-      }
+      if (roleAt >= 0 && values[roleAt] === 'admin') leave(row, roleAt, 'member');
       // Whoever has an address in the household can sign in, so only an admin adds one. Someone
       // here already keeps theirs, and the two become one person.
-      if (emailAt >= 0 && !emails.has(String(values[emailAt])) && !isDeviceEmail(String(values[emailAt]))) {
-        values[emailAt] = deviceEmail(String((JSON.parse(pk) as unknown[])[0]));
-        redo.push(['members', pk, 'email']);
-      }
+      const email = String(values[emailAt]);
+      if (emailAt >= 0 && !emails.has(email) && !isDeviceEmail(email)) leave(row, emailAt, deviceEmail(String((JSON.parse(pk) as unknown[])[0])));
       continue;
     }
-    if (emailAt >= 0 && values[emailAt] !== was.email) {
-      values[emailAt] = was.email;
-      redo.push(['members', pk, 'email']);
-    }
-    if (roleAt >= 0 && values[roleAt] !== was.role) {
-      values[roleAt] = was.role;
-      redo.push(['members', pk, 'role']);
-    }
+    if (emailAt >= 0 && values[emailAt] !== was.email) leave(row, emailAt, was.email);
+    if (roleAt >= 0 && values[roleAt] !== was.role) leave(row, roleAt, was.role);
   }
-  return { before, redo };
+  return before;
 }
 
-/**
- * After that round: who's an admin goes back (someone new is a member, and someone folded into
- * another row keeps their role there), and the fields sparePeople kept are timed again, so every
- * device, the one that sent the round included, takes the server's.
- */
-function keepPeople(db: Db, { before, redo }: ReturnType<typeof sparePeople>) {
+/** After that round: who's an admin goes back. Someone new is a member, and someone folded into another row keeps their role there. */
+function keepRoles(db: Db, before: Map<string, Person>) {
   const folded = db.$client.prepare(`SELECT from_pk, to_pk FROM sync_aliases WHERE tbl = 'members'`).all() as { from_pk: string; to_pk: string }[];
   for (const p of people(db)) {
     const role = before.get(p.pk)?.role ?? (folded.some((a) => a.to_pk === p.pk && before.get(a.from_pk)?.role === 'admin') ? 'admin' : 'member');
     if (p.role !== role) db.update(members).set({ role }).where(eq(members.id, p.id)).run();
   }
-  retime(db, redo);
 }
 
 export const WRONG_CODE = "That code doesn't work. Codes work once and last 10 minutes, so make a new one and try again.";
@@ -286,7 +252,7 @@ export function registerSyncHub(
       member = redeemCode(db, config, code, { ...person, name: person?.name || name });
     } catch (err) {
       if (err instanceof NeedsName) return c.json({ error: err.message, needName: true }, 400);
-      if (err instanceof NeedsOwnCode) return c.json({ error: err.message }, 400);
+      if (err instanceof NeedsOwnCode || err instanceof WasRemoved) return c.json({ error: err.message }, 400);
       throw err;
     }
     if (!member) {
@@ -342,8 +308,8 @@ export function registerSyncHub(
     // Anyone in the household may change what it shares, but only its owner's device what a private
     // group shows, and only an admin's who's in the household, who's an admin, how each person signs
     // in, and household_settings.
-    const kept = sparePrivateGroups(db, remote, member);
-    const spared = member.role === 'admin' ? null : sparePeople(db, remote);
+    sparePrivateGroups(db, remote, member);
+    const before = member.role === 'admin' ? null : sparePeople(db, remote);
     const seen = new Set(filesFor(member.id).flatMap((f) => f.given));
     try {
       mergeState(db, service.clock, remote, schema);
@@ -352,8 +318,7 @@ export function registerSyncHub(
       if (err instanceof InvalidSyncState) return c.json({ error: "That isn't Amble's sync data." }, 400);
       throw err;
     }
-    if (spared) keepPeople(db, spared);
-    retime(db, kept);
+    if (before) keepRoles(db, before);
     // A file the round newly shows this person, by adding it or by moving its task out of someone's
     // private group, doesn't show that they have it: its hash is in everyone's sync data. So the
     // bytes wait until a device sends them, as the one a file was added on does next.
