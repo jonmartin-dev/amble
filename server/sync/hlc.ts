@@ -60,9 +60,9 @@ export class Clock {
     this.see(from);
   }
 
-  /** A new reading, later than every one before it. */
-  tick(): string {
-    const wall = Math.min(MAX_MS, Math.max(0, this.now()));
+  /** A new reading, later than every one before it: now, or for a change made earlier, then. */
+  tick(at = this.now()): string {
+    const wall = Math.min(MAX_MS, Math.max(0, at));
     if (wall > this.ms) {
       this.ms = wall;
       this.counter = 0;

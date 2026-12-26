@@ -4,7 +4,7 @@
 // whatever order they arrive. A row is gone if its removal is later than every change to it.
 import type { Db } from '../db/open.ts';
 import { pkExpr, quote, setRecording, stamp, syncedColumns } from './capture.ts';
-import { formatHlc, isValidHlc, MAX_FUTURE_SKEW_MS, parse as parseHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
+import { formatHlc, isValidHlc, parse as parseHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
 import { SYNCED, type SyncedTable } from './tables.ts';
 
 type Client = Db['$client'];
@@ -59,14 +59,10 @@ function checkHlc(raw: unknown, allowEmpty: boolean): string {
  * Validates an incoming sync payload and puts every primary key and alias into SQLite's canonical
  * json_array() form, rejecting duplicate columns and malformed HLCs before any guard or merge looks
  * at it. A time past `maxMs` is from a device whose date is wrong: that change counts as older than
- * any other, and that removal isn't one yet, so everything else still comes in. `ahead` hears of each.
+ * any other, and that removal isn't one yet, so everything else still comes in.
  */
-export function normalizeSyncState(raw: unknown, maxMs = Infinity, ahead: (ms: number) => void = () => {}): SyncState {
-  const tooFar = (hlc: string) => {
-    const ms = hlc ? parseHlc(hlc).ms : 0;
-    if (ms > maxMs) ahead(ms);
-    return ms > maxMs;
-  };
+export function normalizeSyncState(raw: unknown, maxMs = Infinity): SyncState {
+  const tooFar = (hlc: string) => hlc !== '' && parseHlc(hlc).ms > maxMs;
   if (!isPlain(raw) || raw.v !== 1 || typeof raw.schema !== 'string' || raw.schema.length > 100 || !isPlain(raw.sites) || !isPlain(raw.tables)) {
     throw new InvalidSyncState("That isn't Amble's sync data.");
   }
@@ -266,8 +262,6 @@ const where = (t: SyncedTable) => t.pk.map((c) => `${quote(c)} = ?`).join(' AND 
 export interface MergeResult {
   /** Rows added, changed or removed here. */
   changed: number;
-  /** When the first change left out for its time being too far ahead would come in, if any was. */
-  ahead: number | null;
 }
 
 /**
@@ -282,8 +276,7 @@ export interface MergeResult {
  * its last change, and has now neither as a row nor as removed was removed there, so it goes here too.
  */
 export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string, { gone }: { gone?: Record<string, string> } = {}): MergeResult {
-  let ahead: number | null = null;
-  const remote = normalizeSyncState(raw, clock.maxAcceptableMs(), (ms) => (ahead = Math.min(ahead ?? ms, ms)));
+  const remote = normalizeSyncState(raw, clock.maxAcceptableMs());
   if (remote.schema > schema) throw new NewerSchema(`That copy was written by a newer Amble (${remote.schema}).`);
   // Local changes get their times first, so they can be weighed against the incoming ones.
   stamp(db, clock);
@@ -327,7 +320,7 @@ export function mergeState(db: Db, clock: Clock, raw: SyncState, schema: string,
     if (enforced) client.pragma('foreign_keys = ON');
   }
   stamp(db, clock);
-  return { changed, ahead: ahead == null ? null : ahead - MAX_FUTURE_SKEW_MS };
+  return { changed };
 }
 
 /**

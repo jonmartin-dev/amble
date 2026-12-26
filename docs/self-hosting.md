@@ -140,6 +140,7 @@ Start with `deploy/setup.sh --check`. Each `[fix]` line says what to change. The
 | Not reachable at your address | Step 4: the proxy or Tailscale isn't sending the address to the server's port. |
 | That code doesn't work | Codes work once and run out (10 minutes, or a day for the setup script's). Make a new one. |
 | Too many codes that didn't work | Wait a few minutes. A run of wrong codes from one place is turned away for a while. |
+| This device and your server have different dates | They're more than a day apart, and Amble goes by the date to tell which change is newer. Set the right date on the one that's wrong, then sync again. |
 | data/ and secrets/ have to belong to the container's user | `sudo chown -R 1000:1000 data secrets` |
 
 With a sign-in provider, [sign-in.md](sign-in.md#when-sign-in-fails) explains what each sign-in message means.

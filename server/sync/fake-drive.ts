@@ -25,6 +25,8 @@ export function createFakeDrive() {
   const users = new Map<string, { email: string; name: string }>();
   const files = new Map<string, FakeFile>();
   let next = 0;
+  /** What time it is for Google, which may not be what a device thinks. */
+  const clock = { now: () => Date.now() };
   /** Sharing emails Google would have sent. */
   const sent: { to: string; fileId: string; message: string }[] = [];
 
@@ -67,7 +69,7 @@ export function createFakeDrive() {
     return { meta, bytes: body.slice(start, end) };
   }
 
-  const fetchImpl: typeof fetch = async (input, init) => {
+  const answer: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const method = init?.method ?? 'GET';
     const token = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '';
@@ -152,8 +154,15 @@ export function createFakeDrive() {
     return fail(405, 'Not allowed.');
   };
 
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const res = await answer(input, init);
+    res.headers.set('date', new Date(clock.now()).toUTCString());
+    return res;
+  };
+
   return {
     fetch: fetchImpl,
+    clock,
     sent,
     /** Someone with a Google account; their token is the one Amble gets after they say yes. */
     user(email: string, name: string) {

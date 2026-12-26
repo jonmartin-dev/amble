@@ -3,7 +3,7 @@
 // single clock reading. Working that way, nothing in the database calls back into JavaScript, so
 // any process can write to it: the connector, a migration, the command-line tools.
 import type { Db } from '../db/open.ts';
-import { formatHlc, SITE_LENGTH, siteOf, type Clock } from './hlc.ts';
+import { formatHlc, MAX_FUTURE_SKEW_MS, parse, SITE_LENGTH, type Clock } from './hlc.ts';
 import { SYNCED, type SyncedTable } from './tables.ts';
 
 type Client = Db['$client'];
@@ -98,37 +98,36 @@ export function stamp(db: Db, clock: Clock): number {
   return pending;
 }
 
-/** The latest reading in the database (up to one, if given), so a restarted clock carries on after it. */
-export function latestReading(db: Db, upTo = 'z'): string | null {
+/** The latest reading in the database (up to one, or of one device, if given), so a restarted clock carries on after it. */
+export function latestReading(db: Db, upTo = 'z', site = ''): string | null {
   const row = db.$client
-    .prepare(`SELECT max(h) AS h FROM (SELECT max(hlc) AS h FROM sync_cells WHERE hlc <= ? UNION ALL SELECT max(hlc) FROM sync_tombstones WHERE hlc <= ?)`)
-    .get(upTo, upTo) as { h: string | null };
+    .prepare(`SELECT max(h) AS h FROM (SELECT max(hlc) AS h FROM sync_cells WHERE hlc <= ? AND hlc LIKE ? UNION ALL SELECT max(hlc) FROM sync_tombstones WHERE hlc <= ? AND hlc LIKE ?)`)
+    .get(upTo, `%${site}`, upTo, `%${site}`) as { h: string | null };
   return row.h;
 }
 
 /**
- * Changes made while this device's date was days ahead have times other copies leave out until that
- * day comes. Once the date is right again, they become changes made now, in the order they were in.
- * Returns whether there were any. If other devices' changes are ahead too, it's this one's date
- * that's behind (a server that started before it knew the time), and with none of theirs there's no
- * telling which it is, and nobody waiting, so then everything stays as it is.
+ * Changes made while this device's date was more than a day ahead have times other copies leave out.
+ * Given the right time (`now`) and how far ahead the date was (`by`), if that's known, they get the
+ * times they were really made at, in the order they were in: after what this device had heard of by
+ * then (`seen`) and its own changes before. Returns whether there were any.
  */
-export function pullBack(db: Db, clock: Clock): boolean {
+export function pullBack(db: Db, clock: Clock, now: number, by: number, seen: string[] = []): boolean {
   const client = db.$client;
-  const limit = formatHlc(clock.maxAcceptableMs(), 36 ** 4 - 1, 'zzzzzzzz');
-  const ahead = client.prepare(`SELECT hlc FROM sync_cells WHERE hlc > ? UNION SELECT hlc FROM sync_tombstones WHERE hlc > ? ORDER BY hlc`).all(limit, limit) as { hlc: string }[];
-  if (ahead.length === 0 || ahead.some(({ hlc }) => siteOf(hlc) !== clock.site)) return false;
-  const others = client
-    .prepare(`SELECT 1 FROM sync_cells WHERE substr(hlc, -${SITE_LENGTH}) <> ? UNION ALL SELECT 1 FROM sync_tombstones WHERE substr(hlc, -${SITE_LENGTH}) <> ? LIMIT 1`)
-    .get(clock.site, clock.site);
-  if (!others) return false;
+  const limit = formatHlc(now + MAX_FUTURE_SKEW_MS, 36 ** 4 - 1, 'zzzzzzzz');
+  const ahead = client
+    .prepare(`SELECT hlc FROM (SELECT hlc FROM sync_cells WHERE hlc > ? UNION SELECT hlc FROM sync_tombstones WHERE hlc > ?) WHERE substr(hlc, -${SITE_LENGTH}) = ? ORDER BY hlc`)
+    .all(limit, limit, clock.site) as { hlc: string }[];
+  if (ahead.length === 0) return false;
   db.transaction(() => {
-    clock.restart(latestReading(db, limit));
+    clock.restart(latestReading(db, limit, clock.site));
+    for (const hlc of seen) if (hlc <= limit) clock.see(hlc);
     for (const { hlc } of ahead) {
-      const now = clock.tick();
-      client.prepare(`UPDATE sync_cells SET hlc = ? WHERE hlc = ?`).run(now, hlc);
-      client.prepare(`UPDATE sync_tombstones SET hlc = ? WHERE hlc = ?`).run(now, hlc);
+      const then = clock.tick(Math.min(now, parse(hlc).ms - by));
+      client.prepare(`UPDATE sync_cells SET hlc = ? WHERE hlc = ?`).run(then, hlc);
+      client.prepare(`UPDATE sync_tombstones SET hlc = ? WHERE hlc = ?`).run(then, hlc);
     }
+    clock.see(latestReading(db, limit));
   });
   return true;
 }

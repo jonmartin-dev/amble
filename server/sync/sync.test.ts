@@ -167,67 +167,44 @@ describe('sync', () => {
     }
   });
 
-  it("goes on syncing with a device whose date is days ahead, and takes its changes once the date's right", () => {
+  it("leaves out what a device whose date is days ahead changed, and takes it once it has its right times", () => {
     const { a, b } = household();
-    const [fence, shed] = createTasks(a.db, a.actor(), [{ title: 'Fix the fence' }, { title: 'Paint the shed' }]);
+    const [fence, shed, gate] = createTasks(a.db, a.actor(), [{ title: 'Fix the fence' }, { title: 'Paint the shed' }, { title: 'Oil the gate' }]);
     const c = device('cccc', a);
     exchange(a, b, c);
+    const seen = Object.values(a.state().sites);
     const DAY = 86_400_000;
-    // B's date is ten days on. It renames one task, removes another, and adds one.
+    const start = 1_800_000_000_000;
+    // B's date is ten days on. It renames two tasks, removes another, and adds one.
     b.later(10 * DAY);
     updateTask(b.db, b.actor(), fence!.id, { title: 'Mend the fence' });
+    updateTask(b.db, b.actor(), gate!.id, { title: 'Grease the gate' });
     b.db.delete(tasks).where(eq(tasks.id, shed!.id)).run();
     const [bins] = createTasks(b.db, b.actor(), [{ title: 'Bins out' }]);
     a.later(60_000);
-    createTasks(a.db, a.actor(), [{ title: 'Call mom' }]);
-    const taken = a.take(b.state());
-    // When A's date gets within a day of B's, it's worth another look.
-    expect(taken.ahead).toBe(1_800_000_000_000 + 9 * DAY);
-    c.take(b.state());
+    // A's change to the gate came after B's.
+    a.later(DAY / 2);
+    updateTask(a.db, a.actor(), gate!.id, { title: 'Replace the gate' });
     exchange(a, b, c);
     const titles = (d: Device) => d.db.select().from(tasks).all().map((t) => t.title).sort();
     // What's new comes in; what it changed waits, and no one is stuck.
-    for (const d of [a, c]) expect(titles(d)).toEqual(['Bins out', 'Call mom', 'Fix the fence', 'Paint the shed']);
-    expect(titles(b)).toEqual(['Bins out', 'Call mom', 'Mend the fence']);
+    for (const d of [a, c]) expect(titles(d)).toEqual(['Bins out', 'Fix the fence', 'Paint the shed', 'Replace the gate']);
     // None of the others' own times ran ahead with it.
-    a.later();
     updateTask(a.db, a.actor(), bins!.id, { title: 'Bins out tonight' });
-    expect(Object.values(a.state().sites).every((hlc) => parse(hlc).ms < 1_800_000_000_000 + DAY)).toBe(true);
+    expect(Object.values(a.state().sites).every((hlc) => parse(hlc).ms < start + DAY)).toBe(true);
 
-    // B's date is put right: its changes are from now on ordinary ones, in the order they were made.
-    b.later(-10 * DAY + 3 * 60_000);
-    expect(pullBack(b.db, b.clock)).toBe(true);
-    expect(pullBack(b.db, b.clock)).toBe(false);
+    // B's date is put right, a day on: its changes get the times they were made at, in the order they were made.
+    b.later(-10 * DAY + DAY);
+    expect(pullBack(b.db, b.clock, start + DAY, 10 * DAY, seen)).toBe(true);
+    expect(pullBack(b.db, b.clock, start + DAY, 10 * DAY, seen)).toBe(false);
     exchange(a, b, c);
-    for (const d of [a, b, c]) expect(titles(d)).toEqual(['Bins out', 'Call mom', 'Mend the fence']);
+    for (const d of [a, b, c]) expect(titles(d)).toEqual(['Bins out tonight', 'Mend the fence', 'Replace the gate']);
     expect(contents(b.db)).toEqual(contents(a.db));
     expect(contents(c.db)).toEqual(contents(a.db));
-    b.later();
+    c.later(DAY);
     updateTask(b.db, b.actor(), fence!.id, { title: 'Fence, again' });
     exchange(a, b, c);
     expect(titles(c)).toContain('Fence, again');
-  });
-
-  it("leaves its changes as they are when it's this device's date that is behind", () => {
-    const { a, b } = household();
-    createTasks(a.db, a.actor(), [{ title: 'Fix the fence' }]);
-    exchange(a, b);
-    b.later();
-    createTasks(b.db, b.actor(), [{ title: 'Call mom' }]);
-    stamp(b.db, b.clock);
-    const before = b.state();
-    // A server that starts before it knows the time, years back.
-    b.later(-3 * 365 * 86_400_000);
-    expect(pullBack(b.db, b.clock)).toBe(false);
-    expect(b.state()).toEqual(before);
-    // With only its own changes to go by, there's no telling.
-    const alone = device('dddd');
-    alone.later(10 * 86_400_000);
-    startCapture(alone.db);
-    alone.db.insert(members).values({ email: 'jo@example.com', name: 'Jo', timezone: 'America/Chicago' }).run();
-    stamp(alone.db, alone.clock);
-    alone.later(-10 * 86_400_000);
-    expect(pullBack(alone.db, alone.clock)).toBe(false);
   });
 
   it("keeps what another copy may never have had, however long it's been", () => {
