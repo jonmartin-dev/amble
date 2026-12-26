@@ -103,6 +103,8 @@ interface Bridge {
   sites: Record<string, string>;
   /** The household's invite to the server, put on the file for the others: null when this person can't make one, missing until the server's been asked. */
   code?: string | null;
+  /** Who was in the household when that was last looked at. */
+  people?: string[];
   until: number;
   syncedAt: number | null;
   error: string | null;
@@ -637,7 +639,10 @@ export function createSyncService({
       save({ bridge: null });
       return 0;
     }
-    if (b.code === undefined) save({ bridge: (b = { ...b, code: await householdCode(url) }) });
+    // Taking someone out ends the invite on the server, since they may still have it, so then it takes a new one.
+    const people = db.select({ id: members.id }).from(members).all().map((m) => m.id);
+    if (b.code === undefined || (b.code && b.people?.some((id) => !people.includes(id)))) b = { ...b, code: await householdCode(url) };
+    save({ bridge: (b = { ...b, people }) });
     const file = await lookUp(drive, b.target);
     checkDate('Google');
     if (file.trashed) {

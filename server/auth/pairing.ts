@@ -186,11 +186,6 @@ function newMember(db: Db, config: Config, who: Newcomer & { name: string }, rol
   return member;
 }
 
-/** Takes away the invites for a household moving from Google Drive, the only codes that work more than once. */
-export function endHouseholdCodes(db: Db) {
-  db.delete(pairCodes).where(and(eq(pairCodes.kind, 'invite'), isNull(pairCodes.usesLeft))).run();
-}
-
 /**
  * Wrong codes from one place: after this many in a window, it's turned away until the window passes.
  * In memory, so a restart forgets; the codes' own short life does the rest.
