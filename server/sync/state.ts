@@ -141,7 +141,8 @@ function rowsOf(client: Client, t: SyncedTable, cols: string[]) {
 
 /**
  * Compact fingerprint of the current synced state, computed from indexed sync metadata without
- * exporting or serializing every table. Changes whenever any synced cell, tombstone, or alias changes.
+ * exporting or serializing every table. Changes whenever any synced cell, tombstone, or alias
+ * changes, or a row comes in, which may have no time from before its device recorded changes.
  */
 export function stateFingerprint(db: Db, clock: Clock, schema: string): string {
   stamp(db, clock);
@@ -161,10 +162,7 @@ export function stateFingerprint(db: Db, clock: Clock, schema: string): string {
          (SELECT count(*) FROM sync_cells) AS cells,
          (SELECT count(*) FROM sync_tombstones) AS dead,
          (SELECT count(*) FROM sync_aliases) AS aliases,
-         (SELECT count(*) FROM members) AS members,
-         (SELECT count(*) FROM tasks) AS tasks,
-         (SELECT count(*) FROM groups) AS groups,
-         (SELECT count(*) FROM reminders) AS reminders`,
+         ${SYNCED.map((t) => `(SELECT count(*) FROM ${quote(t.name)}) AS ${quote(t.name)}`).join(', ')}`,
     )
     .get() as Record<string, number>;
   return JSON.stringify([schema, counts, sites]);
