@@ -7,7 +7,7 @@
 // calls itself, merging what a device sends into its own copy, so nothing is ever overwritten. It
 // also keeps the bytes of files on tasks, which Drive can't share: each device sends it the files
 // added there, and fetches the rest when someone opens them.
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { AiEffort, AiProviderId } from '../../shared/ai.ts';
 import { isAllowedEndpointUrl } from '../../shared/links.ts';
 import type { RemoteAi } from '../ai/client.ts';
@@ -306,6 +306,17 @@ export function createSyncService({
     return mergeState(db, clock, { ...remote, aliases }, schema, { gone });
   }
 
+  /**
+   * Joining somewhere, whoever it has is themself there, even if their row was folded into another
+   * where this copy was before. Someone removed there, with no row to fold into, is still removed.
+   */
+  function theirPeople(remote: SyncState) {
+    for (const [pk] of remote.tables.members?.rows ?? []) {
+      const folded = db.delete(syncAliases).where(and(eq(syncAliases.tbl, 'members'), eq(syncAliases.fromPk, pk))).run();
+      if (folded.changes) db.$client.prepare(`DELETE FROM sync_tombstones WHERE tbl = 'members' AND pk = ?`).run(pk);
+    }
+  }
+
   /** Whether another copy has someone, as themself or as the row they were folded into. */
   const isThere = (remote: SyncState, pk: string) => remote.tables.members?.rows.some(([p]) => p === foldedInto(remote.aliases, 'members', pk)) ?? false;
 
@@ -467,6 +478,7 @@ export function createSyncService({
     const { remote, etag } = (await serverState(url, body.token))!;
     const back = wasOn(url);
     record(url);
+    theirPeople(remote);
     const finish = adopt?.();
     merge(remote, back ? longGone() : undefined, mine(), body.member.id && pkOf(body.member.id));
     finish?.(account, remote);
@@ -786,7 +798,10 @@ export function createSyncService({
         }
         record(file.id);
         const finish = adopt?.();
-        if (remote) merge(remote, gone, me, again?.pk);
+        if (remote) {
+          theirPeople(remote);
+          merge(remote, gone, me, again?.pk);
+        }
         finish?.(account, remote);
         const target: SyncTarget = { kind, fileId: file.id, name: file.name, owner: file.owners?.[0]?.emailAddress?.toLowerCase() ?? null };
         save({ target, account, md5: file.md5Checksum ?? null, sites: remote?.sites ?? {}, unsent: true, error: null, left: null, ...(!back && { syncedAt: null }) });

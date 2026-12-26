@@ -646,6 +646,30 @@ describe('who is in a household on Google Drive', () => {
     expect(await people(sam)).toEqual({ 'sam@example.com': 'admin', 'kai@example.com': 'member' });
   });
 
+  it('knows someone who goes from the household to their own copy and back, every time', async () => {
+    const { drive, sam, kaiToken, fileId, share, people } = await household();
+    const phone = device(drive, kaiToken);
+    await phone.call('POST', '/device/start', { name: 'Kai' });
+    await phone.connect({ mode: 'personal' });
+    const { group } = (await phone.call('POST', '/groups', { name: 'Surprises', private: true })).json;
+    await phone.call('POST', '/tasks', { title: 'Cake for Sam', groupId: group.id });
+    await share();
+    for (let i = 0; i < 3; i++) {
+      expect((await phone.connect({ mode: 'join', fileId })).json, `back ${i}`).toMatchObject({ on: true, error: null });
+      await sam.run();
+      expect((await phone.run()).json.error).toBeNull();
+      expect(await people(sam)).toEqual({ 'sam@example.com': 'admin', 'kai@example.com': 'member' });
+      expect(await people(phone)).toEqual(await people(sam));
+      expect(await phone.me()).toMatchObject({ email: 'kai@example.com', role: 'member' });
+      expect(await phone.titles()).toEqual(['Cake for Sam']);
+      expect(await sam.titles()).toEqual([]);
+      await phone.call('DELETE', '/sync');
+      expect((await phone.connect({ mode: 'personal' })).json).toMatchObject({ on: true, error: null });
+      expect(await phone.me()).toMatchObject({ email: 'kai@example.com' });
+      expect(await phone.titles()).toEqual(['Cake for Sam']);
+    }
+  });
+
   it('carries on as the same person when they were taken out and added again before their phone heard', async () => {
     const { drive, sam, kaiToken, fileId, share, people, remove } = await household();
     await share();
