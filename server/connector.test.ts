@@ -296,6 +296,9 @@ describe('connecting Claude', () => {
     const torn = await request('/oauth/token', { method: 'POST', headers: { 'content-type': 'multipart/form-data' }, body: 'not a form' });
     expect(torn.status).toBe(400);
     expect(await torn.json()).toMatchObject({ error: expect.any(String) });
+    for (const path of ['/oauth/token', '/oauth/revoke']) {
+      for (const body of ['null', '"x"', '3']) expect((await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status, `${path} ${body}`).toBeLessThan(500);
+    }
   });
 
   it('disconnecting from Amble revokes every token', async () => {
