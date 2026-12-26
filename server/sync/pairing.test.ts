@@ -372,6 +372,40 @@ describe('a household moving from Google Drive to its own server', () => {
     for (const d of [alis, sams, tablet, laptop, sams]) expect((await d.run()).json).toMatchObject({ uploaded: false });
   });
 
+  it('knows someone who goes from the server to their own copy and back, every time', async () => {
+    const home = server();
+    const drive = createFakeDrive();
+    const sams = phone(home);
+    await sams.call('POST', '/device/start', { name: 'Sam' });
+    await sams.pair(adminCode(home));
+    const laptop = phone(home);
+    await laptop.pair((await sams.code('someone')).code, 'Ali');
+    const ali = (await laptop.me()).id;
+    // Ali's tablet has a copy of its own in Ali's Drive. The phone knows Ali from the server first.
+    const token = drive.user('ali@example.com', 'Ali Kim');
+    const tablet = phone(home, drive, token);
+    await tablet.call('POST', '/device/start', { name: 'Ali' });
+    const { group } = (await tablet.call('POST', '/groups', { name: 'Surprises', private: true })).json;
+    await tablet.call('POST', '/tasks', { title: 'Cake for Sam', groupId: group.id });
+    await tablet.connect({ mode: 'personal' });
+    const alis = phone(home, drive, token);
+    await alis.pair((await laptop.code('me')).code);
+    await alis.call('DELETE', '/sync');
+    await alis.connect({ mode: 'personal' });
+    expect(await alis.titles()).toEqual(['Cake for Sam']);
+    for (let i = 0; i < 3; i++) {
+      expect((await alis.pair((await laptop.code('me')).code)).json, `there ${i}`).toMatchObject({ on: true, error: null });
+      for (let n = 0; n < 2; n++) for (const d of [alis, laptop, sams]) expect((await d.run()).json.error).toBeNull();
+      for (const db of [home.db, alis.db, laptop.db, sams.db]) expect(db.select({ name: members.name }).from(members).all().map((m) => m.name).sort(), `there ${i}`).toEqual(['Ali', 'Sam']);
+      expect((await alis.me()).id).toBe(ali);
+      expect(await alis.titles()).toEqual(['Cake for Sam']);
+      await alis.call('DELETE', '/sync');
+      expect((await alis.connect({ mode: 'personal' })).json, `back ${i}`).toMatchObject({ on: true, error: null });
+      expect(await alis.me()).toMatchObject({ email: 'ali@example.com' });
+      expect(await alis.titles()).toEqual(['Cake for Sam']);
+    }
+  });
+
   it("takes what an admin did on Drive from the admin's own device, though someone else's brought it first", async () => {
     const { home, samToken, sams, alis, noted, more } = await onDrive();
     await more('kai@example.com', 'Kai Ito');
