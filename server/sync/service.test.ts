@@ -621,19 +621,49 @@ describe('who is in a household on Google Drive', () => {
     }
   });
 
+  it("keeps what's on someone's other device when the person they became here was taken out", async () => {
+    const { drive, sam, kaiToken, fileId, share, people, remove } = await household();
+    // Kai uses Amble alone on a phone and a tablet, with a private list on both. The phone joins.
+    const [phone, tablet] = [device(drive, kaiToken), device(drive, kaiToken)];
+    await phone.call('POST', '/device/start', { name: 'Kai' });
+    const { group } = (await phone.call('POST', '/groups', { name: 'Surprises', private: true })).json;
+    await phone.call('POST', '/tasks', { title: 'Cake for Sam', groupId: group.id });
+    await phone.connect({ mode: 'personal' });
+    await tablet.connect({ mode: 'personal' });
+    await share();
+    await phone.connect({ mode: 'join', fileId });
+    await sam.run();
+    await remove('kai@example.com');
+    expect((await phone.run()).json.error).toMatch(/took you out/);
+    // The tablet is still the person Kai was, whose place there was taken by the one who's out.
+    expect((await tablet.connect({ mode: 'join', fileId })).json.error).toMatch(/took you out of this household/);
+    expect(await tablet.titles()).toEqual(['Cake for Sam']);
+    await share();
+    expect((await tablet.connect({ mode: 'join', fileId })).json).toMatchObject({ on: true, error: null });
+    expect(await tablet.titles()).toEqual(['Cake for Sam']);
+    expect(await tablet.me()).toMatchObject({ email: 'kai@example.com', role: 'member' });
+    await sam.run();
+    expect(await people(sam)).toEqual({ 'sam@example.com': 'admin', 'kai@example.com': 'member' });
+  });
+
   it('carries on as the same person when they were taken out and added again before their phone heard', async () => {
     const { drive, sam, kaiToken, fileId, share, people, remove } = await household();
     await share();
     const kai = device(drive, kaiToken);
     await kai.connect({ mode: 'join', fileId });
+    const { group } = (await kai.call('POST', '/groups', { name: 'Surprises', private: true })).json;
+    const { task } = (await kai.call('POST', '/tasks', { title: 'Cake for Sam', groupId: group.id, subtasks: ['Candles'] })).json;
+    await kai.run();
     await sam.run();
     await remove('kai@example.com');
     await share();
-    const { group } = (await kai.call('POST', '/groups', { name: 'Surprises', private: true })).json;
-    await kai.call('POST', '/tasks', { title: 'Cake for Sam', groupId: group.id });
+    await kai.call('POST', '/tasks', { title: 'Tickets', groupId: group.id });
     expect((await kai.run()).json.error).toBeNull();
-    // What they made of their own meanwhile is still theirs.
-    expect(await kai.titles()).toEqual(['Cake for Sam']);
+    // What's private to them is still theirs, from before and meanwhile.
+    expect(await kai.titles()).toEqual(['Cake for Sam', 'Tickets']);
+    expect((await kai.call('GET', `/tasks/${task.id}`)).json.task.subtasks).toHaveLength(1);
+    await sam.run();
+    expect(await sam.titles()).toEqual([]);
     expect((await kai.call('GET', '/groups')).json.groups.map((g: { name: string }) => g.name)).toContain('Surprises');
     expect(await kai.me()).toMatchObject({ email: 'kai@example.com', role: 'member' });
     expect(await people(kai)).toEqual({ 'sam@example.com': 'admin', 'kai@example.com': 'member' });

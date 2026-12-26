@@ -342,6 +342,29 @@ describe('a household moving from Google Drive to its own server', () => {
     expect(home.db.select().from(members).all()).toHaveLength(3);
   });
 
+  it("brings someone's other devices along when one of them becomes the person they are on the server", async () => {
+    const { home, drive, sams, alis, more } = await onDrive();
+    const tablet = await more('ali@example.com', 'Ali Kim', drive.user('ali@example.com', 'Ali Kim'));
+    await sams.pair(adminCode(home));
+    await sams.run();
+    // Ali's laptop gets in as someone new, and lets Ali's phone in as the same person.
+    const laptop = phone(home);
+    expect((await laptop.pair((await sams.code('someone')).code, 'Ali')).json).toMatchObject({ on: true });
+    expect((await alis.pair((await laptop.code('me')).code)).json).toMatchObject({ on: true });
+    await tablet.call('POST', '/tasks', { title: 'Water the plants' });
+    for (let i = 0; i < 3; i++) for (const d of [alis, sams, tablet, laptop]) expect((await d.run()).json.error).toBeNull();
+    const ali = (await laptop.me()).id;
+    for (const d of [alis, tablet]) expect((await d.me()).id).toBe(ali);
+    for (const db of [home.db, sams.db, alis.db, tablet.db, laptop.db]) {
+      expect(db.select().from(members).all()).toHaveLength(2);
+      expect(onServer({ db } as Server)).toEqual(['Fix the fence', 'Water the plants']);
+    }
+    // Signed in to Google there, the tablet knows Ali's address, so Sam can take the file from them.
+    expect(emails(sams.db)).toEqual(['ali@example.com', 'sam@example.com']);
+    // It's quiet after that.
+    for (const d of [alis, sams, tablet, laptop, sams]) expect((await d.run()).json).toMatchObject({ uploaded: false });
+  });
+
   it("takes what an admin did on Drive from the admin's own device, though someone else's brought it first", async () => {
     const { home, samToken, sams, alis, noted, more } = await onDrive();
     await more('kai@example.com', 'Kai Ito');

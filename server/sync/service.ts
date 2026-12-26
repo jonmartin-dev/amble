@@ -18,7 +18,7 @@ import type { FileStore, StoredFile } from '../domain/files.ts';
 import { latestReading, pullBack, startCapture, stamp, stopCapture } from './capture.ts';
 import { createDrive, DriveAuthError, DriveError, HOUSEHOLD_MIME, pack, unpack, type Drive, type DriveFile } from './drive.ts';
 import { Clock, MAX_FUTURE_SKEW_MS, newSite } from './hlc.ts';
-import { exportState, mergeState, missingAny, missingMine, NewerSchema, TOMBSTONE_RETENTION_DAYS, type SyncState } from './state.ts';
+import { aliasesOf, exportState, foldedInto, keepPrivate, mergeState, missingAny, missingMine, NewerSchema, TOMBSTONE_RETENTION_DAYS, type SyncState } from './state.ts';
 
 export const PERSONAL_FILE = 'almanac.state';
 /** What a second hidden copy is called once everything in it is in the first (settle, below). */
@@ -288,13 +288,24 @@ export function createSyncService({
   const pkOf = (id: string) => JSON.stringify([id]);
 
   /**
-   * Merges another copy in. Where this device's person was taken out there and is there again as
-   * another row (`as`), what's theirs here goes to that row instead of going with the old one.
+   * Merges another copy in. Where this device's person was taken out there, as themself or as the row
+   * they were folded into, and is there again as another (`as`), what's theirs here goes to that one
+   * instead of going with the old one.
    */
   function merge(remote: SyncState, gone?: Record<string, string>, me?: Member, as?: string) {
-    const moved = me && as && as !== pkOf(me.id) && remote.tables.members?.dead.some(([pk]) => pk === pkOf(me.id));
-    return mergeState(db, clock, moved ? { ...remote, aliases: [...(remote.aliases ?? []), ['members', pkOf(me.id), as]] } : remote, schema, { gone });
+    const pk = me && pkOf(me.id);
+    if (!pk || isThere(remote, pk)) return mergeState(db, clock, remote, schema, { gone });
+    const aliases = (remote.aliases ?? []).filter(([tbl, from]) => tbl !== 'members' || from !== pk);
+    const known = aliases.length < (remote.aliases?.length ?? 0) || remote.tables.members?.dead.some(([p]) => p === pk);
+    if (as && as !== pk && known) {
+      aliases.push(['members', pk, as]);
+      keepPrivate(db, me.id);
+    }
+    return mergeState(db, clock, { ...remote, aliases }, schema, { gone });
   }
+
+  /** Whether another copy has someone, as themself or as the row they were folded into. */
+  const isThere = (remote: SyncState, pk: string) => remote.tables.members?.rows.some(([p]) => p === foldedInto(remote.aliases, 'members', pk)) ?? false;
 
   /** The row a household has for someone by their email or the account they sync with, other than the one they have here. */
   function rowFor(remote: SyncState, me: Member, account = settings?.account) {
@@ -305,13 +316,13 @@ export function createSyncService({
   }
 
   /**
-   * Whether a household removed someone for good: their row's neither there nor folded into another.
+   * Whether a household removed someone for good: neither their row nor one it was folded into is there.
    * `addedAt` is when they were last added, as far as this device knows.
    */
   function takenOut(remote: SyncState, me: Member, longAgo: boolean, addedAt?: string | null) {
     const people = remote.tables.members;
-    const pk = pkOf(me.id);
-    if (!people || people.rows.some(([p]) => p === pk) || remote.aliases?.some(([tbl, from]) => tbl === 'members' && from === pk)) return false;
+    if (!people || isThere(remote, pkOf(me.id))) return false;
+    const pk = foldedInto(remote.aliases, 'members', pkOf(me.id));
     const removed = people.dead.find(([p]) => p === pk)?.[1];
     return removed == null ? longAgo : removed > (addedAt ?? '');
   }
@@ -347,8 +358,14 @@ export function createSyncService({
     const again = me && rowFor(remote, me);
     if (me && !again && takenOut(remote, me, gone != null, addedAt(me))) throw new TakenOut();
     const result = merge(remote, gone, me, again?.pk);
-    // Their row here went into another of theirs, which this device is now.
-    if (me && !person!()) adopt?.()({ email: again?.email ?? me.email, name: me.name }, null);
+    if (me && !person!()) {
+      // Their row here went into another of theirs, which this device is now.
+      const [id] = JSON.parse(foldedInto(aliasesOf(db), 'members', pkOf(me.id))) as string[];
+      const now = db.select().from(members).where(eq(members.id, id!)).get();
+      if (now) adopt?.()({ email: now.email, name: now.name }, null);
+      // On Drive they're known by the account, which a row a server made for them doesn't have.
+      if (settings?.account && settings.target?.kind !== 'server') adopt?.()(settings.account, null);
+    }
     return result;
   }
 
@@ -1046,7 +1063,14 @@ export function adoptMember(db: Db, from: string, to: string) {
       }
     }
     client.prepare(`DELETE FROM members WHERE id = ?`).run(from);
+    // Another of their devices may still be the old one, and isn't out of the household: it follows them over.
+    foldInto(db, 'members', from, to);
   });
+}
+
+function foldInto(db: Db, tbl: string, from: string, to: string) {
+  const [fromPk, toPk] = [JSON.stringify([from]), JSON.stringify([to])];
+  db.insert(syncAliases).values({ tbl, fromPk, toPk }).onConflictDoUpdate({ target: [syncAliases.tbl, syncAliases.fromPk], set: { toPk } }).run();
 }
 
 /**
@@ -1068,7 +1092,7 @@ export function foldDuplicateGroups(db: Db, remote: SyncState) {
       db.update(listItems).set({ groupId: into }).where(eq(listItems.groupId, g.id)).run();
       db.delete(groups).where(eq(groups.id, g.id)).run();
       // Another device may still have it, and add to it before hearing from this one: that follows it over.
-      db.insert(syncAliases).values({ tbl: 'groups', fromPk: JSON.stringify([g.id]), toPk: JSON.stringify([into]) }).onConflictDoUpdate({ target: [syncAliases.tbl, syncAliases.fromPk], set: { toPk: JSON.stringify([into]) } }).run();
+      foldInto(db, 'groups', g.id, into);
     }
   });
 }
