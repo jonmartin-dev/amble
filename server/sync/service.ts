@@ -11,8 +11,9 @@ import { eq } from 'drizzle-orm';
 import type { AiEffort, AiProviderId } from '../../shared/ai.ts';
 import { isAllowedEndpointUrl } from '../../shared/links.ts';
 import type { RemoteAi } from '../ai/client.ts';
+import { isDeviceEmail } from '../auth/members.ts';
 import type { Db } from '../db/open.ts';
-import { attachments, groups, listItems, members, NEW_MEMBER, serverSettings, syncAliases, tasks } from '../db/schema.ts';
+import { attachments, groups, listItems, members, NEW_MEMBER, serverSettings, syncAliases, tasks, type Member } from '../db/schema.ts';
 import type { FileStore, StoredFile } from '../domain/files.ts';
 import { latestReading, pullBack, startCapture, stamp, stopCapture } from './capture.ts';
 import { createDrive, DriveAuthError, DriveError, HOUSEHOLD_MIME, pack, unpack, type Drive, type DriveFile } from './drive.ts';
@@ -273,32 +274,69 @@ export function createSyncService({
    */
   const longGone = () =>
     settings?.syncedAt && !settings.unsent && Date.now() - settings.syncedAt > (TOMBSTONE_RETENTION_DAYS - 1) * DAY_MS ? settings.sites : undefined;
+  /** Whether this copy last synced with a place, stopped since or not, so it carries on from where it left off. */
+  const wasOn = (place: string) => (settings?.target ? placeOf(settings.target) : settings?.left) === place;
+
+  const mine = () => {
+    const id = person?.();
+    return id ? db.select().from(members).where(eq(members.id, id)).get() : undefined;
+  };
+  const pkOf = (id: string) => JSON.stringify([id]);
+
+  /**
+   * Merges another copy in. Where this device's person was taken out there and is there again as
+   * another row (`as`), what's theirs here goes to that row instead of going with the old one.
+   */
+  function merge(remote: SyncState, gone?: Record<string, string>, me?: Member, as?: string) {
+    const moved = me && as && as !== pkOf(me.id) && remote.tables.members?.dead.some(([pk]) => pk === pkOf(me.id));
+    return mergeState(db, clock, moved ? { ...remote, aliases: [...(remote.aliases ?? []), ['members', pkOf(me.id), as]] } : remote, schema, { gone });
+  }
+
+  /** The row a household has for someone by their email or the account they sync with, other than the one they have here. */
+  function rowFor(remote: SyncState, me: Member, account = settings?.account) {
+    const people = remote.tables.members;
+    const emailAt = people?.cols.indexOf('email') ?? -1;
+    const row = people?.rows.find(([pk, values]) => pk !== pkOf(me.id) && [me.email, account?.email].includes(values[emailAt] as string));
+    return row && { pk: row[0], email: String(row[1][emailAt]) };
+  }
+
+  /**
+   * Whether a household removed someone for good: their row's neither there nor folded into another.
+   * `addedAt` is when they were last added, as far as this device knows.
+   */
+  function takenOut(remote: SyncState, me: Member, longAgo: boolean, addedAt?: string | null) {
+    const people = remote.tables.members;
+    const pk = pkOf(me.id);
+    if (!people || people.rows.some(([p]) => p === pk) || remote.aliases?.some(([tbl, from]) => tbl === 'members' && from === pk)) return false;
+    const removed = people.dead.find(([p]) => p === pk)?.[1];
+    return removed == null ? longAgo : removed > (addedAt ?? '');
+  }
+
+  /** What a new file starts with: everything here, as this account's already, for another device that finds it before the first round. */
+  function startingState(email: string) {
+    const state = exportState(db, clock, schema);
+    const me = mine();
+    const people = state.tables.members;
+    const row = me && isDeviceEmail(me.email) && people?.rows.find(([pk]) => pk === pkOf(me.id));
+    if (row) row[1][people!.cols.indexOf('email')] = email;
+    return state;
+  }
+
+  const addedAt = (me: Member) =>
+    (db.$client.prepare(`SELECT hlc FROM sync_cells WHERE tbl = 'members' AND pk = ? AND col = 'id'`).get(pkOf(me.id)) as { hlc: string | null } | undefined)?.hlc;
 
   /**
    * Takes in the state of the copy this device syncs with. Throws TakenOut, leaving things here as
    * they are, if the household there took this device's person out.
    */
   function takeIn(remote: SyncState, gone?: Record<string, string>) {
-    const me = person?.();
-    const account = settings?.account;
-    if (me && takenOut(remote, me, account?.email, gone != null)) throw new TakenOut();
-    const result = mergeState(db, clock, remote, schema, { gone });
-    // Their row went into another of theirs (the same email added twice), which this device is now.
-    if (me && !person!() && account) adopt?.()(account, null);
+    const me = mine();
+    const again = me && rowFor(remote, me);
+    if (me && !again && takenOut(remote, me, gone != null, addedAt(me))) throw new TakenOut();
+    const result = merge(remote, gone, me, again?.pk);
+    // Their row here went into another of theirs, which this device is now.
+    if (me && !person!()) adopt?.()({ email: again?.email ?? me.email, name: me.name }, null);
     return result;
-  }
-
-  /** Whether a household removed someone for good: not folded into another row, or added again since. */
-  function takenOut(remote: SyncState, id: string, email?: string, longAgo = false) {
-    const t = remote.tables.members;
-    const pk = JSON.stringify([id]);
-    if (!t || t.rows.some(([p]) => p === pk) || remote.aliases?.some(([tbl, from]) => tbl === 'members' && from === pk)) return false;
-    const emailAt = t.cols.indexOf('email');
-    if (email && t.rows.some(([, values]) => values[emailAt] === email)) return false;
-    const removed = t.dead.find(([p]) => p === pk)?.[1];
-    if (removed == null) return longAgo;
-    const added = db.$client.prepare(`SELECT hlc FROM sync_cells WHERE tbl = 'members' AND pk = ? AND col = 'id'`).get(pk) as { hlc: string | null } | undefined;
-    return removed > (added?.hlc ?? '');
   }
 
   let running: Promise<unknown> = Promise.resolve();
@@ -392,11 +430,10 @@ export function createSyncService({
   async function joinServer(url: string, body: Joined, from: Pick<Bridge, 'target' | 'account' | 'md5' | 'sites'> | null = null) {
     const account = { email: body.member.email.toLowerCase(), name: body.member.name };
     const { remote, etag } = (await serverState(url, body.token))!;
-    // Signing in again where it already was, it carries on from where it left off.
-    const back = settings?.target?.url === url;
+    const back = wasOn(url);
     record(url);
     const finish = adopt?.();
-    mergeState(db, clock, remote, schema, { gone: back ? longGone() : undefined });
+    merge(remote, back ? longGone() : undefined, mine(), body.member.id && pkOf(body.member.id));
     finish?.(account, remote);
     const target: SyncTarget = { kind: 'server', fileId: '', name: body.name || new URL(url).host, owner: null, url };
     sentFiles.clear();
@@ -637,7 +674,7 @@ export function createSyncService({
         on,
         target: settings?.target ?? null,
         account: settings?.account ?? null,
-        syncedAt: settings?.syncedAt ? new Date(settings.syncedAt).toISOString() : null,
+        syncedAt: on && settings?.syncedAt ? new Date(settings.syncedAt).toISOString() : null,
         error: settings?.error ?? null,
         waiting: on && (settings?.unsent || missingMine(db, clock, { v: 1, schema, sites: settings?.sites ?? {}, tables: {} })),
         householdServer: settings?.target?.kind === 'household' ? (settings.householdServer ?? null) : null,
@@ -657,7 +694,9 @@ export function createSyncService({
     /**
      * Starts syncing with a Google account: its own hidden copy ("personal"), a new household file
      * this account makes ("create"), or a household file someone shared that they picked ("join").
-     * Whatever's already in the file comes in first, then this copy's own data goes out.
+     * Whatever's already in the file comes in first, then this copy's own data goes out. Everything
+     * here changes in one step once Google's answers are in, so losing the connection before that
+     * leaves this copy as it was.
      */
     connect(token: string, how: { mode: 'personal' } | { mode: 'create'; name: string } | { mode: 'join'; fileId: string }) {
       return serial(async () => {
@@ -681,18 +720,11 @@ export function createSyncService({
         } else kind = 'household';
 
         const remote = file ? await fetchState(drive, file) : null;
-        const me = person?.();
-        if (remote && me && takenOut(remote, me, account.email)) throw new SyncSetupError('Someone took you out of this household. Ask them to add you again, then join it.');
-        record(file?.id ?? null);
-        const finish = adopt?.();
-        if (remote) mergeState(db, clock, remote, schema);
-        finish?.(account, remote);
-
         if (!file) {
-          const state = exportState(db, clock, schema);
+          const state = await pack(startingState(account.email));
           file =
             how.mode === 'personal'
-              ? await drive.create({ name: PERSONAL_FILE, parents: ['appDataFolder'] }, await pack(state))
+              ? await drive.create({ name: PERSONAL_FILE, parents: ['appDataFolder'] }, state)
               : await drive.create(
                   {
                     name: how.mode === 'create' ? how.name : 'Amble household',
@@ -700,14 +732,23 @@ export function createSyncService({
                     appProperties: { [HOUSEHOLD_PROPERTY.key]: HOUSEHOLD_PROPERTY.value },
                     description: "Amble keeps your household's tasks and lists in step through this file. Leave it here; Amble reads and writes it.",
                   },
-                  await pack(state),
+                  state,
                 );
-          save({ md5: file.md5Checksum ?? null, sites: state.sites });
-        } else {
-          save({ md5: file.md5Checksum ?? null, sites: remote?.sites ?? {} });
         }
+        const back = wasOn(file.id);
+        const gone = back ? longGone() : undefined;
+        const me = mine();
+        const again = remote && me && rowFor(remote, me, account);
+        // When someone was added somewhere else says nothing about here.
+        if (remote && me && !again && takenOut(remote, me, gone != null, back ? addedAt(me) : null)) {
+          throw new SyncSetupError('Someone took you out of this household. Ask them to add you again, then join it.');
+        }
+        record(file.id);
+        const finish = adopt?.();
+        if (remote) merge(remote, gone, me, again?.pk);
+        finish?.(account, remote);
         const target: SyncTarget = { kind, fileId: file.id, name: file.name, owner: file.owners?.[0]?.emailAddress?.toLowerCase() ?? null };
-        save({ target, account, unsent: remote != null, error: null, left: null });
+        save({ target, account, md5: file.md5Checksum ?? null, sites: remote?.sites ?? {}, unsent: true, error: null, left: null, ...(!back && { syncedAt: null }) });
         settled = false;
         await firstRound(() => round(drive, target));
         return service.status();
@@ -909,16 +950,19 @@ export function createSyncService({
 
     /**
      * Stops syncing this copy. The Drive file, or the server's copy, stays for other devices and for
-     * coming back. Changes here go on being recorded, so coming back brings them along.
+     * coming back. Changes here go on being recorded, so coming back brings them along, and how far
+     * it had got is kept, so what's removed there meanwhile doesn't come back with it.
      */
     off() {
       return serial(async () => {
         const target = settings?.target;
+        if (!target) return;
         // Signs this device out of the server, if it can still reach it.
-        if (target?.kind === 'server' && target.url && settings?.serverToken) {
+        if (target.kind === 'server' && target.url && settings?.serverToken) {
           await fetchImpl(`${target.url}/sync/token`, { method: 'DELETE', headers: { authorization: `Bearer ${settings.serverToken}` }, signal: AbortSignal.timeout(10_000) }).catch(() => {});
         }
-        save({ ...STOPPED, left: target ? placeOf(target) : (settings?.left ?? null) });
+        const { sites, syncedAt, unsent } = settings!;
+        save({ ...STOPPED, left: placeOf(target), ...(!unsent && { sites, syncedAt }) });
       });
     },
   };
