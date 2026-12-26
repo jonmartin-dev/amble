@@ -230,6 +230,30 @@ describe('sync', () => {
     expect(pullBack(alone.db, alone.clock)).toBe(false);
   });
 
+  it("keeps what another copy may never have had, however long it's been", () => {
+    const DAY = 86_400_000;
+    for (const other of ['started over', 'an old copy'] as const) {
+      const { a, b } = household();
+      createTasks(a.db, a.actor(), [{ title: 'Fix the fence' }]);
+      b.take(a.state());
+      const old = device('oldd', a);
+      a.later(DAY);
+      b.later(DAY);
+      createTasks(b.db, b.actor(), [{ title: 'Call mom' }]);
+      a.take(b.state());
+      const seen = b.state().sites;
+      // The household's copy is lost, and put back from one with less in it, or none.
+      const again = other === 'an old copy' ? old : device('newn');
+      again.later(200 * DAY);
+      if (other === 'an old copy') createTasks(again.db, again.actor(), [{ title: 'Months later' }]);
+      b.later(200 * DAY);
+      mergeState(b.db, b.clock, again.state(), SCHEMA, { gone: seen });
+      const titles = b.db.select().from(tasks).all().map((t) => t.title);
+      expect(titles, other).toEqual(expect.arrayContaining(['Fix the fence', 'Call mom']));
+      expect(b.db.select().from(members).all(), other).toHaveLength(1);
+    }
+  });
+
   it("doesn't bring back what was removed while a device was away longer than removals are kept", () => {
     const { a, b } = household();
     const ali = a.db.insert(members).values({ email: 'ali@example.com', name: 'Ali', timezone: 'America/Chicago' }).returning().get();
