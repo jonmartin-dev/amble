@@ -4,7 +4,7 @@
 // renews with a quick trip to Google at a moment nobody's using the page (google.ts), and asks for a
 // tap only if that trip needed the person.
 import { useSyncExternalStore } from 'react';
-import { api } from './api.ts';
+import { api, displayEmail } from './api.ts';
 import { canRenewQuietly, forgetToken, googleConfigured, pickHouseholdFile, renewQuietly, resumeAfterGoogle, syncToken, tokenFromTap } from './google.ts';
 import { native } from './native.ts';
 
@@ -20,7 +20,7 @@ export interface DriveSyncStatus {
   /** The invite to it the household file carries, so moving there takes a tap. */
   householdJoin: string | null;
   /** Moved here from Drive: the Drive file this device keeps in step for whoever hasn't moved yet. */
-  bridge: { name: string; account: string | null; syncedAt: string | null; error: string | null } | null;
+  bridge: { name: string; owner: string | null; account: string | null; syncedAt: string | null; error: string | null } | null;
 }
 
 export interface DriveSyncState {
@@ -41,6 +41,8 @@ const listeners = new Set<() => void>();
 let onMerged: (() => void) | null = null;
 let soon: ReturnType<typeof setTimeout> | undefined;
 let running: Promise<void> | null = null;
+// A change here that no round has picked up yet: made since the last one began.
+let changed = false;
 // The first round after Amble opens, when a reload costs nothing.
 let opening = true;
 let touchedAt = Date.now();
@@ -60,14 +62,53 @@ export function useDriveSync() {
   );
 }
 
-/** Joins a household someone shared: Google's picker, then the file comes in. */
-export async function joinHousehold(action: string, email?: string) {
-  const token = await tokenFromTap(action, email);
-  // Files this account made or picked before show up without the picker.
-  const { households } = await api<{ households: { id: string; name: string }[] }>('/sync/households', { method: 'POST', body: JSON.stringify({ token }) });
+/** What a Google account has from Amble: households (files it made, or picked before; Google shows Amble no others), and a copy of its own. */
+const foundIn = (token: string) =>
+  api<{ households: { id: string; mine: boolean }[]; personal: boolean }>('/sync/households', { method: 'POST', body: JSON.stringify({ token }) });
+
+/** Joins the only household there is, or one picked in Google's picker. Null if they closed it. */
+async function joinOne(token: string, households: { id: string }[], email?: string) {
   const fileId = households.length === 1 ? households[0]!.id : await pickHouseholdFile(token, email);
   if (!fileId) return null;
   return api<DriveSyncStatus>('/sync/connect', { method: 'POST', body: JSON.stringify({ token, mode: 'join', fileId }) });
+}
+
+/** Joins a household someone shared, which may not be the one this account has already. Null if they closed the picker. */
+export async function joinHousehold(action: string, email?: string) {
+  const token = await tokenFromTap(action, email);
+  const { households } = await foundIn(token);
+  return joinOne(token, households.filter((h) => !h.mine), email);
+}
+
+/** For a new device: brings in whatever this Google account has already. Null if they closed the picker. */
+export async function bringIn(action: string) {
+  const token = await tokenFromTap(action);
+  const { households, personal } = await foundIn(token);
+  if (households.length) return joinOne(token, households);
+  if (!personal) throw new Error('This Google account has nothing from Amble yet. If someone shared their household with you, choose Join a household below.');
+  return api<DriveSyncStatus>('/sync/connect', { method: 'POST', body: JSON.stringify({ token, mode: 'personal' }) });
+}
+
+/**
+ * Once someone's out of the household: takes the household's Drive file away from them too (the one
+ * it's moving from, on a server), so their devices can't go on using it. Returns what's left to do
+ * by hand, if it couldn't.
+ */
+export async function takeFileFrom(person: { name: string; email: string }): Promise<string | null> {
+  const { target, account, bridge } = state.status ?? {};
+  const file = target?.kind === 'household' ? { ...target, account: account?.email } : target?.kind === 'server' ? bridge : null;
+  if (!file || !displayEmail(person.email) || person.email === file.owner) return null;
+  const mine = file.owner != null && file.owner === file.account;
+  try {
+    const token = mine ? await syncToken(false, file.account!) : null;
+    if (token) {
+      await api('/sync/unshare', { method: 'POST', body: JSON.stringify({ token, email: person.email }) });
+      return null;
+    }
+  } catch {
+    // Said below.
+  }
+  return `They can open “${file.name}” in Google Drive, and join again, until ${mine ? 'you stop' : `${file.owner ?? 'whoever made it'} stops`} sharing it with them.`;
 }
 
 export const driveSyncState = () => state;
@@ -84,7 +125,7 @@ export async function refreshStatus() {
  */
 function quietMoment(status: DriveSyncStatus) {
   if (opening) return true;
-  if (document.visibilityState === 'hidden') return status.waiting;
+  if (document.visibilityState === 'hidden') return status.waiting || changed;
   if (Date.now() - touchedAt < IDLE_MS) return false;
   const typing = document.activeElement?.matches('input, textarea, select, [contenteditable="true"]');
   return !typing && !document.querySelector('[role="dialog"], dialog[open]');
@@ -92,7 +133,8 @@ function quietMoment(status: DriveSyncStatus) {
 
 /** One round, if sync is on and there's a token. With `tap`, it may open Google's sign-in. */
 export function syncNow({ tap = false } = {}): Promise<void> {
-  if (running) return running;
+  // The one going on may have left with what was here before the latest change, so that gets another.
+  if (running) return changed ? running.then(() => syncNow({ tap })) : running;
   running = (async () => {
     try {
       const status = state.status ?? (await refreshStatus());
@@ -101,6 +143,7 @@ export function syncNow({ tap = false } = {}): Promise<void> {
       // Drive brings the Drive file along for the others while a token comes without asking.
       if (status.target?.kind === 'server') {
         set({ syncing: true, needsGoogle: false });
+        changed = false;
         const token = status.bridge ? await syncToken(false, status.bridge.account ?? undefined).catch(() => null) : null;
         const result = await api<{ merged: number }>('/sync/run', { method: 'POST', body: JSON.stringify(token ? { token } : {}) });
         if (result.merged > 0) onMerged?.();
@@ -119,6 +162,7 @@ export function syncNow({ tap = false } = {}): Promise<void> {
           return;
         }
         set({ syncing: true, needsGoogle: false });
+        changed = false;
         const result = await api<{ merged: number; uploaded: boolean; error: string | null }>('/sync/run', { method: 'POST', body: JSON.stringify({ token }) });
         if (result.merged > 0) onMerged?.();
         if (result.error !== SIGN_IN_AGAIN) break;
@@ -138,6 +182,7 @@ export function syncNow({ tap = false } = {}): Promise<void> {
 /** After a change here, a round a few seconds later picks it up (several changes share one round). */
 export function syncSoon() {
   if (!state.status?.on) return;
+  changed = true;
   clearTimeout(soon);
   soon = setTimeout(() => void syncNow().catch(() => {}), AFTER_CHANGE_MS);
 }
@@ -156,9 +201,10 @@ export function startDriveSync(merged: () => void) {
   const timer = setInterval(() => {
     if (document.visibilityState === 'visible') void syncNow().catch(() => {});
   }, EVERY_MS);
-  // Coming back gets a round; leaving only syncs when local changes are actually waiting to go out.
+  // Coming back gets a round; leaving only syncs when local changes are actually waiting to go out,
+  // the one made a moment ago included.
   const onVisible = () => {
-    if (document.visibilityState === 'visible' || state.status?.waiting) void syncNow().catch(() => {});
+    if (document.visibilityState === 'visible' || changed || state.status?.waiting) void syncNow().catch(() => {});
   };
   const touched = () => (touchedAt = Date.now());
   document.addEventListener('visibilitychange', onVisible);

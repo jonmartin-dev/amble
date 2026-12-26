@@ -161,8 +161,14 @@ export function SyncSettings() {
   const move = (to: string) => {
     if (!status?.householdJoin) return setServer(true);
     void run('Moving', async () => {
-      if ((await pairWithServer(to, status.householdJoin!)) === 'joined') await moved();
-      else setServer(true);
+      try {
+        if ((await pairWithServer(to, status.householdJoin!)) === 'joined') return await moved();
+        setServer(true);
+      } catch (err) {
+        // The invite isn't for this device, or ran out: a code of its own gets it in.
+        setServer(true);
+        throw err;
+      }
     });
   };
 
@@ -190,6 +196,14 @@ export function SyncSettings() {
             : 'Amble keeps a copy in your own Google Drive and brings your other devices and your household in step with it. It can only see the files it makes there, and nothing goes anywhere else.'}
         </p>
       </section>
+
+      {/* Why it stopped, if someone took this person out of the household. */}
+      {status && !status.on && status.error && (
+        <p role="alert" className="mt-6 flex gap-3 rounded-3xl bg-warm-container p-4 text-on-warm-container">
+          <Warning className="size-6 shrink-0" aria-hidden />
+          {status.error}
+        </p>
+      )}
 
       {!status?.on && offered ? (
         <div className="mt-6 flex flex-col items-start gap-3">

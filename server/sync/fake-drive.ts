@@ -9,6 +9,7 @@ interface FakeFile {
   appData: boolean;
   bytes: Uint8Array;
   md5: string;
+  created: number;
   modified: number;
   appProperties: Record<string, string>;
   properties: Record<string, string>;
@@ -24,6 +25,8 @@ export function createFakeDrive() {
   const users = new Map<string, { email: string; name: string }>();
   const files = new Map<string, FakeFile>();
   let next = 0;
+  /** What time it is for Google, which may not be what a device thinks. */
+  const clock = { now: () => Date.now() };
   /** Sharing emails Google would have sent. */
   const sent: { to: string; fileId: string; message: string }[] = [];
 
@@ -35,11 +38,13 @@ export function createFakeDrive() {
       id: f.id,
       name: f.name,
       md5Checksum: f.md5,
+      createdTime: new Date(f.created).toISOString(),
       modifiedTime: new Date(f.modified).toISOString(),
       size: String(f.bytes.length),
       trashed: false,
       appProperties: f.appProperties,
       properties: f.properties,
+      ownedByMe: f.owner === email,
       owners: [{ emailAddress: f.owner, displayName: users.get(f.owner)?.name ?? f.owner }],
       capabilities: { canEdit: f.writers.has(email), canShare: f.owner === email },
     };
@@ -64,7 +69,7 @@ export function createFakeDrive() {
     return { meta, bytes: body.slice(start, end) };
   }
 
-  const fetchImpl: typeof fetch = async (input, init) => {
+  const answer: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const method = init?.method ?? 'GET';
     const token = new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '';
@@ -97,6 +102,7 @@ export function createFakeDrive() {
         appData,
         bytes,
         md5: '',
+        created: Date.now(),
         modified: 0,
         appProperties: meta.appProperties ?? {},
         properties: {},
@@ -136,7 +142,8 @@ export function createFakeDrive() {
       if (url.pathname.startsWith('/upload/')) await save(f, body);
       else {
         // Like Drive, a property set to null goes away.
-        const set = (JSON.parse(new TextDecoder().decode(body)) as { properties?: Record<string, string | null> }).properties ?? {};
+        const { name, properties: set = {} } = JSON.parse(new TextDecoder().decode(body)) as { name?: string; properties?: Record<string, string | null> };
+        if (name != null) f.name = name;
         for (const [k, v] of Object.entries(set)) {
           if (v == null) delete f.properties[k];
           else f.properties[k] = v;
@@ -147,8 +154,15 @@ export function createFakeDrive() {
     return fail(405, 'Not allowed.');
   };
 
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const res = await answer(input, init);
+    res.headers.set('date', new Date(clock.now()).toUTCString());
+    return res;
+  };
+
   return {
     fetch: fetchImpl,
+    clock,
     sent,
     /** Someone with a Google account; their token is the one Amble gets after they say yes. */
     user(email: string, name: string) {
@@ -161,6 +175,9 @@ export function createFakeDrive() {
       files.get(fileId)?.opened.add(email);
     },
     files: () => [...files.values()].map((f) => ({ id: f.id, name: f.name, owner: f.owner, appData: f.appData, size: f.bytes.length, properties: { ...f.properties } })),
+    /** A file's contents, and writing them as another device would. */
+    bytes: (fileId: string) => files.get(fileId)!.bytes,
+    write: (fileId: string, bytes: Uint8Array) => save(files.get(fileId)!, bytes),
     /** Someone renaming the file in Drive. */
     rename(fileId: string, name: string) {
       const f = files.get(fileId);

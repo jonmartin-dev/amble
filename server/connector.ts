@@ -42,16 +42,20 @@ const firstName = (name: string) => name.split(/\s+/)[0] ?? name;
 async function readBody(c: Context<Env>): Promise<Record<string, string>> {
   const type = c.req.header('content-type') ?? '';
   const raw = type.includes('application/json')
-    ? ((await c.req.json().catch(() => ({}))) as Record<string, unknown>)
-    : await c.req.parseBody();
-  return Object.fromEntries(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === 'string'));
+    ? ((await c.req.json().catch(() => null)) as Record<string, unknown> | null)
+    : await c.req.parseBody().catch(() => ({}));
+  return Object.fromEntries(Object.entries(raw ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'));
 }
 
 /** The client_id from HTTP Basic auth, for clients that send it that way even without a secret. */
 function basicClientId(header: string | undefined) {
   if (!header?.toLowerCase().startsWith('basic ')) return undefined;
   const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
-  return decodeURIComponent(decoded.split(':')[0] ?? '') || undefined;
+  try {
+    return decodeURIComponent(decoded.split(':')[0] ?? '') || undefined;
+  } catch {
+    throw new OAuthFailure('invalid_request', "The Authorization header doesn't hold a client_id.");
+  }
 }
 
 export function registerConnector(app: Hono<Env>, { db, config, fetchImpl = fetch }: { db: Db; config: Config; fetchImpl?: typeof fetch }) {

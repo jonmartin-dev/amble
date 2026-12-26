@@ -1,11 +1,16 @@
-import { count, eq } from 'drizzle-orm';
+import { and, count, eq, isNull } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
-import { members, NEW_MEMBER, type Member } from '../db/schema.ts';
+import { members, NEW_MEMBER, pairCodes, type Member } from '../db/schema.ts';
 
 const memberColors = ['green', 'blue', 'orange', 'violet', 'teal', 'rose'];
 
 export const DEV_FALLBACK_EMAIL = 'dev@amble.local';
+
+/** Members made on a device have no email until they sign in with one; this stands in for it. */
+const DEVICE_EMAIL_DOMAIN = 'device.invalid';
+export const isDeviceEmail = (email: string) => email.endsWith(`@${DEVICE_EMAIL_DOMAIN}`);
+export const deviceEmail = (memberId: string) => `${memberId}@${DEVICE_EMAIL_DOMAIN}`;
 
 /**
  * Who may sign in: the emails in the deployment's config (how the first admin gets in) plus every
@@ -83,4 +88,9 @@ export function inviteMember(db: Db, config: Config, input: { email: string; nam
     })
     .returning()
     .get();
+}
+
+/** Takes away the invites for a household moving from Google Drive, the only codes that work more than once. */
+export function endHouseholdCodes(db: Db) {
+  db.delete(pairCodes).where(and(eq(pairCodes.kind, 'invite'), isNull(pairCodes.usesLeft))).run();
 }

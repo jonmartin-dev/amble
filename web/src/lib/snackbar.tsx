@@ -36,7 +36,8 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
       if (!up.current) setCard(id);
       up.current = true;
       setSnack({ ...s, id });
-      timer.current = setTimeout(() => hide(id), s.action ? 6000 : 3500);
+      // Long enough to use its action, or to read a longer one.
+      timer.current = setTimeout(() => hide(id), s.action || s.message.length > 80 ? 6000 : 3500);
     },
     [hide],
   );

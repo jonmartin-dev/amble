@@ -5,4 +5,6 @@
 - Reminders can arrive on time, if you allow it
 - Backlog opens faster, and the calendar week starts from today
 - Better with large text and small screens
+- Join a shared household from the first screen, and keep your settings
 - Opens even when your server can't be reached
+- Fixed cases where sync lost changes

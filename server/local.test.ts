@@ -1,8 +1,9 @@
 import sqlite3InitModule, { type Sqlite3Static } from '@sqlite.org/sqlite-wasm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createAi } from './ai/client.ts';
+import { isDeviceEmail } from './auth/members.ts';
 import { openDatabase } from './db/index.ts';
-import { createLocalApp, deviceConfig, isDeviceEmail } from './local.ts';
+import { createLocalApp, deviceConfig } from './local.ts';
 import { createLocalPush } from './notify/local-push.ts';
 import type { PushMessage } from './notify/devices.ts';
 import { drizzleOn, type Db } from './db/open.ts';

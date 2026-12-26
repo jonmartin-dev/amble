@@ -1,11 +1,12 @@
 // Amble with no server: the same API, run inside the app on the device (web/src/worker/). There's
 // no sign-in; the person using this device is the member it was set up for, and everything stays
 // in the device's own database until they choose to sync it.
-import { eq } from 'drizzle-orm';
+import { eq, getTableColumns } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { aiProviderFor, type Ai } from './ai/client.ts';
 import { registerApi } from './api.ts';
+import { deviceEmail, isDeviceEmail } from './auth/members.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db/index.ts';
 import { members, NEW_MEMBER, serverSettings, type Member } from './db/schema.ts';
@@ -16,10 +17,7 @@ import type { Env } from './env.ts';
 import type { Push } from './notify/devices.ts';
 import { queuedWrites } from './requests.ts';
 import { adoptMember, foldDuplicateGroups, NeedsNameError, serverAddress, ServerAuthError, SyncSetupError, type Adopt, type SyncService } from './sync/service.ts';
-
-/** Members made on a device have no email until they sign in with one; this stands in for it. */
-export const DEVICE_EMAIL_DOMAIN = 'device.invalid';
-export const isDeviceEmail = (email: string) => email.endsWith(`@${DEVICE_EMAIL_DOMAIN}`);
+import type { SyncState } from './sync/state.ts';
 
 interface DeviceSettings {
   memberId: string;
@@ -43,27 +41,66 @@ function setDeviceMember(db: Db, memberId: string) {
 
 /**
  * Once a device knows whose Google account it syncs with: it becomes that person's member if the
- * synced data has one (taking along anything made here first), or its own member takes the
- * account's address. A device that started on its own folds its starter groups into the
- * household's.
+ * synced data has one (taking along anything made here first, and how they set Amble up), or its own
+ * member takes the account's address, as one more person in a household that has an admin already.
+ * A device that started on its own folds its starter groups into the household's.
  */
 export function deviceAdopt(db: Db, config: Config): Adopt {
-  return (account, localGroups, remote) => {
-    const mine = deviceMember(db);
-    const theirs = db.select().from(members).where(eq(members.email, account.email)).get();
-    // Nobody here yet, or its person just came in as one with the household's row for them.
-    if (!mine && theirs) setDeviceMember(db, theirs.id);
-    else if (!mine) {
-      const started = startDevice(db, config, account.name ?? account.email.split('@')[0]!);
-      db.update(members).set({ email: account.email }).where(eq(members.id, started.id)).run();
-    } else if (theirs && theirs.id !== mine.id) {
-      adoptMember(db, mine.id, theirs.id);
-      setDeviceMember(db, theirs.id);
-    } else if (isDeviceEmail(mine.email)) {
-      db.update(members).set({ email: account.email }).where(eq(members.id, mine.id)).run();
-    }
-    if (remote) foldDuplicateGroups(db, localGroups);
+  return () => {
+    const before = deviceMember(db);
+    return (account, remote) => {
+      const mine = deviceMember(db);
+      const theirs = db.select().from(members).where(eq(members.email, account.email)).get();
+      // Nobody here yet, or its person just came in as one with the household's row for them.
+      if (!mine && theirs) setDeviceMember(db, theirs.id);
+      else if (!mine) {
+        const started = startDevice(db, config, account.name ?? account.email.split('@')[0]!);
+        db.update(members).set({ email: account.email }).where(eq(members.id, started.id)).run();
+      } else if (theirs && theirs.id !== mine.id) {
+        adoptMember(db, mine.id, theirs.id);
+        setDeviceMember(db, theirs.id);
+      } else if (isDeviceEmail(mine.email)) {
+        db.update(members).set({ email: account.email }).where(eq(members.id, mine.id)).run();
+      }
+      const me = deviceMember(db)!;
+      if (before) keepSettings(db, before, me);
+      if (!remote) return;
+      const role = roleThere(remote, me);
+      if (role && role !== me.role) db.update(members).set({ role }).where(eq(members.id, me.id)).run();
+      foldDuplicateGroups(db, remote);
+    };
   };
+}
+
+/** What someone joining a household is there: what its row for them says, or one more member if it has an admin and none for them. */
+function roleThere(remote: SyncState, me: Member): Member['role'] | null {
+  const people = remote.tables.members;
+  if (!people) return null;
+  const [emailAt, roleAt] = [people.cols.indexOf('email'), people.cols.indexOf('role')];
+  const row = people.rows.find(([pk]) => pk === JSON.stringify([me.id])) ?? people.rows.find(([, values]) => values[emailAt] === me.email);
+  if (row) return row[1][roleAt] === 'admin' ? 'admin' : 'member';
+  return people.rows.some(([, values]) => values[roleAt] === 'admin') ? 'member' : null;
+}
+
+/** How someone set Amble up for themself. */
+const SETTINGS = ['dayCutoffHour', 'theme', 'capacity', 'startMinutes', 'dayFill', 'showStreaks', 'smartAdd'] as const;
+
+/**
+ * Joining a household, someone's own settings here come along, unless they set that one there too: a
+ * row made for them by whoever added them, or by the server letting them in, only has what anyone starts with.
+ */
+function keepSettings(db: Db, here: Member, there: Member) {
+  const columns = getTableColumns(members);
+  const times = new Map(
+    (db.$client.prepare(`SELECT col, hlc FROM sync_cells WHERE tbl = 'members' AND pk = json_array(?)`).all(there.id) as { col: string; hlc: string | null }[]).map((c) => [c.col, c.hlc]),
+  );
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const kept = SETTINGS.filter((k) => {
+    const start = k in NEW_MEMBER ? NEW_MEMBER[k as keyof typeof NEW_MEMBER] : (columns[k].default ?? null);
+    const setThere = (times.get(columns[k].name) ?? null) !== (times.get('id') ?? null);
+    return !setThere && same(there[k], start) && !same(here[k], start);
+  });
+  if (kept.length) db.update(members).set(Object.fromEntries(kept.map((k) => [k, here[k]]))).where(eq(members.id, there.id)).run();
 }
 
 /** Sets the device up for its first person, with the starter groups. */
@@ -74,7 +111,7 @@ export function startDevice(db: Db, config: Config, name: string): Member {
     const id = crypto.randomUUID();
     const member = db
       .insert(members)
-      .values({ ...NEW_MEMBER, id, email: `${id}@${DEVICE_EMAIL_DOMAIN}`, name, role: 'admin', timezone: config.timezone })
+      .values({ ...NEW_MEMBER, id, email: deviceEmail(id), name, role: 'admin', timezone: config.timezone })
       .returning()
       .get();
     setDeviceMember(db, member.id);
@@ -230,8 +267,8 @@ function registerSync(app: Hono<Env>, sync: SyncService, db: Db, fetchImpl: type
   app.post(
     '/api/sync/households',
     answer(async (c) => {
-      const files = await sync.households((await parse(c, token)).token);
-      return c.json({ households: files.map((f) => ({ id: f.id, name: f.name, owner: f.owners?.[0]?.displayName ?? f.owners?.[0]?.emailAddress ?? null })) });
+      const { households, personal } = await sync.found((await parse(c, token)).token);
+      return c.json({ households: households.map((f) => ({ id: f.id, mine: f.ownedByMe === true })), personal });
     }),
   );
 
@@ -332,6 +369,18 @@ function registerSync(app: Hono<Env>, sync: SyncService, db: Db, fetchImpl: type
     answer(async (c) => {
       const input = await parse(c, token.and(z.object({ email: z.email().max(200), name: z.string().max(80).default('') })));
       await sync.share(input.token, input.email, input.name, deviceMember(db)!.name);
+      return c.json({ ok: true });
+    }),
+  );
+
+  // Someone just removed from the household: the file goes from them too.
+  app.post(
+    '/api/sync/unshare',
+    answer(async (c) => {
+      const input = await parse(c, token.and(z.object({ email: z.email().max(200) })));
+      await sync.unshare(input.token, input.email).catch(() => {
+        throw new SyncSetupError("Google Drive didn't take the file away from them.");
+      });
       return c.json({ ok: true });
     }),
   );

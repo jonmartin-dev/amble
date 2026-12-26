@@ -11,7 +11,8 @@ import { and, count, eq, isNull, lt } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/index.ts';
 import { members, NEW_MEMBER, pairCodes, type Member } from '../db/schema.ts';
-import { isDeviceEmail } from '../local.ts';
+import { aliasesOf, foldedInto } from '../sync/state.ts';
+import { deviceEmail, isDeviceEmail } from './members.ts';
 
 /** A code shown on a device lasts this long. */
 export const CODE_TTL_MS = 10 * 60 * 1000;
@@ -82,11 +83,26 @@ export class NeedsName extends Error {
   }
 }
 
+/** The household's invite, used by a device of someone who's an admin there: anyone it's shared with could say they are. */
+export class NeedsOwnCode extends Error {
+  constructor() {
+    super('You’re an admin there, so this device needs a code made for you. On one that’s already in, open Settings, Your server, Add a phone or computer, and choose A code for me.');
+  }
+}
+
+/** The household's invite, still on the Drive file, used by a device of someone who's been taken out. */
+export class WasRemoved extends Error {
+  constructor() {
+    super('Someone took you out of this household. To come back, ask an admin there for a code.');
+  }
+}
+
 /**
  * Uses a code: the member it signs in as, or for an invite, the member the newcomer is here (only
  * on an admin bootstrap code or a household migration invite, and never matching an admin through
- * a member invite) or becomes. Null when the code doesn't work. Throws NeedsName, leaving the code
- * unused, when an invite brings in someone new with no name to go by.
+ * a member invite) or becomes. Null when the code doesn't work. Throws, leaving the code unused:
+ * NeedsName when an invite brings in someone new with no name to go by, and when a household
+ * migration invite is used, NeedsOwnCode as an admin, or WasRemoved as someone taken out.
  */
 export function redeemCode(db: Db, config: Config, code: string, who: Newcomer = {}, now = Date.now()): Member | null {
   const row = find(db, code, now);
@@ -103,8 +119,9 @@ export function redeemCode(db: Db, config: Config, code: string, who: Newcomer =
       const mayMatchExisting = row.role === 'admin' || row.usesLeft == null;
       if (mayMatchExisting) {
         const matched = knownMatches(db, who);
-        if (row.role !== 'admin' && matched.some((m) => m.role === 'admin')) return null;
+        if (row.role !== 'admin' && matched.some((m) => m.role === 'admin')) throw new NeedsOwnCode();
         member = matched[0];
+        if (!member && row.usesLeft == null && who.id && removed(db, who.id)) throw new WasRemoved();
       }
       if (!member) {
         const name = who.name?.trim();
@@ -120,11 +137,15 @@ export function redeemCode(db: Db, config: Config, code: string, who: Newcomer =
   });
 }
 
+const removed = (db: Db, id: string) => db.$client.prepare(`SELECT 1 FROM sync_tombstones WHERE tbl = 'members' AND pk = json_array(?)`).get(rowNow(db, id)) != null;
+/** Who someone is here now, if the row their device has for them was folded into another. */
+const rowNow = (db: Db, id: string) => (JSON.parse(foldedInto(aliasesOf(db), 'members', JSON.stringify([id]))) as string[])[0]!;
+
 /** Any existing household rows matching a newcomer's id or real email (byId first). */
 function knownMatches(db: Db, who: Newcomer): Member[] {
   const out: Member[] = [];
   if (who.id) {
-    const byId = db.select().from(members).where(eq(members.id, who.id)).get();
+    const byId = db.select().from(members).where(eq(members.id, rowNow(db, who.id))).get();
     if (byId) out.push(byId);
   }
   const email = who.email?.trim().toLowerCase();
@@ -135,19 +156,25 @@ function knownMatches(db: Db, who: Newcomer): Member[] {
   return out;
 }
 
-/** Someone new, keeping the id their device made for them when unused, so nothing they made there has to move. */
+/**
+ * Someone new, keeping the id their device made for them when unused, so nothing they made there has to
+ * move. The email they give is only their word for it, and whoever really has it would later sign in as
+ * this person, so it's kept only from the setup script's code, which is for whoever runs the server.
+ * Otherwise a stand-in takes its place, older than any change, so an admin's device that knows them by
+ * that email (from Google Drive, say) still brings it.
+ */
 function newMember(db: Db, config: Config, who: Newcomer & { name: string }, role: 'admin' | 'member'): Member {
   const idTaken = who.id ? db.select({ id: members.id }).from(members).where(eq(members.id, who.id)).get() : undefined;
-  const id = who.id && !idTaken ? who.id : crypto.randomUUID();
-  const email = who.email?.trim().toLowerCase();
+  const id = who.id && !idTaken && rowNow(db, who.id) === who.id ? who.id : crypto.randomUUID();
+  const email = role === 'admin' ? who.email?.trim().toLowerCase() : undefined;
   const taken = email ? db.select({ id: members.id }).from(members).where(eq(members.email, email)).get() : undefined;
   const [row] = db.select({ n: count() }).from(members).all();
-  return db
+  const member = db
     .insert(members)
     .values({
       ...NEW_MEMBER,
       id,
-      email: email && !taken ? email : `${id}@device.invalid`,
+      email: email && !taken ? email : deviceEmail(id),
       name: who.name.slice(0, 80),
       color: memberColors[(row?.n ?? 0) % memberColors.length]!,
       role,
@@ -155,11 +182,8 @@ function newMember(db: Db, config: Config, who: Newcomer & { name: string }, rol
     })
     .returning()
     .get();
-}
-
-/** Takes away the invites for a household moving from Google Drive, the only codes that work more than once. */
-export function endHouseholdCodes(db: Db) {
-  db.delete(pairCodes).where(and(eq(pairCodes.kind, 'invite'), isNull(pairCodes.usesLeft))).run();
+  if (isDeviceEmail(member.email)) db.$client.prepare(`DELETE FROM sync_cells WHERE tbl = 'members' AND pk = json_array(?) AND col = 'email'`).run(id);
+  return member;
 }
 
 /**

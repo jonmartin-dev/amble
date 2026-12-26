@@ -415,6 +415,9 @@ export const attachments = sqliteTable(
     previewSha256: text('preview_sha256'),
     // Removed files can be brought back for a week, then they're deleted for good.
     removedAt: integer('removed_at', { mode: 'timestamp_ms' }),
+    // On a household's server: which of the hashes above it doesn't give bytes out for yet, with
+    // spaces between, since naming them doesn't show that whoever did has the file (server/sync/hub.ts).
+    withheld: text('withheld'),
     createdAt: createdAt(),
   },
   (t) => [index('attachments_task_idx').on(t.taskId), index('attachments_sha_idx').on(t.sha256)],
