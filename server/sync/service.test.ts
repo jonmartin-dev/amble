@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createAi } from '../ai/client.ts';
 import { openDatabase } from '../db/index.ts';
 import { serverSettings } from '../db/schema.ts';
@@ -230,18 +230,23 @@ describe('sync through Google Drive', () => {
     expect(merged).toBeGreaterThan(0);
   });
 
-  it("leaves whoever's on two devices that started at once an admin, whichever of them their row comes from", async () => {
-    const first = { phone: 0, laptop: 0 };
-    while (!first.phone || !first.laptop) {
-      const drive = createFakeDrive();
-      const sam = drive.user('sam@example.com', 'Sam');
-      const [phone, laptop] = [device(drive, sam), device(drive, sam)];
-      for (const d of [phone, laptop]) await d.call('POST', '/device/start', { name: 'Sam' });
-      first[(await phone.me()).id < (await laptop.me()).id ? 'phone' : 'laptop']++;
-      await Promise.all([phone.connect({ mode: 'personal' }), laptop.connect({ mode: 'personal' })]);
-      for (let i = 0; i < 2; i++) for (const d of [phone, laptop]) await d.run();
-      for (const d of [phone, laptop]) expect(await d.me()).toMatchObject({ email: 'sam@example.com', role: 'admin' });
-    }
+  it.each(['phone', 'laptop'])("leaves whoever's on two devices that started at once an admin, when their row comes from the %s", async (from) => {
+    const drive = createFakeDrive();
+    const sam = drive.user('sam@example.com', 'Sam');
+    const [phone, laptop] = [device(drive, sam), device(drive, sam)];
+    // The row with the lower id is the one that stays.
+    const [low, high] = ['00000000-0000-4000-8000-000000000000', 'ffffffff-ffff-4fff-bfff-ffffffffffff'] as const;
+    const ids = from === 'phone' ? ([low, high] as const) : ([high, low] as const);
+    const newId = vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(ids[0]);
+    await phone.call('POST', '/device/start', { name: 'Sam' });
+    newId.mockReturnValueOnce(ids[1]);
+    await laptop.call('POST', '/device/start', { name: 'Sam' });
+    newId.mockRestore();
+    expect([(await phone.me()).id, (await laptop.me()).id]).toEqual(ids);
+
+    await Promise.all([phone.connect({ mode: 'personal' }), laptop.connect({ mode: 'personal' })]);
+    for (let i = 0; i < 2; i++) for (const d of [phone, laptop]) await d.run();
+    for (const d of [phone, laptop]) expect(await d.me()).toMatchObject({ id: low, email: 'sam@example.com', role: 'admin' });
   });
 
   /** Runs something on a device whose date is off by some days, `later` days from now. */
