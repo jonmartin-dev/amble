@@ -4,4 +4,4 @@
 
 ## How you checked it
 
-<!-- pnpm typecheck, pnpm test and pnpm test:wasm all pass. For changes people can see: what you tried in pnpm demo, on a phone or at phone size. -->
+<!-- pnpm typecheck, pnpm test and pnpm test:wasm all pass. For changes people can see: pnpm test:browser passes, and what you tried in pnpm demo, on a phone or at phone size. -->

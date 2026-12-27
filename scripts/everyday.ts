@@ -2,9 +2,9 @@
 // left half typed, a list pasted in, a tick made on the way out, a slip undone, a second tab, a
 // narrow screen, and a server that stops answering. Fails on any broken step or console error.
 // scripts/smoke.ts covers the core loop when everything goes right.
-// Needs an Amble server with AMBLE_DEV_LOGIN=1 serving the built app, on a throwaway database (see
-// scripts/demo.ts). Most of it runs on a household of its own on the device; the last part joins the
-// server's household as <email>.
+// `pnpm test:browser` runs it on a new household. By itself it needs an Amble server with
+// AMBLE_DEV_LOGIN=1 serving the built app, on a throwaway database (see scripts/demo.ts). Most of it
+// runs on a household of its own on the device; the last part joins the server's household as <email>.
 // Usage: node scripts/everyday.ts <email>
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';

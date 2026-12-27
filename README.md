@@ -1,5 +1,7 @@
 # Amble
 
+[![Checks](https://github.com/jonmartin-dev/amble/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/jonmartin-dev/amble/actions/workflows/check.yml)
+
 Amble is a free planner for you and your household. It knows how full each day already is from your tasks and your phone's calendar, so it shows what fits today and finds a day with room for the rest. It never nags and it's free, with no account or ads or subscription.
 
 [Website](https://amble-planner.vercel.app) · [Get it](#get-it) · [Set it up with an AI agent](#set-it-up-with-an-ai-agent) · [Privacy policy](docs/privacy-policy.md)
@@ -83,6 +85,7 @@ That opens the app on http://127.0.0.1:5174. For something to look at, `pnpm dem
 - [Getting in, and sign-in providers](docs/sign-in.md)
 - [Claude and ChatGPT](docs/assistants.md)
 - [List templates](templates/README.md)
+- [How it's tested](docs/testing.md)
 - [What changed in each version](CHANGELOG.md)
 - [Privacy policy](docs/privacy-policy.md)
 
