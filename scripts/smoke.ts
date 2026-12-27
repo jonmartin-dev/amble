@@ -1,6 +1,7 @@
 // Clicks through the core loop in a phone-sized Chrome and fails on any broken step or console error.
-// Needs an Amble server with AMBLE_DEV_LOGIN=1 serving the built app, on a throwaway database (see
-// scripts/demo.ts). The browser syncs with it as <email>, so the run's changes reach that data.
+// `pnpm test:browser` runs it on a new household. By itself it needs an Amble server with
+// AMBLE_DEV_LOGIN=1 serving the built app, on a throwaway database (see scripts/demo.ts). The
+// browser syncs with it as <email>, so the run's changes reach that data.
 // Usage: node scripts/smoke.ts <email>
 import { chromium, type Page } from 'playwright-core';
 import { joinHousehold, local } from './lib/household.ts';

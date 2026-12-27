@@ -49,7 +49,8 @@ Smart add, estimates and the planner's wording need an AI model: set one up in S
 | `drizzle/` | Database migrations, applied when Amble starts, on a device or the server |
 | `skill/amble/` | The Claude skill that teaches Claude to use the connector the calm way |
 | `scripts/` | Demo data, screenshots, browser checks and the smart add eval |
-| `docs/` | Guides: running a server, sign-in, Google Drive, the Android app, Claude and ChatGPT, the privacy policy |
+| `server/testing/` | What tests share: devices and servers to sync with each other, and stand-ins for Google Drive and the AI model |
+| `docs/` | Guides: running a server, sign-in, Google Drive, the Android app, Claude and ChatGPT, testing, the privacy policy |
 | `deploy/` | The setup script for a household server (`setup.sh`, and `setup.cmd` on Windows) |
 | `site/` | The website: a front page and the privacy policy, built from the app's own styles and theme by `pnpm site` into `dist/site` |
 | `.github/` | Issue forms and the checks that run on every pull request |
@@ -68,16 +69,15 @@ A new list template makes a good first change: one JSON file in `templates/` and
 pnpm typecheck
 pnpm test
 pnpm test:wasm
+pnpm test:browser    # for changes people can see
 ```
 
-All three must pass. `test:wasm` runs the same tests on the WebAssembly SQLite the app uses on a device. For changes people can see, also run the built app on a fresh demo household (see [Getting started](#getting-started)) and use these. Each starts a fresh browser that joins the household through the server, as a new device would; `AMBLE_URL` points them at another address.
+They must all pass. [docs/testing.md](docs/testing.md) says what each one covers, where a new test goes and how to write it.
 
-- `node scripts/smoke.ts sam@example.com` clicks through the core loop at phone size and fails on any broken step or console error. It changes the demo data, and some steps expect a fresh demo.
-- `node scripts/everyday.ts sam@example.com` does the same for what goes wrong on an ordinary day: setup left half done, text left half typed, a list pasted in, a slip undone, a second tab, a narrow screen, and a server that stops answering.
+Two more help with changes people can see. Run them against `pnpm demo` (see [Getting started](#getting-started)).
+
 - `node scripts/screens.ts` captures every screen at phone size in several themes into `design/screens/` (not committed), for looking over a change in light and dark. Set `AMBLE_VIEWPORT=820x1180` to capture at tablet size.
 - `node scripts/readme-shots.ts` retakes the screenshots in the README, if the screens they show changed.
-
-`scripts/eval-smart-add.ts` scores smart add against real household phrasing. It calls the model the environment sets, so it costs a little; run it when you change smart add's prompt or schema.
 
 ## Database changes
 

@@ -77,7 +77,7 @@ pnpm test
 pnpm test:wasm
 ```
 
-For a change people can see, also run `node scripts/smoke.ts sam@example.com` and `node scripts/everyday.ts sam@example.com` against a fresh `pnpm demo`.
+For a change people can see, also run `pnpm test:browser`, which builds the app and clicks through it on a household of its own. [docs/testing.md](docs/testing.md) says where a new test goes and how to write it.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first change. It has the layout and the reasons behind these rules, which are the ones agents trip over most:
 
