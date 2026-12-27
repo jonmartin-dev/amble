@@ -4,8 +4,7 @@ import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import Icons from 'unplugin-icons/vite';
-import { build, type Plugin } from 'vite';
-import { configDefaults, defineConfig } from 'vitest/config';
+import { build, defineConfig, type Plugin } from 'vite';
 
 const server = `http://localhost:${process.env.PORT ?? 8787}`;
 // The app runs Amble on the device: its API in a worker, on SQLite in the browser. Built with
@@ -84,12 +83,10 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), Icons({ compiler: 'jsx', jsx: 'react' }), serviceWorker(), ...(fixedBase ? [baseTag(fixedBase)] : [])],
   resolve: {
     // Node-only modules referenced by shared server code that the browser/worker build never runs.
-    alias: process.env.VITEST
-      ? []
-      : [
-          { find: /^better-sqlite3$/, replacement: path.join(import.meta.dirname, 'web/src/worker/no-native.ts') },
-          { find: /^.*(?:^|[\\/])lib[\\/](?:seal|secret)\.ts$/, replacement: path.join(import.meta.dirname, 'web/src/worker/no-native.ts') },
-        ],
+    alias: [
+      { find: /^better-sqlite3$/, replacement: path.join(import.meta.dirname, 'web/src/worker/no-native.ts') },
+      { find: /^.*(?:^|[\\/])lib[\\/](?:seal|secret)\.ts$/, replacement: path.join(import.meta.dirname, 'web/src/worker/no-native.ts') },
+    ],
   },
   // SQLite's WebAssembly build finds its .wasm file itself; pre-bundling would break that.
   optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'] },
@@ -97,16 +94,6 @@ export default defineConfig({
   build: {
     outDir: '../dist/web',
     emptyOutDir: true,
-  },
-  test: {
-    // Vite's root is web/, but server tests live beside the server code.
-    dir: import.meta.dirname,
-    // Worktrees of other sessions live under .claude/ and carry their own copy of every test.
-    exclude: [...configDefaults.exclude, '.claude/**'],
-    // `AMBLE_SQLITE=wasm pnpm test` runs the suite on the WebAssembly SQLite the app's worker uses.
-    setupFiles: process.env.AMBLE_SQLITE === 'wasm' ? [path.join(import.meta.dirname, 'server/test-wasm.ts')] : [],
-    // material-color-utilities has extensionless ESM imports that only a bundler resolves.
-    server: { deps: { inline: ['@material/material-color-utilities'] } },
   },
   // On 127.0.0.1:5174, the address Google Drive sign-in is set up for, so http://127.0.0.1:5174
   // and http://localhost:5174 both work: two addresses are two separate sites to the browser,
