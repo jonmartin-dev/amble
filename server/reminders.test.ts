@@ -286,6 +286,9 @@ describe('sending reminders', () => {
     const home = db.select().from(groups).where(eq(groups.name, 'Home')).get()!;
     const groceries = db.select().from(groups).where(eq(groups.name, 'Groceries')).get()!;
     const secret = db.insert(groups).values({ name: 'Birthday', kind: 'tasks', privateTo: jon.id }).returning().get();
+    // The label is for the day the reminder goes off, which just before 4am isn't the day it's set.
+    const soon = inMinutes(1);
+    const thatDay = planningDate(jon, Temporal.Instant.fromEpochMilliseconds(soon.getTime()));
     db.insert(listItems)
       .values([
         { groupId: groceries.id, name: 'Milk', quantity: '2%' },
@@ -299,12 +302,12 @@ describe('sending reminders', () => {
         title: 'File insurance claim',
         notes: 'Policy #42\nAttach receipt',
         groupId: home.id,
-        dueDate: today,
+        dueDate: thatDay,
         estimateMinutes: 30,
         mustDo: true,
         subtasks: ['Download form', 'Scan receipt'],
         links: [{ url: 'https://example.com/claim', title: 'Claim portal' }],
-        remindAt: inMinutes(1),
+        remindAt: soon,
       },
       {
         title: 'Grocery run',
