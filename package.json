@@ -21,6 +21,7 @@
     "test": "vitest run",
     "test:wasm": "node scripts/test-wasm.ts",
     "test:coverage": "vitest run --coverage",
+    "test:browser": "node scripts/browser-checks.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
