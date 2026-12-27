@@ -79,7 +79,9 @@ describe('tasks API', () => {
     expect((await api.post(`/tasks/${id}/complete`, { done: true })).json.task.status).toBe('done');
     expect((await api.get('/today')).json.done.map((t: { title: string }) => t.title)).toEqual(['Mow the lawn']);
     expect((await api.post(`/tasks/${id}/archive`, {})).json.task.status).toBe('archived');
-    expect(db.select().from(activity).all().every((a) => a.via === 'app')).toBe(true);
+    const logged = db.select().from(activity).all();
+    expect(logged.map((a) => a.action)).toEqual(['task.created', 'task.moved', 'task.updated', 'task.completed', 'task.archived']);
+    expect(new Set(logged.map((a) => a.via))).toEqual(new Set(['app']));
   });
 
   it('edits subtasks and links through PATCH', async () => {

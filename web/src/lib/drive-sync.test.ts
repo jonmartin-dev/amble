@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Each call to the worker, held open until the test lets it finish.
-const calls: { path: string; finish: (body?: unknown) => void }[] = [];
+const calls: { path: string; sent: unknown; finish: (body?: unknown) => void }[] = [];
 const onDrive = { on: true, target: { kind: 'household', fileId: 'f', name: 'Household', owner: null as string | null }, account: null, waiting: false, error: null, bridge: null };
 let status: Record<string, unknown> = onDrive;
 vi.mock('./api.ts', () => ({
-  api: (path: string) => (path === '/sync' ? Promise.resolve(status) : new Promise((resolve) => calls.push({ path, finish: (body = { merged: 0, uploaded: true, error: null }) => resolve(body) }))),
+  api: (path: string, init?: RequestInit) =>
+    path === '/sync'
+      ? Promise.resolve(status)
+      : new Promise((resolve) => calls.push({ path, sent: init?.body && JSON.parse(String(init.body)), finish: (body = { merged: 0, uploaded: true, error: null }) => resolve(body) })),
   displayEmail: (email: string) => email,
 }));
 vi.mock('./google.ts', () => ({ googleConfigured: true, syncToken: async () => 'token', resumeAfterGoogle: () => null, canRenewQuietly: () => false }));
@@ -76,7 +79,7 @@ describe('when a round of sync runs', () => {
     await sync.refreshStatus();
     const left = sync.takeFileFrom(kai);
     await settle();
-    expect(calls.at(-1)!.path).toBe('/sync/unshare');
+    expect(calls.at(-1)).toMatchObject({ path: '/sync/unshare', sent: { token: 'token', email: 'kai@example.com' } });
     calls.at(-1)!.finish();
     expect(await left).toBeNull();
     // Someone else's file isn't this account's to take, so it says who can.

@@ -4,18 +4,18 @@
 // Usage: node scripts/smoke.ts <email>
 import { chromium, type Page } from 'playwright-core';
 import { joinHousehold, local } from './lib/household.ts';
-import { steps, until } from './lib/steps.ts';
+import { PHONE, steps, until } from './lib/steps.ts';
 
 const base = process.env.AMBLE_URL ?? 'http://localhost:8787';
 const email = process.argv[2];
 if (!email) throw new Error('Usage: node scripts/smoke.ts <email>');
 
 const browser = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
-const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+const context = await browser.newContext(PHONE);
 const page = await context.newPage();
 const { watch, check: step, finish } = steps('smoke');
 watch(page);
-const check = (name: string, fn: (p: Page) => Promise<void>) => step(page, name, fn);
+const check = (name: string, fn: (p: Page) => Promise<void | string>) => step(page, name, fn);
 // Each run makes its own things, so runs against the same database don't collide.
 const run = Date.now().toString(36).slice(-4);
 const TASK = `Smoke ${run}: buy stamps`;
@@ -28,7 +28,7 @@ await page.waitForLoadState('networkidle');
 await check("the day's first open shows the briefing, and Start my day goes to Today", async (p) => {
   const briefing = (await (await local(p).get(`/briefing`)).json()) as { seen: boolean };
   // A database someone already opened today skips it; nothing to check then.
-  if (briefing.seen && !p.url().endsWith('/briefing')) return console.log('   (skipped: already seen today)');
+  if (briefing.seen && !p.url().endsWith('/briefing')) return 'already seen today';
   await p.getByRole('button', { name: 'Start my day' }).waitFor({ timeout: 8000 });
   await p.getByRole('heading', { name: /^Good (morning|afternoon|evening), / }).waitFor();
   // The tabs stay in reach on the briefing, not only Start my day.
@@ -156,15 +156,16 @@ await check('moving to tomorrow from the task page', async (p) => {
 });
 
 await check('handing it to someone else with a note', async (p) => {
+  const { members } = (await (await local(p).get('/members')).json()) as { members: { id: string; name: string; email: string }[] };
+  const other = members.find((m) => m.email !== email);
+  if (!other) return 'nobody else in this household';
   const field = p.getByText('For', { exact: true }).locator('..');
-  if (!(await field.count())) return;
-  const names = (await field.getByRole('button').allInnerTexts()).map((n) => n.trim());
-  const other = names.find((n) => !['Me', 'Anyone'].includes(n));
-  if (!other) return;
-  await field.getByRole('button', { name: other, exact: true }).click();
+  await field.getByRole('button', { name: other.name.split(' ')[0]!, exact: true }).click();
   await p.getByLabel('Note', { exact: true }).fill('You pass the post office');
   await p.getByRole('button', { name: 'Hand it over' }).click();
   await until(p, '"You pass the post office"');
+  const { tasks } = (await (await local(p).get(`/tasks?q=${encodeURIComponent(TASK)}`)).json()) as { tasks: { assigneeId: string | null }[] };
+  if (tasks[0]?.assigneeId !== other.id) throw new Error(`the task isn't ${other.name}'s`);
 });
 
 await check('removing a task, then undoing it', async (p) => {
@@ -396,7 +397,7 @@ await check('quick add puts lines on a list picked in the row, as typed', async 
 
 await check('smart add reads what was typed and saves it after review', async (p) => {
   const ai = (await (await local(p).get(`/ai`)).json()) as { available: boolean };
-  if (!ai.available) return console.log('   (skipped: no AI model on this server)');
+  if (!ai.available) return 'no AI model on this server';
   await local(p).patch(`/me`, { data: { smartAdd: true } });
   await p.goto(`${base}/`);
   await p.getByRole('button', { name: 'Add a task' }).click();
@@ -432,7 +433,7 @@ await check('plan my week proposes days and plans what was kept', async (p) => {
   // Due this week, so it gets a day however full earlier runs left the week; one without a due
   // date stays in the backlog when no day has room.
   const due = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
-  await local(p).post(`/tasks`, { data: { title: `Smoke ${run}: sort the garage shelves`, dueDate: due, estimateMinutes: 20 } });
+  const { task } = (await (await local(p).post(`/tasks`, { data: { title: `Smoke ${run}: sort the garage shelves`, dueDate: due, estimateMinutes: 20 } })).json()) as { task: { id: string } };
   await p.goto(`${base}/calendar`);
   await p.getByRole('button', { name: 'Plan my week' }).click();
   const make = p.getByRole('button', { name: 'Make a plan' });
@@ -444,6 +445,8 @@ await check('plan my week proposes days and plans what was kept', async (p) => {
   // The sheet closes by going back in history; let that land before the next page.
   await p.getByRole('dialog').first().waitFor({ state: 'detached', timeout: 5000 });
   await p.waitForTimeout(500);
+  const { plannedDate } = ((await (await local(p).get(`/tasks/${task.id}`)).json()) as { task: { plannedDate: string | null } }).task;
+  if (!plannedDate || plannedDate > due) throw new Error(`the shelves are planned for ${plannedDate}, due ${due}`);
 });
 
 await check('the calendars page explains itself and points to the phone', async (p) => {

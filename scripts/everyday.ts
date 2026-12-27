@@ -10,7 +10,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type BrowserContext, type Page } from 'playwright-core';
 import { joinHousehold, local } from './lib/household.ts';
-import { steps, until } from './lib/steps.ts';
+import { PHONE, steps, until } from './lib/steps.ts';
 
 const server = new URL(process.env.AMBLE_URL ?? 'http://localhost:8787');
 const email = process.argv[2];
@@ -31,7 +31,7 @@ await new Promise<void>((ready) => proxy.listen(0, '127.0.0.1', ready));
 const base = `http://localhost:${(proxy.address() as AddressInfo).port}`;
 
 const browser = await chromium.launch({ channel: 'chrome', args: ['--mute-audio'] });
-const phone = (): Promise<BrowserContext> => browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+const phone = (): Promise<BrowserContext> => browser.newContext(PHONE);
 const { watch, check: step, finish } = steps('everyday');
 
 const context = await phone();
