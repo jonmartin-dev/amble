@@ -1,6 +1,6 @@
 // A stand-in for the model in tests: answers each structured-output call with whatever the test
 // says, and keeps the requests so tests can check what was sent.
-import type { Ai, AiSetup } from './client.ts';
+import type { Ai, AiSetup } from '../ai/client.ts';
 
 export interface FakeRequest {
   system: string;

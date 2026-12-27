@@ -1,54 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAi } from '../ai/client.ts';
-import { openDatabase } from '../db/index.ts';
+import { openDatabase, SCHEMA } from '../db/index.ts';
 import { serverSettings } from '../db/schema.ts';
-import type { FileStore } from '../domain/files.ts';
-import { createLocalApp, deviceAdopt, deviceConfig, deviceMember } from '../local.ts';
-import { createLocalPush } from '../notify/local-push.ts';
+import { createFakeDrive, type FakeDrive } from '../testing/drive.ts';
+import { createDevice, network } from '../testing/household.ts';
 import { startCapture } from './capture.ts';
-import { createFakeDrive, type FakeDrive } from './fake-drive.ts';
 import { createSyncService } from './service.ts';
 import { pruneHistory } from './state.ts';
 
-const SCHEMA = '0010_sync';
-const ORIGIN = 'https://amble.example';
-
-const noFiles: FileStore = {
-  save: async () => ({ sha256: '0'.repeat(64), size: 1 }),
-  get: async () => null,
-  sweep: async () => 0,
-};
-
 /** A phone or laptop running Amble with no server, syncing through the fake Drive. */
-function device(drive: FakeDrive, token: string, db = openDatabase(':memory:')) {
-  const config = deviceConfig(ORIGIN, '', 'America/Chicago');
-  const sync = createSyncService({ db, schema: SCHEMA, fetchImpl: drive.fetch, adopt: deviceAdopt(db, config), person: () => deviceMember(db)?.id ?? null });
-  const app = createLocalApp({
-    db,
-    config,
-    ai: createAi(config, db, fetch, { seal: (k) => k, open: (k) => k }),
-    push: createLocalPush(db, async () => true),
-    files: noFiles,
-    sync,
-  });
-  const call = async (method: string, path: string, body?: unknown) => {
-    const res = await app.request(`${ORIGIN}/api${path}`, {
-      method,
-      headers: { 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    return { status: res.status, json: res.status === 204 ? null : await res.json() };
-  };
-  return {
-    db,
-    sync,
-    call,
-    connect: (how: Record<string, unknown>) => call('POST', '/sync/connect', { token, ...how }),
-    run: () => call('POST', '/sync/run', { token }),
-    titles: async () => ((await call('GET', '/tasks')).json.tasks as { title: string }[]).map((t) => t.title).sort(),
-    me: async () => (await call('GET', '/session')).json.member,
-  };
-}
+const device = (drive: Pick<FakeDrive, 'fetch'>, token: string, db?: ReturnType<typeof openDatabase>) => createDevice({ fetchImpl: network({ drive }), token, db });
 
 describe('sync through Google Drive', () => {
   it("backs one person's data up to their Drive and brings it to their next device", async () => {

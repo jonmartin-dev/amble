@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createAi } from './ai/client.ts';
-import { apiApp } from './test-api.ts';
+import { apiApp } from './testing/api.ts';
 import { createSession } from './auth/sessions.ts';
 import { config, type Config } from './config.ts';
 import { openDatabase, type Db } from './db/index.ts';

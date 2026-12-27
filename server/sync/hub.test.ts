@@ -2,75 +2,27 @@ import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { ask, createAi, type Ai } from '../ai/client.ts';
-import { fakeAi } from '../ai/testing.ts';
-import { createApp } from '../app.ts';
-import { createOidc } from '../auth/oidc.ts';
+import { ask, type Ai } from '../ai/client.ts';
 import { createSession } from '../auth/sessions.ts';
-import { config, type Config } from '../config.ts';
-import { openDatabase, SCHEMA } from '../db/index.ts';
+import { SCHEMA } from '../db/index.ts';
 import { aiUsage, groups, members, reminders } from '../db/schema.ts';
-import { seedStarterGroups } from '../db/seed.ts';
 import { createTasks, listTasks } from '../domain/tasks.ts';
-import { memoryFiles } from '../lib/memory-files.ts';
-import { createLocalApp, deviceAdopt, deviceConfig, deviceMember } from '../local.ts';
-import { createLocalPush } from '../notify/local-push.ts';
-import { APP_RETURN } from './hub.ts';
+import { fakeAi } from '../testing/ai.ts';
+import { createDevice, createHomeServer, HOME, network } from '../testing/household.ts';
 import { pack, unpack } from './drive.ts';
-import { createServerSync } from './server.ts';
-import { createSyncService, filesThroughServer } from './service.ts';
-import { createGoogle } from '../lib/google.ts';
-
-const HOME = 'https://home.example';
-const serverConfig: Config = { ...config, publicUrl: HOME, basePath: '', publicOrigin: HOME, appOrigins: [HOME], devLogin: false, ai: { ...config.ai, apiKey: '' } };
+import { APP_RETURN } from './hub.ts';
 
 /** The household's server, with Sam and Ali in it. */
 function server(ai?: Ai) {
-  const db = openDatabase(':memory:');
-  seedStarterGroups(db);
-  const sam = db.insert(members).values({ email: 'sam@example.com', name: 'Sam Lee', timezone: 'America/Chicago', role: 'admin' }).returning().get();
-  const ali = db.insert(members).values({ email: 'ali@example.com', name: 'Ali Kim', timezone: 'America/Chicago' }).returning().get();
-  const sync = createServerSync({ db, config: serverConfig, google: createGoogle(serverConfig), schema: SCHEMA });
-  const files = memoryFiles();
-  const app = createApp({ db, config: serverConfig, oidc: createOidc(serverConfig), sync, files, ...(ai && { ai }) });
-  // The network as the phone sees it: only the server answers. `asked` is every path asked for.
-  const asked: string[] = [];
-  const clock = { now: () => Date.now() };
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (!url.startsWith(`${HOME}/`)) throw new TypeError('fetch failed');
-    asked.push(new URL(url).pathname);
-    const res = await app.request(input instanceof Request ? input : url, init);
-    res.headers.set('date', new Date(clock.now()).toUTCString());
-    return res;
-  }) as typeof fetch;
-  return { db, sam, ali, sync, app, files, asked, clock, fetchImpl, cookie: (memberId: string) => `almanac_session=${createSession(db, memberId, 'browser')}` };
+  const home = createHomeServer({ ai });
+  const sam = home.db.insert(members).values({ email: 'sam@example.com', name: 'Sam Lee', timezone: 'America/Chicago', role: 'admin' }).returning().get();
+  const ali = home.db.insert(members).values({ email: 'ali@example.com', name: 'Ali Kim', timezone: 'America/Chicago' }).returning().get();
+  return { ...home, sam, ali, cookie: (memberId: string) => `almanac_session=${createSession(home.db, memberId, 'browser')}` };
 }
 type Server = ReturnType<typeof server>;
 
 /** A phone with Amble on it, which can reach the server. */
-function phone(home: Server) {
-  const db = openDatabase(':memory:');
-  const cfg = deviceConfig('https://localhost', '', 'America/Chicago');
-  const files = memoryFiles();
-  const sync = createSyncService({ db, schema: SCHEMA, fetchImpl: home.fetchImpl, adopt: deviceAdopt(db, cfg), person: () => deviceMember(db)?.id ?? null, files });
-  // No model of its own: it uses the server's, once it syncs with one.
-  const ai = createAi(cfg, db, home.fetchImpl, { seal: (k) => k, open: (k) => k }, () => sync.remoteAi());
-  const app = createLocalApp({
-    db,
-    config: cfg,
-    ai,
-    push: createLocalPush(db, async () => true),
-    files: filesThroughServer(files, sync, cfg.maxFileBytes),
-    sync,
-    fetchImpl: home.fetchImpl,
-  });
-  const call = async (method: string, path: string, body?: unknown) => {
-    const res = await app.request(`https://localhost/api${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-    return { status: res.status, json: res.status === 204 ? null : await res.json() };
-  };
-  return { db, sync, ai, app, files, call, titles: async () => ((await call('GET', '/tasks')).json.tasks as { title: string }[]).map((t) => t.title).sort() };
-}
+const phone = (home: Server) => createDevice({ fetchImpl: network({ home }) });
 
 /** What happens in the browser between the phone and the server: signing in there, then Continue. */
 async function signIn(home: Server, memberId: string, verifier = 'v'.repeat(43), redirectUri = APP_RETURN) {
