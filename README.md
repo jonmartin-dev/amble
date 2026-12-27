@@ -83,6 +83,7 @@ That opens the app on http://127.0.0.1:5174. For something to look at, `pnpm dem
 - [Getting in, and sign-in providers](docs/sign-in.md)
 - [Claude and ChatGPT](docs/assistants.md)
 - [List templates](templates/README.md)
+- [What changed in each version](CHANGELOG.md)
 - [Privacy policy](docs/privacy-policy.md)
 
 ## License
