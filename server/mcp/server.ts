@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { and, count, eq, isNull, like, or } from 'drizzle-orm';
 import { z } from 'zod';
+import pkg from '../../package.json' with { type: 'json' };
 import { describeRepeat, repeatOn } from '../../shared/repeat.ts';
 import { listSections, listTemplate, LIST_TEMPLATES } from '../../shared/templates.ts';
 import { config } from '../config.ts';
@@ -42,7 +43,6 @@ import {
 import { addDays, planningDate, weekday } from '../lib/dates.ts';
 import { syncsThroughDrive } from '../sync/service.ts';
 
-const VERSION = '0.1.0';
 const NOTES_PREVIEW = 160;
 // The assistant can look at a photo up to this big (the app's smaller copy, usually), or read a text file.
 const IMAGE_MAX_BYTES = 4 * 1024 * 1024;
@@ -69,7 +69,7 @@ export function createMcpServer({
   const today = () => planningDate(member);
 
   const server = new McpServer(
-    { name: 'amble', title: 'Amble', version: VERSION },
+    { name: 'amble', title: 'Amble', version: pkg.version },
     { instructions: instructions(db, member) },
   );
 

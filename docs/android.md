@@ -57,7 +57,7 @@ Play installs the app signed with its own key (Play App Signing). What you uploa
    keyPassword=...
    ```
 
-3. Raise `versionCode` (and `versionName` if you like) in `android/app/build.gradle`. Play takes each code once.
+3. Raise `versionCode` in `android/app/build.gradle`, since Play takes each code once, and write its release notes in `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`. The version people see is the one in `package.json`.
 4. Build the bundle, which ends up in `android/app/build/outputs/bundle/release/app-release.aab`:
 
    ```sh
