@@ -2,16 +2,16 @@
 // several people at once: each test signs in with a session cookie, as on a server.
 import { getCookie } from 'hono/cookie';
 import { Hono } from 'hono';
-import { createAi, type Ai } from './ai/client.ts';
-import { registerApi } from './api.ts';
-import { resolveSession, SESSION_COOKIE } from './auth/sessions.ts';
-import type { Config } from './config.ts';
-import type { Db } from './db/index.ts';
-import type { FileStore } from './domain/files.ts';
-import type { Env } from './env.ts';
-import { createLocalPush } from './notify/local-push.ts';
-import type { Push } from './notify/devices.ts';
-import { queuedWrites } from './requests.ts';
+import { createAi, type Ai } from '../ai/client.ts';
+import { registerApi } from '../api.ts';
+import { resolveSession, SESSION_COOKIE } from '../auth/sessions.ts';
+import type { Config } from '../config.ts';
+import type { Db } from '../db/index.ts';
+import type { FileStore } from '../domain/files.ts';
+import type { Env } from '../env.ts';
+import { createLocalPush } from '../notify/local-push.ts';
+import type { Push } from '../notify/devices.ts';
+import { queuedWrites } from '../requests.ts';
 
 const noFiles: FileStore = {
   save: async () => {

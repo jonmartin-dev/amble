@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import { serverSettings } from './db/schema.ts';
 import type { CopyEngine } from './domain/copies.ts';
-import { memoryFiles } from './lib/memory-files.ts';
+import { memoryFiles } from './testing/files.ts';
 import type { SyncService } from './sync/service.ts';
 
 let sqlite3: Sqlite3Static;

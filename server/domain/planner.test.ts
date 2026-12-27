@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { applyOrganize } from '../ai/apply.ts';
 import { createBriefings, organizeBacklog, planMyWeek } from '../ai/plan.ts';
-import { fakeAi } from '../ai/testing.ts';
+import { fakeAi } from '../testing/ai.ts';
 import { openDatabase, type Db } from '../db/index.ts';
 import { dayRecords, members, serverSettings, sessions, type Member } from '../db/schema.ts';
 import { seedStarterGroups } from '../db/seed.ts';

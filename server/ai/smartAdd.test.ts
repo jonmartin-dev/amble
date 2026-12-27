@@ -10,7 +10,7 @@ import { addDays, planningDate } from '../lib/dates.ts';
 import { applyProposals } from './apply.ts';
 import { createAi, monthSpendUsd, recordUsage, requireAi, AiUnavailable } from './client.ts';
 import { buildContext, itemsSoFar, smartAdd, toProposals, type SmartAddOutput } from './smartAdd.ts';
-import { fakeAi } from './testing.ts';
+import { fakeAi } from '../testing/ai.ts';
 import { config } from '../config.ts';
 
 let db: Db;

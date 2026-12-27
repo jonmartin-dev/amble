@@ -8,7 +8,7 @@ import { getStats } from '../domain/stats.ts';
 import { createTasks, getTask, updateTask } from '../domain/tasks.ts';
 import { createAi } from './client.ts';
 import { createEstimator } from './estimate.ts';
-import { fakeAi } from './testing.ts';
+import { fakeAi } from '../testing/ai.ts';
 import { config } from '../config.ts';
 
 let db: Db;

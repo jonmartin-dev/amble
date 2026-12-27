@@ -1,96 +1,30 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { createAi } from '../ai/client.ts';
-import { createApp } from '../app.ts';
 import { isDeviceEmail, upsertMember } from '../auth/members.ts';
 import { makeCode } from '../auth/pairing.ts';
-import { createOidc } from '../auth/oidc.ts';
-import { config, type Config } from '../config.ts';
-import { openDatabase, SCHEMA } from '../db/index.ts';
 import { attachments, members, pairCodes, syncAliases, tasks } from '../db/schema.ts';
-import { seedStarterGroups } from '../db/seed.ts';
 import { createTasks, listTasks } from '../domain/tasks.ts';
-import { createGoogle } from '../lib/google.ts';
-import { memoryFiles } from '../lib/memory-files.ts';
-import { createLocalApp, deviceAdopt, deviceConfig, deviceMember } from '../local.ts';
-import { createLocalPush } from '../notify/local-push.ts';
-import { createFakeDrive, type FakeDrive } from './fake-drive.ts';
-import { createServerSync } from './server.ts';
-import { createSyncService, JOIN_PROPERTY, SERVER_PROPERTY } from './service.ts';
-
-const HOME = 'https://home.example';
-// No sign-in provider: codes are the only way in.
-const serverConfig: Config = {
-  ...config,
-  publicUrl: HOME,
-  basePath: '',
-  publicOrigin: HOME,
-  appOrigins: [HOME],
-  devLogin: false,
-  secret: 'server-secret',
-  oidc: { ...config.oidc, clientId: '', clientSecret: '' },
-  ai: { ...config.ai, apiKey: '' },
-};
-
-/** A household's new server, with nobody in it yet. */
-function server() {
-  const db = openDatabase(':memory:');
-  seedStarterGroups(db);
-  const sync = createServerSync({ db, config: serverConfig, google: createGoogle(serverConfig), schema: SCHEMA });
-  const files = memoryFiles();
-  const app = createApp({ db, config: serverConfig, oidc: createOidc(serverConfig), sync, files });
-  return { db, app, sync, files };
-}
-type Server = ReturnType<typeof server>;
+import { createFakeDrive, type FakeDrive } from '../testing/drive.ts';
+import { createDevice, createHomeServer, HOME, homeConfig, network, type HomeServer } from '../testing/household.ts';
+import { JOIN_PROPERTY, SERVER_PROPERTY } from './service.ts';
 
 /** A phone with Amble on it, which reaches the server, and Google Drive if it's given one. `down` stands in for a connection that drops. */
-function phone(home: Server, drive?: FakeDrive, token = '', down: (method: string, path: string) => boolean = () => false) {
-  const db = openDatabase(':memory:');
-  const files = memoryFiles();
-  const cfg = deviceConfig('https://localhost', '', 'America/Chicago');
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url.startsWith(`${HOME}/`)) {
-      if (down(init?.method ?? 'GET', url.slice(HOME.length))) throw new TypeError('fetch failed');
-      return home.app.request(input instanceof Request ? input : url, init);
-    }
-    if (drive) return drive.fetch(input, init);
-    throw new TypeError('fetch failed');
-  }) as typeof fetch;
-  const sync = createSyncService({ db, schema: SCHEMA, fetchImpl, adopt: deviceAdopt(db, cfg), person: () => deviceMember(db)?.id ?? null, files });
-  const app = createLocalApp({
-    db,
-    config: cfg,
-    ai: createAi(cfg, db, fetchImpl, { seal: (k) => k, open: (k) => k }),
-    push: createLocalPush(db, async () => true),
-    files,
-    sync,
-    fetchImpl,
-  });
-  const call = async (method: string, path: string, body?: unknown) => {
-    const res = await app.request(`https://localhost/api${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-    return { status: res.status, json: res.status === 204 ? null : await res.json() };
-  };
+function phone(home: HomeServer, drive?: FakeDrive, token = '', down?: (method: string, path: string) => boolean) {
+  const d = createDevice({ fetchImpl: network({ home, drive, down }), token });
   return {
-    db,
-    files,
-    call,
-    me: async () => (await call('GET', '/session')).json.member,
-    titles: async () => ((await call('GET', '/tasks')).json.tasks as { title: string }[]).map((t) => t.title).sort(),
-    pair: (code: string, name?: string) => call('POST', '/sync/server/pair', { url: HOME, code, name }),
-    code: async (whom: 'me' | 'someone') => (await call('POST', '/sync/server/settings/codes', { for: whom })).json as { code: string; link: string },
-    connect: (how: Record<string, unknown>) => call('POST', '/sync/connect', { token, ...how }),
-    run: () => call('POST', '/sync/run', token ? { token } : {}),
+    ...d,
+    pair: (code: string, name?: string) => d.call('POST', '/sync/server/pair', { url: HOME, code, name }),
+    code: async (whom: 'me' | 'someone') => (await d.call('POST', '/sync/server/settings/codes', { for: whom })).json as { code: string; link: string },
   };
 }
 
-const adminCode = (home: Server) => makeCode(home.db, { kind: 'invite', role: 'admin', by: null }).code;
+const adminCode = (home: HomeServer) => makeCode(home.db, { kind: 'invite', role: 'admin', by: null }).code;
 /** Every task on the server, whoever it's for. */
-const onServer = (home: Server) => home.db.select({ title: tasks.title }).from(tasks).all().map((t) => t.title).sort();
+const onServer = (home: HomeServer) => home.db.select({ title: tasks.title }).from(tasks).all().map((t) => t.title).sort();
 
 describe('getting into a server with a code', () => {
   it("lets the first phone in as the admin with the setup script's code, and that phone brings in the next", async () => {
-    const home = server();
+    const home = createHomeServer();
     const jos = phone(home);
     await jos.call('POST', '/device/start', { name: 'Jo' });
     await jos.call('POST', '/tasks', { title: 'Fix the fence' });
@@ -114,7 +48,7 @@ describe('getting into a server with a code', () => {
   });
 
   it("signs another of someone's devices in as them, and a browser on the server's pages", async () => {
-    const home = server();
+    const home = createHomeServer();
     const jos = phone(home);
     await jos.call('POST', '/device/start', { name: 'Jo' });
     await jos.pair(adminCode(home));
@@ -143,7 +77,7 @@ describe('getting into a server with a code', () => {
   });
 
   it("sends sign-in to codes when there's no sign-in provider, and turns away a run of wrong ones", async () => {
-    const home = server();
+    const home = createHomeServer();
     const login = await home.app.request(`${HOME}/auth/login?return=/server`, { redirect: 'manual' });
     expect(login.headers.get('location')).toBe('/auth/signin?return=%2Fserver');
     const signin = await home.app.request(`${HOME}/auth/signin`);
@@ -168,14 +102,14 @@ describe('getting into a server with a code', () => {
   });
 
   it('runs out', async () => {
-    const home = server();
+    const home = createHomeServer();
     const old = makeCode(home.db, { kind: 'invite', role: 'member', by: null }, Date.now() - 11 * 60_000);
     expect((await phone(home).pair(old.code, 'Kai')).json.error).toMatch(/doesn't work/);
     expect(home.db.select().from(pairCodes).all()).toHaveLength(1);
   });
 
   it('refuses account takeover or admin escalation through member invites and shares rate limits across endpoints', async () => {
-    const home = server();
+    const home = createHomeServer();
     const jos = phone(home);
     await jos.call('POST', '/device/start', { name: 'Jo' });
     await jos.pair(adminCode(home));
@@ -197,7 +131,7 @@ describe('getting into a server with a code', () => {
     const claims = { code: (await jos.code('someone')).code, person: { id: 'p-new', name: 'Mallory', email: 'boss@example.com' } };
     const claimed = await home.app.request(`${HOME}/sync/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claims) });
     expect(((await claimed.json()) as { member: unknown }).member).toMatchObject({ id: 'p-new', email: 'p-new@device.invalid' });
-    expect(upsertMember(home.db, { ...serverConfig, adminEmails: ['boss@example.com'] }, { email: 'boss@example.com', name: 'The boss' }).id).not.toBe('p-new');
+    expect(upsertMember(home.db, { ...homeConfig, adminEmails: ['boss@example.com'] }, { email: 'boss@example.com', name: 'The boss' }).id).not.toBe('p-new');
     expect(home.db.select().from(members).where(eq(members.id, 'p-new')).get()?.role).toBe('member');
 
     // A multi-use household migration invite refuses any attempt to claim an admin row.
@@ -242,7 +176,7 @@ describe('getting into a server with a code', () => {
 
 describe('a household moving from Google Drive to its own server', () => {
   it('keeps the Drive file in step from the first phone to move, and lets the rest follow with a tap', async () => {
-    const home = server();
+    const home = createHomeServer();
     const drive = createFakeDrive();
     const samToken = drive.user('sam@example.com', 'Sam Lee');
     const aliToken = drive.user('ali@example.com', 'Ali Kim');
@@ -295,7 +229,7 @@ describe('a household moving from Google Drive to its own server', () => {
 
   /** Sam's household on Drive, shared with Ali, whose phone is on it too. */
   async function onDrive(down?: (method: string, path: string) => boolean) {
-    const home = server();
+    const home = createHomeServer();
     const drive = createFakeDrive();
     const samToken = drive.user('sam@example.com', 'Sam Lee');
     const aliToken = drive.user('ali@example.com', 'Ali Kim');
@@ -325,7 +259,7 @@ describe('a household moving from Google Drive to its own server', () => {
     return { home, drive, samToken, sams, alis, noted, more };
   }
   /** Everyone's address, or that they have none of their own. */
-  const emails = (db: Server['db']) => db.select({ email: members.email }).from(members).all().map((m) => (isDeviceEmail(m.email) ? 'none' : m.email)).sort();
+  const emails = (db: HomeServer['db']) => db.select({ email: members.email }).from(members).all().map((m) => (isDeviceEmail(m.email) ? 'none' : m.email)).sort();
   const remove = async (d: ReturnType<typeof phone>, email: string) => {
     const id = d.db.select().from(members).where(eq(members.email, email)).get()!.id;
     expect((await d.call('DELETE', `/members/${id}`)).status).toBe(204);
@@ -372,7 +306,7 @@ describe('a household moving from Google Drive to its own server', () => {
     for (const d of [alis, tablet]) expect((await d.me()).id).toBe(ali);
     for (const db of [home.db, sams.db, alis.db, tablet.db, laptop.db]) {
       expect(db.select().from(members).all()).toHaveLength(2);
-      expect(onServer({ db } as Server)).toEqual(['Fix the fence', 'Water the plants']);
+      expect(onServer({ db } as HomeServer)).toEqual(['Fix the fence', 'Water the plants']);
     }
     // Signed in to Google there, the tablet knows Ali's address, so Sam can take the file from them.
     expect(emails(sams.db)).toEqual(['ali@example.com', 'sam@example.com']);
@@ -381,7 +315,7 @@ describe('a household moving from Google Drive to its own server', () => {
   });
 
   it('knows someone who goes from the server to their own copy and back, every time', async () => {
-    const home = server();
+    const home = createHomeServer();
     const drive = createFakeDrive();
     const sams = phone(home);
     await sams.call('POST', '/device/start', { name: 'Sam' });
@@ -490,7 +424,7 @@ describe('a household moving from Google Drive to its own server', () => {
 
 describe('files on their way to the server', () => {
   it("sends them again to a server that lost them, and doesn't let one it won't take hold up the rest", async () => {
-    const home = server();
+    const home = createHomeServer();
     let sent: string[] = [];
     const jos = phone(home, undefined, '', (method, path) => {
       if (path.startsWith('/sync/files/')) sent.push(`${method} ${path.split('/').at(-1)!.slice(0, 5)}`);

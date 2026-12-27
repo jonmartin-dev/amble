@@ -10,4 +10,5 @@ site
 .claude
 *.log
 **/*.test.ts
+server/testing
 .env.backup-*
