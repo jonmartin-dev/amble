@@ -11,6 +11,9 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, '.claude/**'],
     // `pnpm test:wasm` runs the suite on the WebAssembly SQLite the app's worker uses.
     setupFiles: process.env.AMBLE_SQLITE === 'wasm' ? ['server/testing/wasm.ts'] : [],
+    // Only to catch a test that hangs. A sync test takes a second by itself, and over five on a slow
+    // laptop with every core busy.
+    testTimeout: 30_000,
     // material-color-utilities has extensionless ESM imports that only a bundler resolves.
     server: { deps: { inline: ['@material/material-color-utilities'] } },
     coverage: {
