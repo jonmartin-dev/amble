@@ -18,7 +18,14 @@ export default defineConfig({
       // Every file counts, so one that no test touches shows up as 0% and not as missing.
       include: ['server/**/*.ts', 'shared/**/*.ts', 'web/src/**/*.{ts,tsx}'],
       exclude: ['**/*.test.ts', '**/*.d.ts', 'server/testing/**'],
-      reporter: ['text-summary', 'json-summary', 'html'],
+      reporter: ['text-summary', 'html'],
+      // Where a mistake costs someone their data or their plans. A little under what they are, so only
+      // real untested work trips them. The screens have none: the browser checks cover those.
+      thresholds: {
+        'server/domain/**': { lines: 96, branches: 80 },
+        'server/sync/**': { lines: 91, branches: 78 },
+        'shared/**': { lines: 95, branches: 83 },
+      },
     },
   },
 });
