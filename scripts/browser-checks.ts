@@ -31,12 +31,14 @@ async function answers(url: string) {
   throw new Error(`No answer from ${url}`);
 }
 
+// None of this computer's own settings for Amble (server/config.ts), so the checks mean the same
+// everywhere and never spend anyone's AI key.
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(AMBLE|ALMANAC|ANTHROPIC|OIDC|GOOGLE)_/i.test(name)));
+
 for (const script of asked.length ? asked : all) {
   console.log(`\n${script}`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amble-'));
   const url = `http://localhost:${await freePort()}`;
-  // No AI key from this computer's environment: the checks mean the same everywhere, and cost nothing.
-  const { AMBLE_AI_API_KEY: _, ANTHROPIC_API_KEY: __, ...env } = process.env;
   execFileSync(process.execPath, ['scripts/demo.ts', dir, 'sam@example.com', 'Sam Rivera', 'alex@example.com'], { stdio: 'inherit', env });
   const server = spawn(process.execPath, ['server/index.ts'], {
     stdio: 'inherit',
