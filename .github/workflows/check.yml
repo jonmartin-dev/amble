@@ -23,7 +23,8 @@ jobs:
       - run: pnpm test:wasm
       - run: pnpm build
 
-  # The built app, clicked through in the runner's own Chrome.
+  # The built app, clicked through in the runner's own Chrome. The log names a failed step and what
+  # it was waiting for; `pnpm test:browser` here leaves a screenshot of it too.
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -35,12 +36,6 @@ jobs:
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:browser
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: failed-steps
-          path: design/screens/
-          if-no-files-found: ignore
 
   # The Android app, which nothing above compiles. The runner comes with the SDK and JDK 21.
   android:
